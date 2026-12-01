@@ -10,15 +10,19 @@ Contract (internal docs, approved 2026-12-01):
 """
 
 import logging
-from typing import Any, Dict, Optional
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from typing import Any, Dict, List, Optional, Tuple
 
 import psycopg2
 import psycopg2.extras
 
 from .common.db import get_postgres_url
 from .notebook_aggregator import _unwrap, fertilization_fields, spraying_fields
+from .rules.engine import validate_tratamiento
 from .orion_client import (
     OrionReadError,
+    SourceReadError,
     _SAFE_ENTITY_ID_RE,
     _SAFE_TENANT_RE,
     _property,
@@ -46,10 +50,18 @@ LOCKED_SUBMISSION_STATES = (
     'pendiente_de_subsanacion', 'rechazado_con_errores', 'subsanado',
 )
 
+_RATE_FIELDS = ('productRate', 'fertilizerRate', 'sprayVolumeLHa', 'treatedAreaHa')
+
 _PRODUCT_FIELDS = (
     'productName', 'productRegistryRef', 'productRate',
     'fertilizerType', 'fertilizerRegistryRef', 'fertilizerRate',
 )
+
+
+class LedgerReadError(SourceReadError):
+    """The record ledger could not be read; no legal document is built."""
+
+    entity_type = 'cue_registro_siex'
 
 
 class RecordError(Exception):
@@ -125,13 +137,60 @@ def _check_operation(op: dict, record_type: str) -> str:
     for field in _PRODUCT_FIELDS:
         if isinstance(_unwrap(op.get(field)), list):
             raise RecordError(422, 'one_product_per_operation')
+    for field in _RATE_FIELDS:
+        raw = _unwrap(op.get(field))
+        if raw in (None, ''):
+            continue
+        try:
+            Decimal(str(raw))
+        except (InvalidOperation, ValueError):
+            raise RecordError(422, 'rate_not_a_number', field=field)
     return op_type
+
+
+def _parcel_crop(tenant: str, parcel_urn: str) -> str:
+    """Crop of the parcel, read as the notebook reads it (cropType, else hasCrop)."""
+    if not parcel_urn:
+        return ''
+    status, parcel = get_entity_by_uri(tenant, parcel_urn)
+    if status == 404:
+        raise RecordError(422, 'parcel_not_found')
+    if status != 200 or not isinstance(parcel, dict):
+        raise OrionReadError('AgriParcel', status, parcel)
+    return _unwrap(parcel.get('cropType')) or _unwrap(parcel.get('hasCrop')) or ''
+
+
+def _validate_treatment(tenant: str, op: dict) -> None:
+    """Legal checks of a phytosanitary treatment (product, crop/pest use, dose, safety period).
+
+    Strict: any error refuses the record. The rules fail closed when their masters
+    cannot be read.
+    """
+    f = spraying_fields(op)
+    day = _operation_day(op)
+    try:
+        applied_on = date.fromisoformat(day)
+    except ValueError:
+        raise RecordError(422, 'operation_date_missing')
+    result = validate_tratamiento(
+        numero_registro=f['numero_registro'],
+        dosis=f['dosis'] if f['dosis'] is not None else 0.0,
+        cultivo=_parcel_crop(tenant, _operation_parcel(op)),
+        plaga=f['plaga_objeto'],
+        fecha_aplicacion=applied_on,
+    )
+    if not result['valid']:
+        raise RecordError(422, 'treatment_not_valid', validation=result)
 
 
 # --- attribute builders (official AgriPhytosanitary / AgriFertilize) --------
 
 def _num_text(value: Optional[float]) -> Optional[str]:
-    return None if value is None else f'{value:g}'
+    """Plain decimal text, no exponent and no lost digits (1.5, 2, 0.0000125)."""
+    if value is None:
+        return None
+    text = format(Decimal(repr(float(value))), 'f')
+    return text.rstrip('0').rstrip('.') if '.' in text else text
 
 
 def _operation_day(op: dict) -> str:
@@ -191,7 +250,7 @@ def build_fertilize_attrs(op: dict) -> dict:
     _put(attrs, 'subtype', _subtype(f))
     if _unwrap(op.get('fertilizerRate')) not in (None, ''):
         attrs['dose'] = _property(f['dosis_kg_ha'])
-        attrs['measure'] = _property({'symbol': 'kg/ha'})
+        attrs['measure'] = _property({'symbol': 'kg/ha', 'name': 'kilogram per hectare'})
     _put(attrs, 'inidate', _operation_day(op))
     _put(attrs, 'detail', f['notas'])
     parcel = _operation_parcel(op)
@@ -218,9 +277,13 @@ def _ledger_row(cur, urn: str, tenant: str) -> Optional[dict]:
 
 
 def _locking_submission(cur, urn: str) -> Optional[str]:
+    # A record is frozen once the administration holds it (the submission has a
+    # ticket) or while its send is in flight (`firmado`). A send that failed before
+    # IUWS answered leaves no ticket and frees the record again.
     cur.execute(
         'SELECT e.estado FROM cue_registro_envio r JOIN cue_estado_envio e ON e.id = r.envio_id '
-        'WHERE r.urn = %s AND e.estado = ANY(%s) ORDER BY e.id DESC LIMIT 1',
+        "WHERE r.urn = %s AND e.estado = ANY(%s) AND (e.id_ticket IS NOT NULL OR e.estado = 'firmado') "
+        'ORDER BY e.id DESC LIMIT 1',
         (urn, list(LOCKED_SUBMISSION_STATES)),
     )
     row = cur.fetchone()
@@ -245,9 +308,10 @@ def _check_applicator(cur, tenant: str, aplicador_id: Any) -> Optional[int]:
 
 def _save_version(cur, row: dict, motivo: str) -> None:
     cur.execute(
-        'INSERT INTO cue_registro_siex_version (urn, version, estado, snapshot, motivo) '
-        'VALUES (%s, %s, %s, %s, %s)',
-        (row['urn'], row['version'], row['estado'], psycopg2.extras.Json(row['snapshot']), motivo),
+        'INSERT INTO cue_registro_siex_version (urn, version, estado, aplicador_id, snapshot, motivo) '
+        'VALUES (%s, %s, %s, %s, %s, %s)',
+        (row['urn'], row['version'], row['estado'], row['aplicador_id'],
+         psycopg2.extras.Json(row['snapshot']), motivo),
     )
 
 
@@ -301,7 +365,12 @@ def register(tenant: str, record_type: str, body: dict) -> tuple[int, dict]:
 
                 op = _read_operation(tenant, operation_urn)
                 _check_operation(op, record_type)
-                aplicador_id = _check_applicator(cur, tenant, body.get('aplicador_id'))
+                if record_type == 'AgriPhytosanitary':
+                    _validate_treatment(tenant, op)
+                if row and 'aplicador_id' not in body:
+                    aplicador_id = row['aplicador_id']
+                else:
+                    aplicador_id = _check_applicator(cur, tenant, body.get('aplicador_id'))
                 attrs = BUILDERS[record_type](op)
 
                 if row:
@@ -333,12 +402,14 @@ def register(tenant: str, record_type: str, body: dict) -> tuple[int, dict]:
 
 
 def withdraw(tenant: str, record_type: str, entity_id: str) -> tuple[int, dict]:
-    """Withdraw a record: ledger first (committed), then remove it from the broker.
+    """Withdraw a record: mark it `anulado` and remove it from the broker.
 
-    A failed broker delete leaves the record withdrawn in the ledger; repeating the
-    call retries only the broker delete.
+    Both happen under the row lock, so a concurrent restore waits. The withdrawal is
+    committed even when the broker delete fails; repeating the call then retries
+    only the broker delete.
     """
     urn = record_urn(record_type, tenant, entity_id)
+    broker_status = None
     conn = _conn()
     try:
         with conn:
@@ -352,13 +423,13 @@ def withdraw(tenant: str, record_type: str, entity_id: str) -> tuple[int, dict]:
                         raise RecordError(409, 'record_in_submission', id=urn, estado_envio=locked)
                     _save_version(cur, row, 'baja')
                     cur.execute("UPDATE cue_registro_siex SET estado = 'anulado' WHERE urn = %s", (urn,))
+                broker_status, _ = remove_entity(record_type, tenant, entity_id)
     finally:
         conn.close()
 
-    status, _ = remove_entity(record_type, tenant, entity_id)
-    if status not in (204, 404):
+    if broker_status not in (204, 404):
         logger.error('siex record withdrawn but broker delete failed',
-                     extra={'tenant': tenant, 'urn': urn, 'broker_status': status})
+                     extra={'tenant': tenant, 'urn': urn, 'broker_status': broker_status})
         raise RecordError(502, 'broker_delete_failed', id=urn, estado='anulado', retry=True)
     logger.info('siex record withdrawn', extra={'tenant': tenant, 'urn': urn})
     return 200, {'id': urn, 'estado': 'anulado'}
@@ -404,8 +475,44 @@ def state(tenant: str, urn: str) -> tuple[int, dict]:
                  'operation_id': row['operation_urn']}
 
 
-def withdrawn_snapshots(tenant: str, record_type: str) -> list:
-    """Withdrawn records of a type, for listings that ask for them."""
+def split_current(tenant: str, records: List[dict]) -> Tuple[List[dict], List[str]]:
+    """Keep the broker records the ledger holds as `vigente`; return the rest's URNs.
+
+    A record withdrawn whose broker delete failed, or a broker entity without a
+    ledger row, must never reach a legal document: callers refuse when the second
+    list is not empty.
+    """
+    urns = [r.get('id') for r in records if isinstance(r, dict) and r.get('id')]
+    if not urns:
+        return [], []
+    try:
+        conn = _conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT urn FROM cue_registro_siex WHERE tenant_id = %s AND estado = 'vigente' AND urn = ANY(%s)",
+                    (tenant, urns),
+                )
+                current = {row['urn'] for row in cur.fetchall()}
+        finally:
+            conn.close()
+    except psycopg2.Error as e:
+        logger.exception('SIEX record ledger read failed')
+        raise LedgerReadError(str(e)) from e
+    kept = [r for r in records if isinstance(r, dict) and r.get('id') in current]
+    return kept, sorted(set(urns) - current)
+
+
+def require_current(tenant: str, treatments: List[dict], fertilizations: List[dict]) -> None:
+    """Refuse (409) when any broker record is not `vigente` in the ledger."""
+    _, stray = split_current(tenant, list(treatments) + list(fertilizations))
+    if stray:
+        logger.error('siex records out of sync with the ledger', extra={'tenant': tenant, 'urns': stray})
+        raise RecordError(409, 'records_out_of_sync', urns=stray)
+
+
+def withdrawn_snapshots(tenant: str, record_type: str, parcel_urn: str = '') -> list:
+    """Withdrawn records of a type (optionally of one parcel), for listings that ask for them."""
     conn = _conn()
     try:
         with conn.cursor() as cur:
@@ -417,8 +524,13 @@ def withdrawn_snapshots(tenant: str, record_type: str) -> list:
             rows = cur.fetchall()
     finally:
         conn.close()
-    return [{'id': r['urn'], 'type': record_type, 'estado': 'anulado', 'version': r['version'],
-             **(r['snapshot'] or {})} for r in rows]
+    out = []
+    for r in rows:
+        snap = r['snapshot'] or {}
+        if parcel_urn and (snap.get('hasAgriParcel') or {}).get('object') != parcel_urn:
+            continue
+        out.append({'id': r['urn'], 'type': record_type, 'estado': 'anulado', 'version': r['version'], **snap})
+    return out
 
 
 def link_submission(envio_id: int, records: list) -> None:

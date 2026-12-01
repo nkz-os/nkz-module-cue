@@ -19,7 +19,8 @@
   "measure": {
     "type": "Property",
     "value": {
-      "symbol": "kg/ha"
+      "symbol": "kg/ha",
+      "name": "kilogram per hectare"
     }
   },
   "inidate": {

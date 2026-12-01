@@ -24,12 +24,32 @@ TENANT = 'acme'
 pytestmark = pytest.mark.skipif(not (PG and ORION and CTX), reason='live services not configured')
 
 
+VALIDATIONS = []
+REAL_VALIDATE = sr.validate_tratamiento
+
+
 @pytest.fixture(autouse=True)
 def live_env(monkeypatch):
     monkeypatch.setenv('POSTGRES_URL', PG or '')
     monkeypatch.setenv('CONTEXT_URL', CTX or '')
     monkeypatch.setattr(orion_client, 'ORION_URL', ORION)
     monkeypatch.setattr(orion_client, 'NGSI_LD_CONTEXT_URL', CTX)
+    # The product masters are empty here: the legal rules are stubbed as passing,
+    # except in the test that exercises them for real.
+    VALIDATIONS.clear()
+
+    def passing(**kw):
+        VALIDATIONS.append(kw)
+        return {'valid': True, 'errors': [], 'warnings': []}
+    monkeypatch.setattr(sr, 'validate_tratamiento', passing)
+    _ensure_parcel()
+
+
+def _ensure_parcel():
+    body = {'id': f'urn:ngsi-ld:AgriParcel:{TENANT}:p-1', 'type': 'AgriParcel',
+            'cropType': {'type': 'Property', 'value': 'trigo'}}
+    r = requests.post(f'{ORION}/ngsi-ld/v1/entities', json=body, headers=_headers(), timeout=10)
+    assert r.status_code in (201, 409), r.text
 
 
 def _link():
@@ -94,6 +114,9 @@ def test_create_is_idempotent_and_writes_official_record():
     assert rec['dose'] == '1.5' and rec['infection'] == 'Oidio' and rec['dt'] == '2026-05-01'
     # The broker compacts the parcel link to either alias of the same IRI.
     assert (rec.get('hasAgriParcel') or rec.get('refAgriParcel')) == f'urn:ngsi-ld:AgriParcel:{TENANT}:p-1'
+
+    # The legal rules ran with the parcel's crop and the operation's fields.
+    assert VALIDATIONS[0]['cultivo'] == 'trigo' and VALIDATIONS[0]['numero_registro'] == 'ES-00001'
 
     status2, body2 = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
     assert status2 == 200 and body2['created'] is False
@@ -213,3 +236,57 @@ def test_broker_conflict_without_ledger_row_is_recovered():
     status, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
     assert status == 201
     assert broker_get(body['id'])[1]['name'] == 'Producto A'
+
+
+def test_treatment_failing_legal_rules_is_refused(monkeypatch):
+    # Real rules over empty masters: the product is unknown, so nothing is written.
+    monkeypatch.setattr(sr, 'validate_tratamiento', REAL_VALIDATE)
+    op = make_op()
+    with pytest.raises(sr.RecordError) as e:
+        sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert (e.value.status, e.value.code) == (422, 'treatment_not_valid')
+    assert e.value.extra['validation']['errors'][0]['rule'] == 'producto_autorizado'
+    urn = op.replace('AgriParcelOperation', 'AgriPhytosanitary')
+    assert broker_get(urn)[0] == 404
+    assert db('SELECT count(*) AS n FROM cue_registro_siex WHERE urn = %s', (urn,))[0]['n'] == 0
+
+
+def test_failed_send_without_ticket_does_not_freeze():
+    op = make_op()
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    envio = db("INSERT INTO cue_estado_envio (tenant_id, farm_id, estado) VALUES (%s, 'f', 'rechazado_con_errores') "
+               "RETURNING id", (TENANT,))[0]['id']
+    sr.link_submission(envio, [{'id': body['id']}])
+    assert sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})[0] == 200
+
+    # With a ticket the administration holds it: frozen.
+    db("UPDATE cue_estado_envio SET id_ticket = 'T-1' WHERE id = %s", (envio,))
+    with pytest.raises(sr.RecordError) as e:
+        sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
+    assert e.value.status == 409
+
+
+def test_replace_keeps_applicator_when_omitted():
+    aid = db("INSERT INTO cue_aplicador_ropo (tenant_id, nombre, numero_carne_ropo) VALUES "
+             "(%s, 'A', %s) RETURNING id", (TENANT, uuid.uuid4().hex[:12]))[0]['id']
+    op = make_op()
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'aplicador_id': aid})
+    sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
+    assert db('SELECT aplicador_id FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['aplicador_id'] == aid
+    assert db('SELECT aplicador_id FROM cue_registro_siex_version WHERE urn = %s', (body['id'],))[0]['aplicador_id'] == aid
+
+
+def test_withdrawn_record_left_in_broker_blocks_documents():
+    op = make_op()
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    entity_id = body['id'].rsplit(':', 1)[1]
+    with patch('app.siex_records.remove_entity', return_value=(500, {})):
+        with pytest.raises(sr.RecordError):
+            sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id)
+    in_broker = [{'id': body['id']}]
+    with pytest.raises(sr.RecordError) as e:
+        sr.require_current(TENANT, in_broker, [])
+    assert (e.value.status, e.value.extra['urns']) == (409, [body['id']])
+    # A current record passes.
+    _, other = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': make_op()})
+    sr.require_current(TENANT, [{'id': other['id']}], [])

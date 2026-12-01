@@ -121,7 +121,7 @@ class TestBuilders:
         attrs = sr.build_fertilize_attrs(fertilization_op())
         assert set(attrs) == {'name', 'subtype', 'dose', 'measure', 'inidate', 'hasAgriParcel'}
         assert attrs['dose']['value'] == 200.0          # number in the official schema
-        assert attrs['measure']['value'] == {'symbol': 'kg/ha'}
+        assert attrs['measure']['value'] == {'symbol': 'kg/ha', 'name': 'kilogram per hectare'}
         assert attrs['inidate']['value'] == '2026-03-02'
 
     def test_no_platform_or_invented_attributes(self):
@@ -133,6 +133,16 @@ class TestBuilders:
         op['refAgriParcel'] = op.pop('hasAgriParcel')
         attrs = sr.build_phytosanitary_attrs(op)
         assert attrs['hasAgriParcel']['object'] == 'urn:ngsi-ld:AgriParcel:acme:p-1'
+
+    @pytest.mark.parametrize('value,text', [(1.5, '1.5'), (2.0, '2'), (0.0000125, '0.0000125'),
+                                            (1234567.891, '1234567.891'), (300, '300')])
+    def test_numbers_as_plain_decimal_text(self, value, text):
+        assert sr._num_text(value) == text
+
+    def test_non_numeric_rate_is_rejected(self):
+        with pytest.raises(sr.RecordError) as e:
+            sr._check_operation(fertilization_op(fertilizerRate='lots'), 'AgriFertilize')
+        assert (e.value.status, e.value.code) == (422, 'rate_not_a_number')
 
     def test_missing_rate_writes_no_dose(self):
         attrs = sr.build_fertilize_attrs(fertilization_op(fertilizerRate=None))
@@ -167,16 +177,31 @@ class TestRoutes:
         assert r.status_code == 405
 
     def test_state_route_requires_auth(self, client):
-        r = client.get('/api/modules/cue/registros/estado?urn=urn:ngsi-ld:AgriFertilize:acme:op-1')
+        r = client.get('/api/modules/cue/registros/urn:ngsi-ld:AgriFertilize:acme:op-1/estado')
         assert r.status_code == 401
 
     def test_state_route_internal_read_allowed(self, client, monkeypatch):
         monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
         with patch('app.siex_records.state', return_value=(200, {'estado': 'vigente'})) as st:
-            r = client.get('/api/modules/cue/registros/estado?urn=urn:ngsi-ld:AgriFertilize:acme:op-1',
+            r = client.get('/api/modules/cue/registros/urn:ngsi-ld:AgriFertilize:acme:op-1/estado',
                            headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
         assert r.status_code == 200
         assert st.call_args[0][0] == 'acme'
+
+    def test_ledger_down_is_503(self, client, monkeypatch):
+        import psycopg2
+        with patch('app.siex_records._conn', side_effect=psycopg2.OperationalError('down')):
+            r = client.post('/api/modules/cue/tratamientos', json={'operation_id': OP},
+                            headers=user_headers(monkeypatch, tenant='acme'))
+        assert r.status_code == 503
+        assert r.get_json() == {'error': 'ledger_unavailable'}
+
+    def test_state_route_other_paths_not_internal(self, client, monkeypatch):
+        # Negative control for the allowlist: a nested path is not the state route.
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        r = client.get('/api/modules/cue/registros/a/b/estado',
+                       headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
+        assert r.status_code in (403, 404)
 
     def test_internal_secret_cannot_withdraw(self, client, monkeypatch):
         # Withdrawal is a user action; the internal allowlist does not cover it.

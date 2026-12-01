@@ -115,7 +115,7 @@ _TENANT_ID_RE = re.compile(r'^[A-Za-z0-9_-]{3,63}$')
 _INTERNAL_READ_PATTERNS = (
     re.compile(r'^/api/modules/cue/productos-ropo(/[^/]+)?$'),
     re.compile(r'^/api/modules/cue/productos-fertilizantes(/[^/]+)?$'),
-    re.compile(r'^/api/modules/cue/registros/estado$'),
+    re.compile(r'^/api/modules/cue/registros/[^/]+/estado$'),
 )
 
 

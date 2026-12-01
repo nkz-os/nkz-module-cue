@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS cue_registro_siex_version (
     urn             VARCHAR(512) NOT NULL REFERENCES cue_registro_siex (urn),
     version         INTEGER      NOT NULL,
     estado          VARCHAR(20)  NOT NULL,
+    aplicador_id    INTEGER,
     snapshot        JSONB        NOT NULL,
     motivo          VARCHAR(20)  NOT NULL,
     created_at      TIMESTAMP    NOT NULL DEFAULT NOW(),
@@ -58,6 +59,8 @@ BEGIN
         ALTER TABLE cue_registro_siex OWNER TO nkz_module_cue;
         ALTER TABLE cue_registro_siex_version OWNER TO nkz_module_cue;
         ALTER TABLE cue_registro_envio OWNER TO nkz_module_cue;
+    ELSE
+        RAISE NOTICE 'role nkz_module_cue missing: tables of migration 009 keep their current owner';
     END IF;
 END
 $$;

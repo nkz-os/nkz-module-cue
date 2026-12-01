@@ -1065,6 +1065,10 @@ def _record_response(fn, *args):
         status, body = fn(*args)
     except siex_records.RecordError as e:
         return jsonify(e.body()), e.status
+    except psycopg2.Error:
+        # Ledger unreachable or migration 009 not applied: nothing was written.
+        logger.exception('SIEX record ledger unavailable')
+        return jsonify({'error': 'ledger_unavailable'}), 503
     return jsonify(body), status
 
 
@@ -1072,14 +1076,19 @@ def _list_records(record_type):
     tenant = get_current_tenant()
     params = {}
     parcela_id = request.args.get('parcela_id')
-    if parcela_id:
-        params['q'] = f'hasAgriParcel=="{_resolve_parcel_uri(tenant, parcela_id)}"'
+    parcel_urn = _resolve_parcel_uri(tenant, parcela_id) if parcela_id else ''
+    if parcel_urn:
+        params['q'] = f'hasAgriParcel=="{parcel_urn}"'
     status, result = query_entities(record_type, tenant, params)
     if status != 200:
         return jsonify(result), status
     items = result if isinstance(result, list) else []
     if request.args.get('incluir_anulados', 'false').lower() == 'true':
-        items = items + siex_records.withdrawn_snapshots(tenant, record_type)
+        try:
+            items = items + siex_records.withdrawn_snapshots(tenant, record_type, parcel_urn)
+        except psycopg2.Error:
+            logger.exception('SIEX record ledger unavailable')
+            return jsonify({'error': 'ledger_unavailable'}), 503
     return jsonify(items), 200
 
 
@@ -1156,11 +1165,10 @@ def restore_fertilizacion(fertilizacion_id):
     return _record_response(siex_records.restore, get_current_tenant(), 'AgriFertilize', fertilizacion_id)
 
 
-@cue_bp.route('/registros/estado', methods=['GET'])
+@cue_bp.route('/registros/<urn>/estado', methods=['GET'])
 @require_auth
-def record_state():
+def record_state(urn):
     """State of a record by URN (vigente | anulado | desconocido)."""
-    urn = request.args.get('urn', '')
     return _record_response(siex_records.state, get_current_tenant(), urn)
 
 
@@ -1479,6 +1487,9 @@ def serialize_explotacion(farm_id):
                 )
                 fertilizations.extend(ferts if isinstance(ferts, list) else [])
 
+        # A withdrawn or unledgered record must never reach the document.
+        siex_records.require_current(tenant, treatments, fertilizations)
+
         # 6. Generate XML
         xml_str = serialize_explotacion_to_xml(
             farm, parcelas, enclosures, treatments, fertilizations,
@@ -1506,6 +1517,8 @@ def serialize_explotacion(farm_id):
 
     except SourceReadError:
         raise
+    except siex_records.RecordError as e:
+        return jsonify(e.body()), e.status
     except Exception as e:
         logger.error(f"Serialization error for farm {farm_id}: {e}", exc_info=True)
         return jsonify({'error': f'Error de serialización: {str(e)}'}), 500
@@ -1584,6 +1597,12 @@ def submit_to_iuws(farm_id):
             # The broker holds only current records (withdrawals live in PostgreSQL).
             items = query_all(etype, tenant, {'q': f'hasAgriParcel=="{p_uri}"'})
             lst.extend(items if isinstance(items, list) else [])
+
+    # A withdrawn or unledgered record must never be sent.
+    try:
+        siex_records.require_current(tenant, treatments, fertilizations)
+    except siex_records.RecordError as e:
+        return jsonify(e.body()), e.status
 
     # 4. Serialize
     xml_str = serialize_explotacion_to_xml(
