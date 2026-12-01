@@ -212,34 +212,89 @@ def get_entity_by_uri(
         return 502, {"error": f"Orion-LD inaccesible: {e}"}
 
 
+# Orion-LD caps a page at 1000 entities and returns only 20 when no limit is sent
+# (measured with the production image, 2026-12-01).
+ORION_PAGE_LIMIT = 1000
+_MAX_PAGES = 100
+
+# "Active" must include entities that never carried isActive (core-created farms
+# and parcels): `isActive!=false` alone drops them silently.
+ACTIVE_Q = '(isActive!=false|!isActive)'
+
+
+class OrionReadError(RuntimeError):
+    """A read from Orion-LD failed; callers must not build a partial result."""
+
+    def __init__(self, entity_type: str, status: int, body: Any):
+        super().__init__(f"Orion-LD read of {entity_type} failed with status {status}")
+        self.entity_type = entity_type
+        self.status = status
+        self.body = body
+
+
 def query_entities(
     entity_type: str,
     tenant_id: str,
     query_params: Optional[Dict[str, str]] = None,
-) -> tuple[int, List[Dict[str, Any]]]:
+) -> tuple[int, Any]:
     """
-    Query NGSI-LD entities by type.
+    Query NGSI-LD entities by type, following pagination to the last page.
 
     Additional query_params are passed as NGSI-LD query parameters (q, georel, etc.).
+    A caller that sets `limit` or `offset` gets exactly that single page.
+    Returns (200, list) on success, or (status, error_body) on the first failed page.
     """
-    params = {
+    params: Dict[str, Any] = {
         'type': entity_type,
         'options': 'keyValues',
     }
     if query_params:
         params.update(query_params)
+    single_page = 'limit' in params or 'offset' in params
+    if not single_page:
+        params['limit'] = ORION_PAGE_LIMIT
+        params['offset'] = 0
 
-    try:
-        r = requests.get(
-            f"{ORION_URL}/ngsi-ld/v1/entities",
-            params=params,
-            headers=_ngsi_ld_headers(tenant_id, with_content_type=False),
-            timeout=10,
-        )
-        return r.status_code, r.json() if r.text else []
-    except requests.RequestException as e:
-        logger.error(f"Orion-LD query_entities error: {e}")
-        return 502, {"error": f"Orion-LD inaccesible: {e}"}
+    results: List[Dict[str, Any]] = []
+    for _ in range(_MAX_PAGES):
+        try:
+            r = requests.get(
+                f"{ORION_URL}/ngsi-ld/v1/entities",
+                params=params,
+                headers=_ngsi_ld_headers(tenant_id, with_content_type=False),
+                timeout=10,
+            )
+        except requests.RequestException as e:
+            logger.error(f"Orion-LD query_entities error type={entity_type}: {e}")
+            return 502, {"error": f"Orion-LD inaccesible: {e}"}
+        if r.status_code != 200:
+            logger.error("Orion-LD query_entities status=%s type=%s", r.status_code, entity_type)
+            try:
+                body = r.json() if r.text else {}
+            except ValueError:
+                body = {"error": r.text[:500]}
+            return r.status_code, body
+        page = r.json() if r.text else []
+        if not isinstance(page, list):
+            return 502, {"error": "Respuesta inesperada de Orion-LD"}
+        results.extend(page)
+        if single_page or len(page) < ORION_PAGE_LIMIT:
+            return 200, results
+        params['offset'] += ORION_PAGE_LIMIT
+    logger.error("Orion-LD query_entities exceeded %d pages type=%s", _MAX_PAGES, entity_type)
+    return 507, {"error": "Demasiadas entidades para una sola consulta"}
+
+
+def query_all(
+    entity_type: str,
+    tenant_id: str,
+    query_params: Optional[Dict[str, str]] = None,
+) -> List[Dict[str, Any]]:
+    """Every matching entity, or OrionReadError: never a silently partial list."""
+    status, body = query_entities(entity_type, tenant_id, query_params)
+    if status != 200 or not isinstance(body, list):
+        raise OrionReadError(entity_type, status, body)
+    return body
 
 
 def update_entity(

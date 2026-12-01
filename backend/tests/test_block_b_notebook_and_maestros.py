@@ -130,7 +130,7 @@ class TestCampaignNotebookAggregator:
             'sheets': [],
         }
 
-        with patch('app.notebook_aggregator.query_entities', side_effect=_fake_query), \
+        with patch('app.orion_client.query_entities', side_effect=_fake_query), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=(equipos, aplicadores)), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=fast_plan):
             nb = build_campaign_notebook('acme', 2026, vulnerable_zone=True)
@@ -151,7 +151,7 @@ class TestCampaignNotebookAggregator:
 
     def test_exports_html_xlsx_and_pdf(self):
         farms, parcels, ops = _sample_orion_data()
-        with patch('app.notebook_aggregator.query_entities', side_effect=lambda t, *a: (200, {'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': ops}.get(t, []))), \
+        with patch('app.orion_client.query_entities', side_effect=lambda t, *a: (200, {'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': ops}.get(t, []))), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
             nb = build_campaign_notebook('acme', 2026, vulnerable_zone=False)
@@ -226,3 +226,38 @@ class TestMaestrosAndExportEndpoints:
         assert r.status_code == 200
         assert 'spreadsheetml' in r.content_type
         assert r.data[:2] == b'PK'
+
+
+class TestNotebookReadIntegrity:
+    """C2/C3: the notebook includes core parcels and aborts on a failed read."""
+
+    def test_notebook_uses_inclusive_active_filter(self):
+        from app.orion_client import ACTIVE_Q
+        calls = []
+
+        def fake_query(entity_type, tenant, params=None):
+            calls.append((entity_type, (params or {}).get('q')))
+            return 200, []
+
+        with patch('app.orion_client.query_entities', side_effect=fake_query):
+            try:
+                build_campaign_notebook('acme', 2026)
+            except Exception:
+                pass
+        qs = dict(calls)
+        assert qs.get('AgriFarm') == ACTIVE_Q
+        assert qs.get('AgriParcel') == ACTIVE_Q
+
+    def test_notebook_endpoint_503_when_orion_fails(self, client, monkeypatch):
+        from app.orion_client import OrionReadError
+        with patch('app.notebook_aggregator.build_campaign_notebook',
+                   side_effect=OrionReadError('AgriParcel', 500, {})):
+            r = client.get('/api/modules/cue/cuaderno/2026', headers=user_headers(monkeypatch, 'acme'))
+        assert r.status_code == 503
+
+    def test_tenant_filter_keeps_core_entities(self):
+        from flask import g as _g
+        from app.cue_api import _tenant_filter
+        with app.test_request_context('/'):
+            _g.tenant = 'acme'
+            assert _tenant_filter() == '(tenantId=="acme"|!tenantId)'

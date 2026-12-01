@@ -23,6 +23,7 @@ from .common.db import get_postgres_url
 from .orion_client import (
     _entity_uri, _property, _relationship, _geo_property,
     create_entity, get_entity, query_entities, update_entity, delete_entity,
+    ACTIVE_Q, OrionReadError, query_all,
 )
 from .orion_sync import process_notification
 from .serializers.siex_serializer import (
@@ -143,7 +144,9 @@ cue_bp = Blueprint('cue', __name__, url_prefix='/api/modules/cue')
 def _tenant_filter():
     """Build NGSI-LD query filter string for current tenant."""
     tenant = get_current_tenant()
-    return f'tenantId=="{tenant}"'
+    # Tenant isolation is the NGSILD-Tenant header; this filter is defence in depth
+    # for CUE-written entities and must keep core entities, which carry no tenantId.
+    return f'(tenantId=="{tenant}"|!tenantId)'
 
 
 def get_pg_conn():
@@ -249,7 +252,7 @@ def list_explotaciones():
     incluir_inactivos = request.args.get('incluir_inactivos', 'false').lower() == 'true'
     q_parts = [_tenant_filter()]
     if not incluir_inactivos:
-        q_parts.append('isActive!=false')
+        q_parts.append(ACTIVE_Q)
 
     municipio = request.args.get('municipio')
     if municipio:
@@ -463,7 +466,7 @@ def list_parcelas_by_farm(farm_id):
     incluir_inactivos = request.args.get('incluir_inactivos', 'false').lower() == 'true'
     q_parts = [_tenant_filter(), f'hasAgriFarm=="{farm_uri}"']
     if not incluir_inactivos:
-        q_parts.append('isActive!=false')
+        q_parts.append(ACTIVE_Q)
     q = ';'.join(q_parts)
     status, data = query_entities('AgriParcel', tenant, {'q': q})
     if status != 200:
@@ -596,7 +599,7 @@ def list_declaraciones_by_parcela(parcel_id):
     incluir_inactivos = request.args.get('incluir_inactivos', 'false').lower() == 'true'
     q_parts = [_tenant_filter(), f'hasAgriParcel=="{parcel_uri}"']
     if not incluir_inactivos:
-        q_parts.append('isActive!=false')
+        q_parts.append(ACTIVE_Q)
     q = ';'.join(q_parts)
     status, data = query_entities('AgriCropDeclaration', tenant, {'q': q})
     if status != 200:
@@ -783,7 +786,7 @@ def list_recintos_by_declaracion(decl_id):
     incluir_inactivos = request.args.get('incluir_inactivos', 'false').lower() == 'true'
     q_parts = [_tenant_filter(), f'hasAgriCropDeclaration=="{decl_uri}"']
     if not incluir_inactivos:
-        q_parts.append('isActive!=false')
+        q_parts.append(ACTIVE_Q)
     q = ';'.join(q_parts)
     status, data = query_entities('SigpacEnclosure', tenant, {'q': q})
     if status != 200:
@@ -1063,7 +1066,7 @@ def list_tratamientos():
     incluir_inactivos = request.args.get('incluir_inactivos', 'false').lower() == 'true'
     q_parts = [_tenant_filter()]
     if not incluir_inactivos:
-        q_parts.append('isActive!=false')
+        q_parts.append(ACTIVE_Q)
     if parcela_id:
         parcela_uri = _resolve_parcel_uri(tenant, parcela_id)
         q_parts.append(f'hasAgriParcel=="{parcela_uri}"')
@@ -1218,7 +1221,7 @@ def list_fertilizaciones():
     incluir_inactivos = request.args.get('incluir_inactivos', 'false').lower() == 'true'
     q_parts = [_tenant_filter()]
     if not incluir_inactivos:
-        q_parts.append('isActive!=false')
+        q_parts.append(ACTIVE_Q)
     if parcela_id:
         parcela_uri = _resolve_parcel_uri(tenant, parcela_id)
         q_parts.append(f'hasAgriParcel=="{parcela_uri}"')
@@ -1561,9 +1564,9 @@ def _fetch_enclosures_for_parcelas(tenant: str, parcelas: list) -> list:
         if not p_uri.startswith('urn:ngsi-ld:'):
             p_uri = _entity_uri('AgriParcel', tenant, p_id)
 
-        _, decls = query_entities(
+        decls = query_all(
             'AgriCropDeclaration', tenant,
-            {'q': f'hasAgriParcel=="{p_uri}";isActive!=false'}
+            {'q': f'hasAgriParcel=="{p_uri}";{ACTIVE_Q}'}
         )
         decls = decls if isinstance(decls, list) else []
 
@@ -1577,18 +1580,18 @@ def _fetch_enclosures_for_parcelas(tenant: str, parcelas: list) -> list:
                 continue
             if not d_uri.startswith('urn:ngsi-ld:'):
                 d_uri = _entity_uri('AgriCropDeclaration', tenant, d_id)
-            _, encs = query_entities(
+            encs = query_all(
                 'SigpacEnclosure', tenant,
-                {'q': f'hasAgriCropDeclaration=="{d_uri}";isActive!=false'}
+                {'q': f'hasAgriCropDeclaration=="{d_uri}";{ACTIVE_Q}'}
             )
             if isinstance(encs, list):
                 parcel_encs.extend(encs)
 
         # Fallback for legacy enclosures linked directly to AgriParcel
         if not parcel_encs:
-            _, direct_encs = query_entities(
+            direct_encs = query_all(
                 'SigpacEnclosure', tenant,
-                {'q': f'hasAgriParcel=="{p_uri}";isActive!=false'}
+                {'q': f'hasAgriParcel=="{p_uri}";{ACTIVE_Q}'}
             )
             if isinstance(direct_encs, list):
                 parcel_encs.extend(direct_encs)
@@ -1630,9 +1633,9 @@ def serialize_explotacion(farm_id):
 
         # 2. Fetch parcelas for this farm
         farm_uri = _entity_uri('AgriFarm', tenant, farm_id)
-        _, parcelas = query_entities(
+        parcelas = query_all(
             'AgriParcel', tenant,
-            {'q': f'hasAgriFarm=="{farm_uri}";isActive!=false'}
+            {'q': f'hasAgriFarm=="{farm_uri}";{ACTIVE_Q}'}
         )
         parcelas = parcelas if isinstance(parcelas, list) else []
 
@@ -1645,9 +1648,9 @@ def serialize_explotacion(farm_id):
             p_id = p.get('id', '').split(':')[-1] if isinstance(p, dict) else ''
             if p_id:
                 p_uri = _entity_uri('AgriParcel', tenant, p_id)
-                _, trts = query_entities(
+                trts = query_all(
                     'AgriPest', tenant,
-                    {'q': f'hasAgriParcel=="{p_uri}";isActive!=false'}
+                    {'q': f'hasAgriParcel=="{p_uri}";{ACTIVE_Q}'}
                 )
                 treatments.extend(trts if isinstance(trts, list) else [])
 
@@ -1657,9 +1660,9 @@ def serialize_explotacion(farm_id):
             p_id = p.get('id', '').split(':')[-1] if isinstance(p, dict) else ''
             if p_id:
                 p_uri = _entity_uri('AgriParcel', tenant, p_id)
-                _, ferts = query_entities(
+                ferts = query_all(
                     'AgriFertilize', tenant,
-                    {'q': f'hasAgriParcel=="{p_uri}";isActive!=false'}
+                    {'q': f'hasAgriParcel=="{p_uri}";{ACTIVE_Q}'}
                 )
                 fertilizations.extend(ferts if isinstance(ferts, list) else [])
 
@@ -1688,6 +1691,8 @@ def serialize_explotacion(farm_id):
             'xsd_validation': validation_result,
         }), 200
 
+    except OrionReadError:
+        raise
     except Exception as e:
         logger.error(f"Serialization error for farm {farm_id}: {e}", exc_info=True)
         return jsonify({'error': f'Error de serialización: {str(e)}'}), 500
@@ -1749,7 +1754,7 @@ def submit_to_iuws(farm_id):
 
     # 3. Fetch related entities
     farm_uri = _entity_uri('AgriFarm', tenant, farm_id)
-    _, parcelas = query_entities('AgriParcel', tenant, {'q': f'hasAgriFarm=="{farm_uri}";isActive!=false'})
+    parcelas = query_all('AgriParcel', tenant, {'q': f'hasAgriFarm=="{farm_uri}";{ACTIVE_Q}'})
     parcelas = parcelas if isinstance(parcelas, list) else []
 
     enclosures = _fetch_enclosures_for_parcelas(tenant, parcelas)
@@ -1763,7 +1768,7 @@ def submit_to_iuws(farm_id):
             ('AgriPest', treatments),
             ('AgriFertilize', fertilizations),
         ]:
-            _, items = query_entities(etype, tenant, {'q': f'hasAgriParcel=="{p_uri}";isActive!=false'})
+            items = query_all(etype, tenant, {'q': f'hasAgriParcel=="{p_uri}";{ACTIVE_Q}'})
             lst.extend(items if isinstance(items, list) else [])
 
     # 4. Serialize
@@ -2128,6 +2133,16 @@ def export_campaign_notebook(campaign):
         mimetype='application/pdf',
         headers={'Content-Disposition': f'attachment; filename="{filename}"'},
     )
+
+
+@app.errorhandler(OrionReadError)
+def _orion_read_failed(exc):
+    # A legal document (notebook, SIEX payload) is never produced from a partial read.
+    logger.error("Aborting request: %s path=%s", exc, request.path)
+    return jsonify({
+        'error': 'No se pudieron leer los datos de la explotación; inténtelo más tarde',
+        'tipo_entidad': exc.entity_type,
+    }), 503
 
 
 from .gestor_routes import gestor_bp

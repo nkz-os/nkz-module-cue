@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for Orion-LD client — query injection prevention."""
 
+from unittest.mock import MagicMock, patch
 import pytest
 import sys
 import os
@@ -84,3 +85,54 @@ class TestEntityURISafety:
         assert '123' not in uri.split(':')[1]
         assert '!' not in uri
         assert 'AgriFarm' in uri
+
+
+class TestQueryPaginationAndFailures:
+    """C2: every page is read; a failed read is an error, never a short list."""
+
+    @staticmethod
+    def _resp(status, body):
+        import json as _json
+        r = MagicMock()
+        r.status_code = status
+        r.text = _json.dumps(body)
+        r.json.return_value = body
+        return r
+
+    def test_follows_pages_until_short_page(self):
+        from app import orion_client
+        pages = [[{'id': f'e{i}'} for i in range(1000)], [{'id': 'last'}]]
+        seen = []
+
+        def fake_get(url, params=None, headers=None, timeout=None):
+            seen.append((params['limit'], params['offset']))
+            return self._resp(200, pages[len(seen) - 1])
+
+        with patch.object(orion_client.requests, 'get', side_effect=fake_get):
+            status, body = orion_client.query_entities('AgriParcel', 'acme', {'q': 'x'})
+        assert status == 200 and len(body) == 1001
+        assert seen == [(1000, 0), (1000, 1000)]
+
+    def test_explicit_limit_is_single_page(self):
+        from app import orion_client
+        with patch.object(orion_client.requests, 'get',
+                          return_value=self._resp(200, [{'id': 'a'}] * 5)) as g:
+            status, body = orion_client.query_entities('AgriParcel', 'acme', {'limit': '5'})
+        assert status == 200 and len(body) == 5 and g.call_count == 1
+
+    def test_failed_later_page_is_an_error(self):
+        from app import orion_client
+        responses = [self._resp(200, [{'id': 'x'}] * 1000), self._resp(500, {'title': 'boom'})]
+        with patch.object(orion_client.requests, 'get', side_effect=responses):
+            status, _ = orion_client.query_entities('AgriParcel', 'acme')
+        assert status == 500
+
+    def test_query_all_raises_on_failure(self):
+        from app import orion_client
+        with patch.object(orion_client.requests, 'get', return_value=self._resp(503, {})):
+            with pytest.raises(orion_client.OrionReadError):
+                orion_client.query_all('AgriParcel', 'acme')
+
+    def test_active_filter_keeps_entities_without_flag(self):
+        from app.orion_client import ACTIVE_Q
+        assert ACTIVE_Q == '(isActive!=false|!isActive)'

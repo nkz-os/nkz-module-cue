@@ -432,7 +432,7 @@ class TestSubmissionIntegrity:
         with patch('app.cue_api.get_entity', return_value=(200, farm)), \
                 patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
                 patch('app.cue_api.resolve_iuws_url', return_value='https://iuws.example.org'), \
-                patch('app.cue_api.query_entities', return_value=(200, [])), \
+                patch('app.cue_api.query_all', return_value=[]), \
                 patch('app.cue_api._fetch_enclosures_for_parcelas', return_value=[]), \
                 patch('app.cue_api.serialize_explotacion_to_xml', return_value='<x/>'), \
                 patch('app.cue_api.validate_against_xsd', return_value=(True, None)), \
@@ -457,7 +457,7 @@ class TestSubmissionIntegrity:
         with patch('app.cue_api.get_entity', return_value=(200, farm)), \
                 patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
                 patch('app.cue_api.resolve_iuws_url', return_value='https://iuws.example.org'), \
-                patch('app.cue_api.query_entities', return_value=(200, [])), \
+                patch('app.cue_api.query_all', return_value=[]), \
                 patch('app.cue_api._fetch_enclosures_for_parcelas', return_value=[]), \
                 patch('app.cue_api.serialize_explotacion_to_xml', return_value='<x/>'), \
                 patch('app.cue_api.validate_against_xsd', return_value=(True, None)), \

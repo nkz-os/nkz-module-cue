@@ -23,7 +23,7 @@ from psycopg2.extras import RealDictCursor
 import requests
 
 from .common.db import get_postgres_url
-from .orion_client import query_entities
+from .orion_client import ACTIVE_Q, query_all
 from .rules.engine import validate_fertilizacion_campanya
 
 logger = logging.getLogger(__name__)
@@ -144,11 +144,11 @@ def build_campaign_notebook(
     incidencias: List[Dict[str, Any]] = []
 
     # 1. Core entities: AgriFarm & AgriParcel
-    _, farms_raw = query_entities('AgriFarm', tenant_id, {'q': 'isActive!=false'})
-    farms = farms_raw if isinstance(farms_raw, list) else []
+    # A failed read raises OrionReadError: a legal notebook is never built from a
+    # partial view of the farm.
+    farms = query_all('AgriFarm', tenant_id, {'q': ACTIVE_Q})
 
-    _, parcels_raw = query_entities('AgriParcel', tenant_id, {'q': 'isActive!=false'})
-    parcels = parcels_raw if isinstance(parcels_raw, list) else []
+    parcels = query_all('AgriParcel', tenant_id, {'q': ACTIVE_Q})
     parcel_map: Dict[str, dict] = {}
     parcel_rows: List[dict] = []
     total_area_ha = 0.0
@@ -203,8 +203,7 @@ def build_campaign_notebook(
         aplicadores.append(item)
 
     # 3. Completed operations from field-operations (AgriParcelOperation)
-    _, ops_raw = query_entities('AgriParcelOperation', tenant_id, {'q': 'status=="completed"', 'limit': '1000'})
-    ops = ops_raw if isinstance(ops_raw, list) else []
+    ops = query_all('AgriParcelOperation', tenant_id, {'q': 'status=="completed"'})
 
     tratamientos: List[dict] = []
     fertilizaciones: List[dict] = []
