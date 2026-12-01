@@ -313,3 +313,88 @@ class TestKeycloakServiceAccountToken:
         assert captured['url'] == 'http://keycloak-service:8080/auth/realms/test-realm/protocol/openid-connect/token'
         assert 'grant_type=client_credentials' in captured['body']
         assert 'client_id=cue-user-lookup' in captured['body']
+
+
+class TestAuthBoundary:
+    """I1/I2: auth errors stay auth errors; the shared secret reaches only catalogues."""
+
+    def test_route_bug_is_not_reported_as_auth_error(self, client, monkeypatch):
+        from tests.auth_helpers import user_headers
+        headers = user_headers(monkeypatch, 'acme')
+        app.config['PROPAGATE_EXCEPTIONS'] = False
+        try:
+            with patch('app.cue_api.query_entities', side_effect=ValueError('route bug')):
+                r = client.get('/api/modules/cue/explotaciones', headers=headers)
+        finally:
+            app.config['PROPAGATE_EXCEPTIONS'] = None
+        assert r.status_code == 500
+        assert (r.get_json(silent=True) or {}).get('error') != 'Error de autenticación'
+
+    def test_malformed_token_with_valid_hmac_is_401(self, client, monkeypatch):
+        monkeypatch.setenv('REQUIRE_HMAC_SIGNATURE', 'true')
+        monkeypatch.setenv('HMAC_SECRET', 'super-secret')
+        r = client.get(
+            '/api/modules/cue/explotaciones',
+            headers={
+                'Authorization': 'Bearer garbage',
+                'X-Tenant-ID': 'acme',
+                'X-Auth-Signature': _sign_hmac('super-secret', 'garbage', 'acme'),
+            },
+        )
+        assert r.status_code == 401
+
+    @pytest.mark.parametrize('path', [
+        '/api/modules/cue/explotaciones',
+        '/api/modules/cue/cuaderno/2026',
+        '/api/modules/cue/submissions/1',
+        '/api/modules/cue/equipos-roma',
+    ])
+    def test_internal_secret_cannot_read_tenant_data(self, client, monkeypatch, path):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        r = client.get(path, headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
+        assert r.status_code == 403
+
+    def test_internal_secret_reads_catalogue(self, client, monkeypatch):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        fake_cur = MagicMock()
+        fake_cur.fetchone.return_value = None
+        fake_conn = MagicMock()
+        fake_conn.cursor.return_value = fake_cur
+        with patch('app.cue_api.get_pg_conn', return_value=fake_conn):
+            r = client.get(
+                '/api/modules/cue/productos-ropo/ES-00001',
+                headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'},
+            )
+        assert r.status_code not in (401, 403)
+
+    @pytest.mark.parametrize('tenant', ['', 'any-tenant"x', 'a"||tenantId=="b', 'ab'])
+    def test_internal_secret_rejects_invalid_tenant(self, client, monkeypatch, tenant):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        r = client.get(
+            '/api/modules/cue/productos-ropo',
+            headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': tenant},
+        )
+        assert r.status_code == 400
+
+    def test_wrong_internal_secret_is_401(self, client, monkeypatch):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        r = client.get(
+            '/api/modules/cue/productos-ropo',
+            headers={'X-Internal-Service-Secret': 'nope', 'X-Tenant-ID': 'acme'},
+        )
+        assert r.status_code == 401
+
+    def test_user_tenant_header_with_quote_rejected(self, client, monkeypatch):
+        monkeypatch.setenv('REQUIRE_HMAC_SIGNATURE', 'true')
+        monkeypatch.setenv('HMAC_SECRET', 'super-secret')
+        token = _make_jwt('acme')
+        bad = 'acme"x'
+        r = client.get(
+            '/api/modules/cue/explotaciones',
+            headers={
+                'Authorization': f'Bearer {token}',
+                'X-Tenant-ID': bad,
+                'X-Auth-Signature': _sign_hmac('super-secret', token, bad),
+            },
+        )
+        assert r.status_code == 401

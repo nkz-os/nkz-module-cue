@@ -7,6 +7,7 @@
 # Integrated gestor cross-tenant support — transparent to all routes.
 
 import os
+import re
 import hmac
 import hashlib
 import time
@@ -102,104 +103,140 @@ def get_request_token():
     return request.cookies.get('nkz_token')
 
 
+# Tenant ids reach Orion headers and NGSI-LD `q` filters: accept only the platform
+# alphabet so a crafted header can never break out of a filter string.
+_TENANT_ID_RE = re.compile(r'^[A-Za-z0-9_-]{3,63}$')
+
+# Read-only GET routes the internal-service secret may call without a user JWT:
+# the national product catalogues consumed by field-operations and the agent.
+# Tenant data (farms, notebooks, submissions, SIEX payloads) is never reachable
+# with the shared secret alone.
+_INTERNAL_READ_PATTERNS = (
+    re.compile(r'^/api/modules/cue/productos-ropo(/[^/]+)?$'),
+    re.compile(r'^/api/modules/cue/productos-fertilizantes(/[^/]+)?$'),
+)
+
+
+def _valid_tenant_id(tenant_id) -> bool:
+    return isinstance(tenant_id, str) and bool(_TENANT_ID_RE.match(tenant_id))
+
+
+def _internal_route_allowed() -> bool:
+    if request.method == 'GET':
+        return any(p.match(request.path) for p in _INTERNAL_READ_PATTERNS)
+    return request.method == 'POST' and request.path in _INTERNAL_WRITE_PATHS
+
+
+def _set_identity(payload, tenant_id, user_id, username, email, roles):
+    g.current_user = payload
+    g.tenant = tenant_id
+    g.tenant_id = tenant_id
+    g.user_id = user_id
+    g.username = username
+    g.email = email
+    g.roles = roles
+
+
+def _authenticate():
+    """Resolve identity and tenant into flask.g; return an error response or None."""
+    internal_secret = os.getenv("INTERNAL_SERVICE_SECRET", "")
+    provided = request.headers.get("X-Internal-Service-Secret", "")
+    if provided:
+        if not (internal_secret and hmac.compare_digest(provided, internal_secret)):
+            logger.warning("Rejected internal call: invalid secret path=%s", request.path)
+            return jsonify({'error': 'Credencial de servicio inválida'}), 401
+        if not _internal_route_allowed():
+            logger.warning("Rejected internal call: route not allowed method=%s path=%s",
+                           request.method, request.path)
+            return jsonify({'error': 'Ruta no permitida para llamadas de servicio'}), 403
+        tenant_id = request.headers.get("X-Tenant-ID", "")
+        if not _valid_tenant_id(tenant_id):
+            logger.warning("Rejected internal call: invalid tenant path=%s", request.path)
+            return jsonify({'error': 'X-Tenant-ID ausente o inválido'}), 400
+        logger.info("Internal service call method=%s path=%s tenant=%s",
+                    request.method, request.path, tenant_id)
+        _set_identity({}, tenant_id, "internal-service", "internal-service", "", [])
+        return None
+
+    token = get_request_token()
+    if not token:
+        return jsonify({'error': 'Falta cabecera de autorización o es inválida'}), 401
+
+    tenant_id = request.headers.get('X-Tenant-ID')
+
+    if _require_hmac():
+        hmac_secret = os.getenv('HMAC_SECRET', '')
+        sig_header = request.headers.get('X-Auth-Signature', '')
+        if not tenant_id or not verify_hmac_signature(hmac_secret, sig_header, token, tenant_id):
+            logger.warning("Rejected request with missing or invalid X-Auth-Signature")
+            return jsonify({'error': 'Firma de autenticación inválida o ausente'}), 401
+
+    try:
+        # The gateway validated the JWT signature; the HMAC above binds this exact
+        # token to the tenant, so the payload is trusted only through that binding.
+        payload = jwt.decode(token, options={"verify_signature": False, "verify_exp": True})
+    except jwt.ExpiredSignatureError:
+        logger.warning("Token expired")
+        return jsonify({'error': 'El token ha expirado'}), 401
+    except jwt.InvalidTokenError:
+        logger.warning("Rejected malformed token")
+        return jsonify({'error': 'Token inválido'}), 401
+
+    if not tenant_id:
+        tenant_id = payload.get('tenant_id') or payload.get('tenant-id') or payload.get('tenant')
+    if not _valid_tenant_id(tenant_id):
+        logger.warning("No valid tenant_id in token or X-Tenant-ID header")
+        return jsonify({'error': 'No se encontró un ID de tenant válido'}), 401
+
+    # Identity and roles come strictly from the HMAC-bound JWT payload,
+    # never from unsigned X-User-ID / X-User-Roles headers.
+    _set_identity(
+        payload, tenant_id, payload.get('sub'), payload.get('preferred_username'),
+        payload.get('email'), payload.get('realm_access', {}).get('roles', []),
+    )
+
+    # ── Gestor cross-tenant support ──
+    if GESTOR_ROLE in g.roles:
+        g.gestor_mode = True
+        g.gestor_sub = g.user_id
+        target_tenant = (
+            request.headers.get('X-Gestor-Target-Tenant')
+            or request.args.get('gestor_tenant')
+        )
+        if target_tenant and target_tenant != g.tenant:
+            if not _valid_tenant_id(target_tenant):
+                return jsonify({'error': 'Tenant destino inválido'}), 400
+            if not _validate_gestor_access(g.user_id, target_tenant):
+                return jsonify({
+                    'error': 'No está autorizado para gestionar este tenant',
+                    'gestor_sub': g.user_id,
+                    'target_tenant': target_tenant,
+                }), 403
+            logger.info("Gestor cross-tenant access gestor_sub=%s from=%s to=%s path=%s",
+                        g.user_id, g.tenant, target_tenant, request.path)
+            g.tenant = target_tenant
+            g.tenant_id = target_tenant
+            g.gestor_target_tenant = target_tenant
+    return None
+
+
+
 def require_auth(f):
     """
     Authentication decorator for Flask routes.
 
-    Trusts API Gateway validation:
-    - If X-Tenant-ID header is present, uses it (API Gateway already validated)
-    - Only decodes token to extract user info (no signature verification)
-    - Stores user info in Flask g for access in route handlers
+    Two caller kinds (see _authenticate): the internal-service secret, limited to
+    an explicit route allowlist, or a gateway-validated JWT bound to the tenant by
+    the platform HMAC signature. Identity and tenant are stored in flask.g.
     """
     @wraps(f)
     def decorated_function(*args, **kwargs):
-        internal_secret = os.getenv("INTERNAL_SERVICE_SECRET", "")
-        provided = request.headers.get("X-Internal-Service-Secret", "")
-        internal_method_ok = request.method == "GET" or (
-            request.method == "POST" and request.path in _INTERNAL_WRITE_PATHS
-        )
-        if (
-            internal_method_ok
-            and internal_secret
-            and provided
-            and hmac.compare_digest(provided, internal_secret)
-        ):
-            g.current_user = {}
-            g.tenant = request.headers.get("X-Tenant-ID", "")
-            g.tenant_id = g.tenant
-            g.user_id = "internal-service"
-            g.username = "internal-service"
-            g.email = ""
-            g.roles = []
-            return f(*args, **kwargs)
-        token = get_request_token()
-        if not token:
-            return jsonify({'error': 'Falta cabecera de autorización o es inválida'}), 401
-
-        tenant_id = request.headers.get('X-Tenant-ID')
-
-        if _require_hmac():
-            hmac_secret = os.getenv('HMAC_SECRET', '')
-            sig_header = request.headers.get('X-Auth-Signature', '')
-            if not tenant_id or not verify_hmac_signature(hmac_secret, sig_header, token, tenant_id):
-                logger.warning("Rejected request with missing or invalid X-Auth-Signature")
-                return jsonify({'error': 'Firma de autenticación inválida o ausente'}), 401
-
-        try:
-            payload = jwt.decode(token, options={
-                "verify_signature": False,
-                "verify_exp": True
-            })
-
-            if not tenant_id:
-                tenant_id = (
-                    payload.get('tenant_id')
-                    or payload.get('tenant-id')
-                    or payload.get('tenant')
-                )
-
-            if not tenant_id:
-                logger.warning("No tenant_id found in token or X-Tenant-ID header")
-                return jsonify({'error': 'No se encontró el ID del tenant'}), 401
-
-            # Identity and roles come strictly from the HMAC-bound JWT payload,
-            # never from unsigned X-User-ID / X-User-Roles headers.
-            g.current_user = payload
-            g.tenant = tenant_id
-            g.tenant_id = tenant_id
-            g.user_id = payload.get('sub')
-            g.username = payload.get('preferred_username')
-            g.email = payload.get('email')
-            g.roles = payload.get('realm_access', {}).get('roles', [])
-
-            # ── Gestor cross-tenant support ──
-            if GESTOR_ROLE in g.roles:
-                g.gestor_mode = True
-                g.gestor_sub = g.user_id
-                target_tenant = (
-                    request.headers.get('X-Gestor-Target-Tenant')
-                    or request.args.get('gestor_tenant')
-                )
-                if target_tenant and target_tenant != g.tenant:
-                    if _validate_gestor_access(g.user_id, target_tenant):
-                        g.tenant = target_tenant
-                        g.tenant_id = target_tenant
-                        g.gestor_target_tenant = target_tenant
-                    else:
-                        return jsonify({
-                            'error': 'No está autorizado para gestionar este tenant',
-                            'gestor_sub': g.user_id,
-                            'target_tenant': target_tenant,
-                        }), 403
-
-            return f(*args, **kwargs)
-
-        except jwt.ExpiredSignatureError:
-            logger.warning("Token expired")
-            return jsonify({'error': 'El token ha expirado'}), 401
-        except Exception as e:
-            logger.error(f"Error in auth decorator: {e}")
-            return jsonify({'error': 'Error de autenticación'}), 500
+        auth_error = _authenticate()
+        if auth_error is not None:
+            return auth_error
+        # The route runs outside the auth error handling: a route bug must surface
+        # as its own 500, never be reported as an authentication failure.
+        return f(*args, **kwargs)
 
     return decorated_function
 

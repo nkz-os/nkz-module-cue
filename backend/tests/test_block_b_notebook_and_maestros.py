@@ -13,6 +13,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from app.cue_api import app
+from tests.auth_helpers import user_headers
 from app.exporters import export_notebook_html, export_notebook_pdf, export_notebook_xlsx
 from app.notebook_aggregator import build_campaign_notebook
 from app.rules.engine import validate_fertilizacion_campanya
@@ -193,7 +194,7 @@ class TestFertilizationCampaignRules:
 
 
 class TestMaestrosAndExportEndpoints:
-    def test_maestros_equipos_roma_internal_read(self, client, monkeypatch):
+    def test_maestros_equipos_roma_user_read(self, client, monkeypatch):
         monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
         fake_cur = MagicMock()
         fake_cur.fetchall.return_value = [
@@ -201,11 +202,9 @@ class TestMaestrosAndExportEndpoints:
         ]
         fake_conn = MagicMock()
         fake_conn.cursor.return_value = fake_cur
+        headers = user_headers(monkeypatch, 'acme')
         with patch('app.maestros_routes._get_pg_conn', return_value=fake_conn):
-            r = client.get(
-                '/api/modules/cue/equipos-roma',
-                headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'},
-            )
+            r = client.get('/api/modules/cue/equipos-roma', headers=headers)
         assert r.status_code == 200
         data = r.get_json()
         assert data[0]['numero_roma'] == '31/100'
@@ -222,7 +221,7 @@ class TestMaestrosAndExportEndpoints:
         }):
             r = client.get(
                 '/api/modules/cue/cuaderno/2026/export?format=xlsx',
-                headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'},
+                headers=user_headers(monkeypatch, 'acme'),
             )
         assert r.status_code == 200
         assert 'spreadsheetml' in r.content_type
