@@ -23,7 +23,7 @@ from psycopg2.extras import RealDictCursor
 import requests
 
 from .common.db import get_postgres_url
-from .orion_client import ACTIVE_Q, query_all
+from .orion_client import ACTIVE_Q, SourceReadError, query_all
 from .rules.engine import validate_fertilizacion_campanya
 
 logger = logging.getLogger(__name__)
@@ -117,7 +117,12 @@ def _fetch_legal_masters(tenant_id: str) -> tuple[list[dict], list[dict]]:
         )
         aplicadores = [dict(r) for r in cur.fetchall()]
     except Exception as exc:
-        logger.warning("Could not load CUE legal masters for %s: %s", tenant_id, exc)
+        # ROMA equipment and ROPO cards are legal content of the notebook: a missing
+        # read must abort, not print an empty register.
+        logger.error("Could not load CUE legal masters for %s: %s", tenant_id, exc)
+        err = SourceReadError(f"CUE legal masters unavailable: {exc}")
+        err.entity_type = 'maestros'
+        raise err from exc
     finally:
         if cur:
             cur.close()

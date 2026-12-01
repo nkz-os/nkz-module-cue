@@ -118,12 +118,13 @@ _INTERNAL_READ_PATTERNS = (
 
 
 def _valid_tenant_id(tenant_id) -> bool:
-    return isinstance(tenant_id, str) and bool(_TENANT_ID_RE.match(tenant_id))
+    # fullmatch: `$` alone would accept a trailing newline.
+    return isinstance(tenant_id, str) and bool(_TENANT_ID_RE.fullmatch(tenant_id))
 
 
 def _internal_route_allowed() -> bool:
     if request.method == 'GET':
-        return any(p.match(request.path) for p in _INTERNAL_READ_PATTERNS)
+        return any(p.fullmatch(request.path) for p in _INTERNAL_READ_PATTERNS)
     return request.method == 'POST' and request.path in _INTERNAL_WRITE_PATHS
 
 
@@ -142,7 +143,9 @@ def _authenticate():
     internal_secret = os.getenv("INTERNAL_SERVICE_SECRET", "")
     provided = request.headers.get("X-Internal-Service-Secret", "")
     if provided:
-        if not (internal_secret and hmac.compare_digest(provided, internal_secret)):
+        # Bytes comparison: compare_digest raises TypeError on non-ASCII str input.
+        if not (internal_secret and hmac.compare_digest(
+                provided.encode('utf-8'), internal_secret.encode('utf-8'))):
             logger.warning("Rejected internal call: invalid secret path=%s", request.path)
             return jsonify({'error': 'Credencial de servicio inválida'}), 401
         if not _internal_route_allowed():

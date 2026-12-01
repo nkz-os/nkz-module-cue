@@ -365,7 +365,7 @@ class TestAuthBoundary:
                 '/api/modules/cue/productos-ropo/ES-00001',
                 headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'},
             )
-        assert r.status_code not in (401, 403)
+        assert r.status_code == 404  # reached the route: product not found
 
     @pytest.mark.parametrize('tenant', ['', 'any-tenant"x', 'a"||tenantId=="b', 'ab'])
     def test_internal_secret_rejects_invalid_tenant(self, client, monkeypatch, tenant):
@@ -376,13 +376,29 @@ class TestAuthBoundary:
         )
         assert r.status_code == 400
 
-    def test_wrong_internal_secret_is_401(self, client, monkeypatch):
+    @pytest.mark.parametrize('secret', ['nope', 'ñandú'])
+    def test_wrong_internal_secret_is_401_even_with_user_token(self, client, monkeypatch, secret):
+        from tests.auth_helpers import user_headers
         monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
-        r = client.get(
-            '/api/modules/cue/productos-ropo',
-            headers={'X-Internal-Service-Secret': 'nope', 'X-Tenant-ID': 'acme'},
-        )
+        headers = user_headers(monkeypatch, 'acme')
+        headers['X-Internal-Service-Secret'] = secret.encode('utf-8').decode('latin-1')
+        with patch('app.cue_api.query_entities', return_value=(200, [])):
+            r = client.get('/api/modules/cue/explotaciones', headers=headers)
         assert r.status_code == 401
+
+    @pytest.mark.parametrize('tenant', ['acme\n', 'acme\r', ' acme', 'a' * 64])
+    def test_tenant_validator_rejects_edge_values(self, tenant):
+        from app.auth_middleware import _valid_tenant_id
+        assert not _valid_tenant_id(tenant)
+        assert _valid_tenant_id('acme-coop_1')
+
+    def test_invalid_gestor_target_tenant_is_400(self, client, monkeypatch):
+        from tests.auth_helpers import user_headers
+        headers = user_headers(monkeypatch, 'acme', roles=['GestorCUE'])
+        with patch('app.auth_middleware._validate_gestor_access') as mock_val:
+            r = client.get('/api/modules/cue/explotaciones?gestor_tenant=b%22x', headers=headers)
+        assert r.status_code == 400
+        mock_val.assert_not_called()
 
     def test_user_tenant_header_with_quote_rejected(self, client, monkeypatch):
         monkeypatch.setenv('REQUIRE_HMAC_SIGNATURE', 'true')
@@ -507,3 +523,29 @@ class TestGestorEmailLookup:
         users = [{'id': 'u1', 'email': 'ana@example.org'}, {'id': 'u3', 'email': 'ana@example.org'}]
         result, _ = self._run(monkeypatch, users, 'ana@example.org')
         assert result is None
+
+
+class TestSubmitSendFailure:
+    def test_send_exception_records_rejection_and_purges_cert(self, client, monkeypatch):
+        from tests.auth_helpers import user_headers
+        monkeypatch.setenv('CUE_IUWS_SUBMIT_ENABLED', 'true')
+        headers = user_headers(monkeypatch, 'acme')
+        farm = {'id': 'urn:ngsi-ld:AgriFarm:acme:farm1', 'regepa': '310000000001',
+                'ownedBy': 'urn:ngsi-ld:Person:12345678Z'}
+        order = []
+        with patch('app.cue_api.get_entity', return_value=(200, farm)), \
+                patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
+                patch('app.cue_api.resolve_iuws_url', return_value='https://iuws.example.org'), \
+                patch('app.cue_api.query_all', return_value=[]), \
+                patch('app.cue_api._fetch_enclosures_for_parcelas', return_value=[]), \
+                patch('app.cue_api.serialize_explotacion_to_xml', return_value='<x/>'), \
+                patch('app.cue_api.validate_against_xsd', return_value=(True, None)), \
+                patch('app.cue_api.create_submission', return_value=9), \
+                patch('app.cue_api.transition_state',
+                      side_effect=lambda sid, st, *a, **k: order.append(st) or (True, 'ok')), \
+                patch('app.cue_api.submit_cue', side_effect=ConnectionError('tls')), \
+                patch('app.cue_api.purge_ephemeral_cert') as mock_purge:
+            r = client.post('/api/modules/cue/submit/farm1', json={}, headers=headers)
+        assert r.status_code == 502
+        assert order == ['validado', 'firmado', 'rechazado_con_errores']
+        mock_purge.assert_called_once()

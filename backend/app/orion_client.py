@@ -222,7 +222,13 @@ _MAX_PAGES = 100
 ACTIVE_Q = '(isActive!=false|!isActive)'
 
 
-class OrionReadError(RuntimeError):
+class SourceReadError(RuntimeError):
+    """A data source of a legal document could not be read; nothing partial is built."""
+
+    entity_type = ''
+
+
+class OrionReadError(SourceReadError):
     """A read from Orion-LD failed; callers must not build a partial result."""
 
     def __init__(self, entity_type: str, status: int, body: Any):

@@ -239,11 +239,10 @@ class TestNotebookReadIntegrity:
             calls.append((entity_type, (params or {}).get('q')))
             return 200, []
 
-        with patch('app.orion_client.query_entities', side_effect=fake_query):
-            try:
-                build_campaign_notebook('acme', 2026)
-            except Exception:
-                pass
+        with patch('app.orion_client.query_entities', side_effect=fake_query), \
+                patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
+                patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
+            build_campaign_notebook('acme', 2026)
         qs = dict(calls)
         assert qs.get('AgriFarm') == ACTIVE_Q
         assert qs.get('AgriParcel') == ACTIVE_Q
@@ -261,3 +260,17 @@ class TestNotebookReadIntegrity:
         with app.test_request_context('/'):
             _g.tenant = 'acme'
             assert _tenant_filter() == '(tenantId=="acme"|!tenantId)'
+
+    def test_notebook_503_when_legal_masters_unreadable(self, client, monkeypatch):
+        headers = user_headers(monkeypatch, 'acme')
+        with patch('app.orion_client.query_entities', return_value=(200, [])), \
+                patch('app.notebook_aggregator.psycopg2.connect', side_effect=RuntimeError('db down')):
+            r = client.get('/api/modules/cue/cuaderno/2026', headers=headers)
+        assert r.status_code == 503
+
+    def test_serialize_503_when_orion_fails(self, client, monkeypatch):
+        headers = user_headers(monkeypatch, 'acme')
+        with patch('app.cue_api.get_entity', return_value=(200, {'id': 'urn:ngsi-ld:AgriFarm:acme:f1'})), \
+                patch('app.orion_client.query_entities', return_value=(500, {'title': 'boom'})):
+            r = client.get('/api/modules/cue/serialize/f1', headers=headers)
+        assert r.status_code == 503

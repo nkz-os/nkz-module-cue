@@ -23,7 +23,7 @@ from .common.db import get_postgres_url
 from .orion_client import (
     _entity_uri, _property, _relationship, _geo_property,
     create_entity, get_entity, query_entities, update_entity, delete_entity,
-    ACTIVE_Q, OrionReadError, query_all,
+    ACTIVE_Q, OrionReadError, SourceReadError, query_all,
 )
 from .orion_sync import process_notification
 from .serializers.siex_serializer import (
@@ -1691,7 +1691,7 @@ def serialize_explotacion(farm_id):
             'xsd_validation': validation_result,
         }), 200
 
-    except OrionReadError:
+    except SourceReadError:
         raise
     except Exception as e:
         logger.error(f"Serialization error for farm {farm_id}: {e}", exc_info=True)
@@ -1819,6 +1819,10 @@ def submit_to_iuws(farm_id):
         if cert_pair:
             set_ephemeral_cert(*cert_pair)
         status, result = submit_cue(iuws_url, xml_str, nif, cif)
+    except Exception:
+        # The row must not stay at `validado` when the send itself blew up.
+        logger.exception("IUWS submission raised submission=%s", submission_id)
+        status, result = 502, {'error': 'Fallo de comunicación con la administración'}
     finally:
         # Always purge ephemeral cert after IUWS call, regardless of outcome
         purge_ephemeral_cert()
@@ -2135,7 +2139,7 @@ def export_campaign_notebook(campaign):
     )
 
 
-@app.errorhandler(OrionReadError)
+@app.errorhandler(SourceReadError)
 def _orion_read_failed(exc):
     # A legal document (notebook, SIEX payload) is never produced from a partial read.
     logger.error("Aborting request: %s path=%s", exc, request.path)
