@@ -72,6 +72,51 @@ def _float_or_none(val: Any) -> Optional[float]:
         return None
 
 
+
+def spraying_fields(op: dict) -> dict:
+    """Fields of a spraying AgriParcelOperation, as the notebook and the SIEX record read them."""
+    return {
+        'producto': _unwrap(op.get('productName')) or '',
+        'numero_registro': _unwrap(op.get('productRegistryRef')) or '',
+        'dosis': _float_or_none(op.get('productRate')),
+        'unidad_dosis': _unwrap(op.get('productRateUnit')) or 'L/ha',
+        'plaga_objeto': _unwrap(op.get('target')) or _unwrap(op.get('targetPest')) or '',
+        'superficie_tratada_ha': _float_or_none(op.get('treatedAreaHa')),
+        'volumen_caldo_l_ha': _float_or_none(op.get('sprayVolumeLHa')),
+        'equipo_roma': _unwrap(op.get('equipmentRoma')) or _unwrap(op.get('equipmentRef')) or '',
+        'aplicador_ropo': _unwrap(op.get('applicatorRopo')) or _unwrap(op.get('operator')) or '',
+        'asesor_gip': _unwrap(op.get('advisorRopo')) or '',
+        'justificacion_gip': _unwrap(op.get('gipJustification')) or '',
+        'lote': _unwrap(op.get('batchNumber')) or '',
+        'eficacia': _unwrap(op.get('efficacy')) or '',
+        'notas': _unwrap(op.get('notes')) or '',
+    }
+
+
+def fertilization_fields(op: dict) -> dict:
+    """Fields of a fertilization AgriParcelOperation, as the notebook and the SIEX record read them."""
+    rate = _float_or_none(op.get('fertilizerRate')) or 0.0
+    n_pct = _float_or_none(op.get('nitrogenContent')) or 0.0
+    p_pct = _float_or_none(op.get('phosphorusPentoxideContent')) or 0.0
+    k_pct = _float_or_none(op.get('potassiumOxideContent')) or 0.0
+    return {
+        'producto': _unwrap(op.get('fertilizerType')) or '',
+        'numero_registro': _unwrap(op.get('fertilizerRegistryRef')) or '',
+        'organico': bool(_unwrap(op.get('organicFertilizer'))),
+        'forma_n': _unwrap(op.get('nitrogenForm')) or '',
+        'dosis_kg_ha': round(rate, 3),
+        'contenido_n_pct': n_pct,
+        'contenido_p2o5_pct': p_pct,
+        'contenido_k2o_pct': k_pct,
+        'n_aplicado_kg_ha': round(rate * n_pct / 100.0, 2),
+        'p2o5_aplicado_kg_ha': round(rate * p_pct / 100.0, 2),
+        'k2o_aplicado_kg_ha': round(rate * k_pct / 100.0, 2),
+        'metodo_incorporacion': _unwrap(op.get('incorporationMethod')) or '',
+        'horas_incorporacion': _float_or_none(op.get('incorporationHours')),
+        'origen_organico_rega': _unwrap(op.get('organicOriginRega')) or '',
+        'notas': _unwrap(op.get('notes')) or '',
+    }
+
 def fetch_fast_plan_summary(
     tenant_id: str,
     parcel_urn: str,
@@ -235,21 +280,10 @@ def build_campaign_notebook(
                 'parcela_id': parcel_urn,
                 'parcela_nombre': parcel_name,
                 'cultivo': p_info.get('cultivo', ''),
-                'producto': _unwrap(op.get('productName')) or '',
-                'numero_registro': _unwrap(op.get('productRegistryRef')) or '',
-                'dosis': _float_or_none(op.get('productRate')),
-                'unidad_dosis': _unwrap(op.get('productRateUnit')) or 'L/ha',
-                'plaga_objeto': _unwrap(op.get('target')) or _unwrap(op.get('targetPest')) or '',
-                'superficie_tratada_ha': _float_or_none(op.get('treatedAreaHa')) or p_info.get('superficie_ha'),
-                'volumen_caldo_l_ha': _float_or_none(op.get('sprayVolumeLHa')),
-                'equipo_roma': _unwrap(op.get('equipmentRoma')) or _unwrap(op.get('equipmentRef')) or '',
-                'aplicador_ropo': _unwrap(op.get('applicatorRopo')) or _unwrap(op.get('operator')) or '',
-                'asesor_gip': _unwrap(op.get('advisorRopo')) or '',
-                'justificacion_gip': _unwrap(op.get('gipJustification')) or '',
-                'lote': _unwrap(op.get('batchNumber')) or '',
-                'eficacia': _unwrap(op.get('efficacy')) or '',
-                'notas': _unwrap(op.get('notes')) or '',
+                **spraying_fields(op),
             }
+            if not rec['superficie_tratada_ha']:
+                rec['superficie_tratada_ha'] = p_info.get('superficie_ha')
             missing_legal = [
                 k for k in ('numero_registro', 'plaga_objeto', 'equipo_roma', 'aplicador_ropo')
                 if not rec.get(k)
@@ -265,31 +299,13 @@ def build_campaign_notebook(
             tratamientos.append(rec)
 
         elif op_type == 'fertilization':
-            rate = _float_or_none(op.get('fertilizerRate')) or 0.0
-            n_pct = _float_or_none(op.get('nitrogenContent')) or 0.0
-            p_pct = _float_or_none(op.get('phosphorusPentoxideContent')) or 0.0
-            k_pct = _float_or_none(op.get('potassiumOxideContent')) or 0.0
             rec = {
                 'operation_id': op.get('id', ''),
                 'fecha': day,
                 'parcela_id': parcel_urn,
                 'parcela_nombre': parcel_name,
                 'cultivo': p_info.get('cultivo', ''),
-                'producto': _unwrap(op.get('fertilizerType')) or '',
-                'numero_registro': _unwrap(op.get('fertilizerRegistryRef')) or '',
-                'organico': bool(_unwrap(op.get('organicFertilizer'))),
-                'forma_n': _unwrap(op.get('nitrogenForm')) or '',
-                'dosis_kg_ha': round(rate, 3),
-                'contenido_n_pct': n_pct,
-                'contenido_p2o5_pct': p_pct,
-                'contenido_k2o_pct': k_pct,
-                'n_aplicado_kg_ha': round(rate * n_pct / 100.0, 2),
-                'p2o5_aplicado_kg_ha': round(rate * p_pct / 100.0, 2),
-                'k2o_aplicado_kg_ha': round(rate * k_pct / 100.0, 2),
-                'metodo_incorporacion': _unwrap(op.get('incorporationMethod')) or '',
-                'horas_incorporacion': _float_or_none(op.get('incorporationHours')),
-                'origen_organico_rega': _unwrap(op.get('organicOriginRega')) or '',
-                'notas': _unwrap(op.get('notes')) or '',
+                **fertilization_fields(op),
             }
             fertilizaciones.append(rec)
 

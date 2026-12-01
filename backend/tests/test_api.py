@@ -115,14 +115,14 @@ class TestInternalAuth:
 
     def test_internal_secret_bypasses_siex_write(self, client, monkeypatch):
         monkeypatch.setenv("INTERNAL_SERVICE_SECRET", "s3cr3t")
-        with patch("app.cue_api.create_entity", return_value=(201, {"id": "x"})):
+        with patch("app.siex_records.register", return_value=(201, {"id": "x"})) as reg:
             r = client.post(
                 "/api/modules/cue/tratamientos",
-                json={"validar": False, "nombre": "t"},
+                json={"operation_id": "urn:ngsi-ld:AgriParcelOperation:acmefarm:op1"},
                 headers={"X-Internal-Service-Secret": "s3cr3t", "X-Tenant-ID": "acmefarm"},
             )
-        assert r.status_code != 401
-        assert r.status_code in (200, 201)
+        assert r.status_code == 201
+        assert reg.call_args[0][:2] == ("acmefarm", "AgriPhytosanitary")
 
 
 class TestCultivoMatch:

@@ -1,0 +1,37 @@
+{
+  "id": "urn:ngsi-ld:AgriFertilize:tenant-a:op-0001",
+  "type": "AgriFertilize",
+  "name": {
+    "type": "Property",
+    "value": "NPK 15-15-15"
+  },
+  "subtype": {
+    "type": "Property",
+    "value": {
+      "code": "F-0000",
+      "name": "NPK 15-15-15"
+    }
+  },
+  "dose": {
+    "type": "Property",
+    "value": 200.0
+  },
+  "measure": {
+    "type": "Property",
+    "value": {
+      "symbol": "kg/ha"
+    }
+  },
+  "inidate": {
+    "type": "Property",
+    "value": "2026-05-01"
+  },
+  "detail": {
+    "type": "Property",
+    "value": "Example note"
+  },
+  "hasAgriParcel": {
+    "type": "Relationship",
+    "object": "urn:ngsi-ld:AgriParcel:tenant-a:parcel-0001"
+  }
+}

@@ -346,3 +346,65 @@ def delete_entity(
         entity_type, tenant_id, entity_id,
         {"isActive": _property(False)}
     )
+
+
+def append_attrs(
+    entity_type: str,
+    tenant_id: str,
+    entity_id: str,
+    attributes: Dict[str, Any],
+) -> tuple[int, Dict[str, Any]]:
+    """POST /attrs: create missing attributes and overwrite existing ones."""
+    uri = _entity_uri(entity_type, tenant_id, entity_id)
+    body = {"@context": _build_context(entity_type)}
+    body.update(attributes)
+    try:
+        r = requests.post(
+            f"{ORION_URL}/ngsi-ld/v1/entities/{uri}/attrs",
+            json=body,
+            headers=_ngsi_ld_headers(tenant_id),
+            timeout=10,
+        )
+        return r.status_code, r.json() if r.text else {}
+    except requests.RequestException as e:
+        logger.error(f"Orion-LD append_attrs error: {e}")
+        return 502, {"error": f"Orion-LD inaccesible: {e}"}
+
+
+def delete_attr(
+    entity_type: str,
+    tenant_id: str,
+    entity_id: str,
+    attr_name: str,
+) -> tuple[int, Dict[str, Any]]:
+    """DELETE one attribute of an entity."""
+    uri = _entity_uri(entity_type, tenant_id, entity_id)
+    try:
+        r = requests.delete(
+            f"{ORION_URL}/ngsi-ld/v1/entities/{uri}/attrs/{attr_name}",
+            headers=_ngsi_ld_headers(tenant_id, with_content_type=False),
+            timeout=10,
+        )
+        return r.status_code, r.json() if r.text else {}
+    except requests.RequestException as e:
+        logger.error(f"Orion-LD delete_attr error: {e}")
+        return 502, {"error": f"Orion-LD inaccesible: {e}"}
+
+
+def remove_entity(
+    entity_type: str,
+    tenant_id: str,
+    entity_id: str,
+) -> tuple[int, Dict[str, Any]]:
+    """DELETE the entity from the broker (records whose history lives in PostgreSQL)."""
+    uri = _entity_uri(entity_type, tenant_id, entity_id)
+    try:
+        r = requests.delete(
+            f"{ORION_URL}/ngsi-ld/v1/entities/{uri}",
+            headers=_ngsi_ld_headers(tenant_id, with_content_type=False),
+            timeout=10,
+        )
+        return r.status_code, r.json() if r.text else {}
+    except requests.RequestException as e:
+        logger.error(f"Orion-LD remove_entity error: {e}")
+        return 502, {"error": f"Orion-LD inaccesible: {e}"}

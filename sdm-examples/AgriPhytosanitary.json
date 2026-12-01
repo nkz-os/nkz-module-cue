@@ -1,0 +1,65 @@
+{
+  "id": "urn:ngsi-ld:AgriPhytosanitary:tenant-a:op-0001",
+  "type": "AgriPhytosanitary",
+  "name": {
+    "type": "Property",
+    "value": "Example fungicide"
+  },
+  "subtype": {
+    "type": "Property",
+    "value": {
+      "code": "ES-00000",
+      "name": "Example fungicide"
+    }
+  },
+  "dose": {
+    "type": "Property",
+    "value": "1.5"
+  },
+  "measure": {
+    "type": "Property",
+    "value": "L/ha"
+  },
+  "infection": {
+    "type": "Property",
+    "value": "Powdery mildew"
+  },
+  "machine": {
+    "type": "Property",
+    "value": [
+      {
+        "idmachine": "ROMA-0000"
+      }
+    ]
+  },
+  "dt": {
+    "type": "Property",
+    "value": "2026-05-01"
+  },
+  "tj": {
+    "type": "Property",
+    "value": [
+      "threshold"
+    ]
+  },
+  "batch": {
+    "type": "Property",
+    "value": "LOT-1"
+  },
+  "soup": {
+    "type": "Property",
+    "value": "300"
+  },
+  "surface": {
+    "type": "Property",
+    "value": "2.5"
+  },
+  "detail": {
+    "type": "Property",
+    "value": "Example note"
+  },
+  "hasAgriParcel": {
+    "type": "Relationship",
+    "object": "urn:ngsi-ld:AgriParcel:tenant-a:parcel-0001"
+  }
+}

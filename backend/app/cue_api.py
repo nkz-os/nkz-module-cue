@@ -26,6 +26,7 @@ from .orion_client import (
     ACTIVE_Q, OrionReadError, SourceReadError, query_all,
 )
 from .orion_sync import process_notification
+from . import siex_records
 from .serializers.siex_serializer import (
     serialize_explotacion_to_xml,
     validate_against_xsd,
@@ -1054,301 +1055,113 @@ def restore_recinto(enclosure_id):
 
 
 # =========================================================================
-# AGRIPESTTREATMENT ROUTES (mandatory since 1-ene-2026)
+# SIEX RECORDS: AgriPhytosanitary (/tratamientos) and AgriFertilize
+# (/fertilizaciones). Every record comes from one completed field operation;
+# see app/siex_records.py for the contract.
 # =========================================================================
+
+def _record_response(fn, *args):
+    try:
+        status, body = fn(*args)
+    except siex_records.RecordError as e:
+        return jsonify(e.body()), e.status
+    return jsonify(body), status
+
+
+def _list_records(record_type):
+    tenant = get_current_tenant()
+    params = {}
+    parcela_id = request.args.get('parcela_id')
+    if parcela_id:
+        params['q'] = f'hasAgriParcel=="{_resolve_parcel_uri(tenant, parcela_id)}"'
+    status, result = query_entities(record_type, tenant, params)
+    if status != 200:
+        return jsonify(result), status
+    items = result if isinstance(result, list) else []
+    if request.args.get('incluir_anulados', 'false').lower() == 'true':
+        items = items + siex_records.withdrawn_snapshots(tenant, record_type)
+    return jsonify(items), 200
+
+
+def _get_record(record_type, record_id):
+    tenant = get_current_tenant()
+    status, result = get_entity(record_type, tenant, record_id)
+    return jsonify(result), status
+
 
 @cue_bp.route('/tratamientos', methods=['GET'])
 @require_auth
 def list_tratamientos():
-    """List AgriPest entities for current tenant with optional filters."""
-    tenant = get_current_tenant()
-    parcela_id = request.args.get('parcela_id')
-    incluir_inactivos = request.args.get('incluir_inactivos', 'false').lower() == 'true'
-    q_parts = [_tenant_filter()]
-    if not incluir_inactivos:
-        q_parts.append(ACTIVE_Q)
-    if parcela_id:
-        parcela_uri = _resolve_parcel_uri(tenant, parcela_id)
-        q_parts.append(f'hasAgriParcel=="{parcela_uri}"')
-    q = ';'.join(q_parts)
-    status, result = query_entities('AgriPest', tenant, {'q': q})
-    if status == 200:
-        return jsonify(result), 200
-    return jsonify(result), status
+    """List current AgriPhytosanitary records (withdrawn ones on request)."""
+    return _list_records('AgriPhytosanitary')
 
 
 @cue_bp.route('/tratamientos', methods=['POST'])
 @require_auth
 def create_tratamiento():
-    """Create an AgriPest entity in Orion-LD."""
-    data = request.json or {}
-    tenant = get_current_tenant()
-    tratamiento_id = data.get('id') or _generate_id()
-
-    attributes = {
-        "name": _property(data.get('nombre', '')),
-        "productoROPORef": _property(data.get('producto_ropo', '')),
-        "dosisAplicada": _property({
-            "value": data.get('dosis', 0),
-            # ASSUMPTION: UN/CEFACT Rec 20 has no code for mass or volume per
-            # hectare. Kept as the written symbol; switching to kg/m2 (28) or
-            # l/m2 would require converting every stored value — confirm before
-            # continuing.
-            "unitCode": data.get('unidad_dosis', 'L/ha')
-        }),
-        "plagaObjeto": _property(data.get('plaga', '')),
-        "equipoAplicacion": _property(data.get('equipo', '')),
-        "aplicador": _property(data.get('aplicador', '')),
-        "horaAplicacion": _property(data.get('hora', '')),
-        "dateObserved": _property(data.get('fecha', '')),
-        "tenantId": _property(tenant),
-        "version": _property(1),
-        "isActive": _property(True),
-    }
-
-    parcela_raw = data.get('parcela_id', '')
-    if parcela_raw:
-        parcela_uri = _resolve_parcel_uri(tenant, parcela_raw)
-        attributes['hasAgriParcel'] = _relationship(parcela_uri)
-
-    # Validate against rules engine before creating
-    if data.get('validar', True):
-        from .rules.engine import validate_tratamiento as validate_tratamiento_rules
-        try:
-            fecha_app = date.fromisoformat(data.get('fecha', '')) if data.get('fecha') else date.today()
-        except (ValueError, TypeError):
-            fecha_app = date.today()
-
-        validation = validate_tratamiento_rules(
-            numero_registro=data.get('producto_ropo', ''),
-            dosis=float(data.get('dosis', 0)),
-            cultivo=data.get('cultivo', ''),
-            plaga=data.get('plaga', ''),
-            fecha_aplicacion=fecha_app,
-        )
-
-        if data.get('validacion_estricta', True) and not validation['valid']:
-            return jsonify({
-                'error': 'El tratamiento no supera las validaciones SIEX',
-                'validation': validation,
-            }), 422
-
-    status, result = create_entity('AgriPest', tenant, tratamiento_id, attributes)
-    if status in (200, 201, 204):
-        payload = dict(result) if isinstance(result, dict) else {}
-        payload.setdefault('id', _entity_uri('AgriPest', tenant, tratamiento_id))
-        return jsonify(payload), 201 if status == 204 else status
-    return jsonify(result), status
+    """Register the AgriPhytosanitary record of a completed spraying operation."""
+    return _record_response(siex_records.register, get_current_tenant(), 'AgriPhytosanitary',
+                            request.get_json(silent=True) or {})
 
 
 @cue_bp.route('/tratamientos/<tratamiento_id>', methods=['GET'])
 @require_auth
 def get_tratamiento(tratamiento_id):
-    """Get an AgriPest entity by ID."""
-    tenant = get_current_tenant()
-    status, result = get_entity('AgriPest', tenant, tratamiento_id)
-    return jsonify(result), status
-
-
-@cue_bp.route('/tratamientos/<tratamiento_id>', methods=['PUT'])
-@require_auth
-def update_tratamiento(tratamiento_id):
-    """Update an AgriPest entity."""
-    data = request.json or {}
-    tenant = get_current_tenant()
-    attributes = {}
-
-    for key, ngsi_key in [
-        ('nombre', 'name'),
-        ('producto_ropo', 'productoROPORef'),
-        ('plaga', 'plagaObjeto'),
-        ('equipo', 'equipoAplicacion'),
-        ('aplicador', 'aplicador'),
-        ('hora', 'horaAplicacion'),
-        ('fecha', 'dateObserved'),
-    ]:
-        if key in data:
-            attributes[ngsi_key] = _property(data[key])
-
-    if 'dosis' in data:
-        attributes['dosisAplicada'] = _property({
-            "value": data['dosis'],
-            # ASSUMPTION: UN/CEFACT Rec 20 has no code for mass or volume per
-            # hectare. Kept as the written symbol; switching to kg/m2 (28) or
-            # l/m2 would require converting every stored value — confirm before
-            # continuing.
-            "unitCode": data.get('unidad_dosis', 'L/ha')
-        })
-
-    status, result = update_entity('AgriPest', tenant, tratamiento_id, attributes)
-    if status == 204:
-        return jsonify({'status': 'updated'}), 200
-    return jsonify(result), status
+    return _get_record('AgriPhytosanitary', tratamiento_id)
 
 
 @cue_bp.route('/tratamientos/<tratamiento_id>', methods=['DELETE'])
 @require_auth
 def delete_tratamiento(tratamiento_id):
-    """Soft-delete an AgriPest."""
-    tenant = get_current_tenant()
-    status, result = delete_entity('AgriPest', tenant, tratamiento_id)
-    if status == 204:
-        return jsonify({'status': 'deleted'}), 200
-    return jsonify(result), status
+    """Withdraw a record (history kept in PostgreSQL, entity removed from the broker)."""
+    return _record_response(siex_records.withdraw, get_current_tenant(), 'AgriPhytosanitary', tratamiento_id)
 
 
 @cue_bp.route('/tratamientos/<tratamiento_id>/restore', methods=['POST'])
 @require_auth
 def restore_tratamiento(tratamiento_id):
-    """Restore a soft-deleted AgriPest."""
-    tenant = get_current_tenant()
-    status, result = update_entity('AgriPest', tenant, tratamiento_id, {'isActive': _property(True)})
-    if status == 204:
-        return jsonify({'status': 'restored', 'id': tratamiento_id}), 200
-    return jsonify(result), status
+    return _record_response(siex_records.restore, get_current_tenant(), 'AgriPhytosanitary', tratamiento_id)
 
-
-# =========================================================================
-# AGRIFERTILIZERAPPLICATION ROUTES (mandatory since 1-ene-2026)
-# =========================================================================
 
 @cue_bp.route('/fertilizaciones', methods=['GET'])
 @require_auth
 def list_fertilizaciones():
-    """List AgriFertilize entities for current tenant."""
-    tenant = get_current_tenant()
-    parcela_id = request.args.get('parcela_id')
-    incluir_inactivos = request.args.get('incluir_inactivos', 'false').lower() == 'true'
-    q_parts = [_tenant_filter()]
-    if not incluir_inactivos:
-        q_parts.append(ACTIVE_Q)
-    if parcela_id:
-        parcela_uri = _resolve_parcel_uri(tenant, parcela_id)
-        q_parts.append(f'hasAgriParcel=="{parcela_uri}"')
-    q = ';'.join(q_parts)
-    status, result = query_entities('AgriFertilize', tenant, {'q': q})
-    if status == 200:
-        return jsonify(result), 200
-    return jsonify(result), status
+    """List current AgriFertilize records (withdrawn ones on request)."""
+    return _list_records('AgriFertilize')
 
 
 @cue_bp.route('/fertilizaciones', methods=['POST'])
 @require_auth
 def create_fertilizacion():
-    """Create an AgriFertilize entity in Orion-LD."""
-    data = request.json or {}
-    tenant = get_current_tenant()
-    fertilizacion_id = data.get('id') or _generate_id()
-
-    attributes = {
-        "name": _property(data.get('nombre', '')),
-        "tipoFertilizante": _property(data.get('tipo', '')),
-        "dosisFertilizante": _property({
-            "value": data.get('dosis_kg_ha', 0),
-            # ASSUMPTION: UN/CEFACT Rec 20 has no code for mass or volume per
-            # hectare. Kept as the written symbol; switching to kg/m2 (28) or
-            # l/m2 would require converting every stored value — confirm before
-            # continuing.
-            "unitCode": "kg/ha"
-        }),
-        "contenidoN": _property({
-            "value": data.get('contenido_n_pct', 0),
-            "unitCode": "P1"
-        }),
-        "contenidoP": _property({
-            "value": data.get('contenido_p_pct', 0),
-            "unitCode": "P1"
-        }),
-        "dateObserved": _property(data.get('fecha', '')),
-        "tenantId": _property(tenant),
-        "version": _property(1),
-        "isActive": _property(True),
-    }
-
-    parcela_raw = data.get('parcela_id', '')
-    if parcela_raw:
-        parcela_uri = _resolve_parcel_uri(tenant, parcela_raw)
-        attributes['hasAgriParcel'] = _relationship(parcela_uri)
-
-    status, result = create_entity('AgriFertilize', tenant, fertilizacion_id, attributes)
-    if status in (200, 201, 204):
-        payload = dict(result) if isinstance(result, dict) else {}
-        payload.setdefault('id', _entity_uri('AgriFertilize', tenant, fertilizacion_id))
-        return jsonify(payload), 201 if status == 204 else status
-    return jsonify(result), status
+    """Register the AgriFertilize record of a completed fertilization operation."""
+    return _record_response(siex_records.register, get_current_tenant(), 'AgriFertilize',
+                            request.get_json(silent=True) or {})
 
 
 @cue_bp.route('/fertilizaciones/<fertilizacion_id>', methods=['GET'])
 @require_auth
 def get_fertilizacion(fertilizacion_id):
-    """Get an AgriFertilize entity by ID."""
-    tenant = get_current_tenant()
-    status, result = get_entity('AgriFertilize', tenant, fertilizacion_id)
-    return jsonify(result), status
-
-
-@cue_bp.route('/fertilizaciones/<fertilizacion_id>', methods=['PUT'])
-@require_auth
-def update_fertilizacion(fertilizacion_id):
-    """Update an AgriFertilize entity."""
-    data = request.json or {}
-    tenant = get_current_tenant()
-    attributes = {}
-
-    for key, ngsi_key in [
-        ('nombre', 'name'),
-        ('tipo', 'tipoFertilizante'),
-        ('fecha', 'dateObserved'),
-    ]:
-        if key in data:
-            attributes[ngsi_key] = _property(data[key])
-
-    if 'dosis_kg_ha' in data:
-        attributes['dosisFertilizante'] = _property({
-            "value": data['dosis_kg_ha'],
-            # ASSUMPTION: UN/CEFACT Rec 20 has no code for mass or volume per
-            # hectare. Kept as the written symbol; switching to kg/m2 (28) or
-            # l/m2 would require converting every stored value — confirm before
-            # continuing.
-            "unitCode": "kg/ha"
-        })
-    if 'contenido_n_pct' in data:
-        attributes['contenidoN'] = _property({
-            "value": data['contenido_n_pct'],
-            "unitCode": "P1"
-        })
-    if 'contenido_p_pct' in data:
-        attributes['contenidoP'] = _property({
-            "value": data['contenido_p_pct'],
-            "unitCode": "P1"
-        })
-
-    status, result = update_entity('AgriFertilize', tenant, fertilizacion_id, attributes)
-    if status == 204:
-        return jsonify({'status': 'updated'}), 200
-    return jsonify(result), status
+    return _get_record('AgriFertilize', fertilizacion_id)
 
 
 @cue_bp.route('/fertilizaciones/<fertilizacion_id>', methods=['DELETE'])
 @require_auth
 def delete_fertilizacion(fertilizacion_id):
-    """Soft-delete an AgriFertilize."""
-    tenant = get_current_tenant()
-    status, result = delete_entity('AgriFertilize', tenant, fertilizacion_id)
-    if status == 204:
-        return jsonify({'status': 'deleted'}), 200
-    return jsonify(result), status
+    return _record_response(siex_records.withdraw, get_current_tenant(), 'AgriFertilize', fertilizacion_id)
 
 
 @cue_bp.route('/fertilizaciones/<fertilizacion_id>/restore', methods=['POST'])
 @require_auth
 def restore_fertilizacion(fertilizacion_id):
-    """Restore a soft-deleted AgriFertilize."""
-    tenant = get_current_tenant()
-    status, result = update_entity('AgriFertilize', tenant, fertilizacion_id, {'isActive': _property(True)})
-    if status == 204:
-        return jsonify({'status': 'restored', 'id': fertilizacion_id}), 200
-    return jsonify(result), status
+    return _record_response(siex_records.restore, get_current_tenant(), 'AgriFertilize', fertilizacion_id)
+
+
+@cue_bp.route('/registros/estado', methods=['GET'])
+@require_auth
+def record_state():
+    """State of a record by URN (vigente | anulado | desconocido)."""
+    urn = request.args.get('urn', '')
+    return _record_response(siex_records.state, get_current_tenant(), urn)
 
 
 # =========================================================================
@@ -1649,8 +1462,8 @@ def serialize_explotacion(farm_id):
             if p_id:
                 p_uri = _entity_uri('AgriParcel', tenant, p_id)
                 trts = query_all(
-                    'AgriPest', tenant,
-                    {'q': f'hasAgriParcel=="{p_uri}";{ACTIVE_Q}'}
+                    'AgriPhytosanitary', tenant,
+                    {'q': f'hasAgriParcel=="{p_uri}"'}
                 )
                 treatments.extend(trts if isinstance(trts, list) else [])
 
@@ -1662,7 +1475,7 @@ def serialize_explotacion(farm_id):
                 p_uri = _entity_uri('AgriParcel', tenant, p_id)
                 ferts = query_all(
                     'AgriFertilize', tenant,
-                    {'q': f'hasAgriParcel=="{p_uri}";{ACTIVE_Q}'}
+                    {'q': f'hasAgriParcel=="{p_uri}"'}
                 )
                 fertilizations.extend(ferts if isinstance(ferts, list) else [])
 
@@ -1765,10 +1578,11 @@ def submit_to_iuws(farm_id):
             continue
         p_uri = _entity_uri('AgriParcel', tenant, p_id)
         for etype, lst in [
-            ('AgriPest', treatments),
+            ('AgriPhytosanitary', treatments),
             ('AgriFertilize', fertilizations),
         ]:
-            items = query_all(etype, tenant, {'q': f'hasAgriParcel=="{p_uri}";{ACTIVE_Q}'})
+            # The broker holds only current records (withdrawals live in PostgreSQL).
+            items = query_all(etype, tenant, {'q': f'hasAgriParcel=="{p_uri}"'})
             lst.extend(items if isinstance(items, list) else [])
 
     # 4. Serialize
@@ -1813,6 +1627,7 @@ def submit_to_iuws(farm_id):
         tenant, farm_id, payload_type, provincia, iuws_url, xml_str, True
     )
     _transition_or_log(submission_id, 'validado')
+    siex_records.link_submission(submission_id, treatments + fertilizations)
 
     # 8. Submit to IUWS
     try:

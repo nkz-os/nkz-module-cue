@@ -1,0 +1,215 @@
+"""SIEX records against a real PostgreSQL (migrations 001-009) and a real Orion-LD.
+
+Skipped unless CUE_TEST_POSTGRES_URL, CUE_TEST_ORION_URL and CUE_TEST_CONTEXT_URL
+are set (local containers only; never a shared or production service).
+"""
+
+import os
+import uuid
+from unittest.mock import patch
+
+import psycopg2
+import psycopg2.extras
+import pytest
+import requests
+
+from app import orion_client
+from app import siex_records as sr
+
+PG = os.getenv('CUE_TEST_POSTGRES_URL')
+ORION = os.getenv('CUE_TEST_ORION_URL')
+CTX = os.getenv('CUE_TEST_CONTEXT_URL')
+TENANT = 'acme'
+
+pytestmark = pytest.mark.skipif(not (PG and ORION and CTX), reason='live services not configured')
+
+
+@pytest.fixture(autouse=True)
+def live_env(monkeypatch):
+    monkeypatch.setenv('POSTGRES_URL', PG or '')
+    monkeypatch.setenv('CONTEXT_URL', CTX or '')
+    monkeypatch.setattr(orion_client, 'ORION_URL', ORION)
+    monkeypatch.setattr(orion_client, 'NGSI_LD_CONTEXT_URL', CTX)
+
+
+def _link():
+    # The same Link header the module sends on reads (CONTEXT_URL is set by live_env).
+    return orion_client._ngsi_ld_headers(TENANT, with_content_type=False)['Link']
+
+
+def _headers():
+    return {'NGSILD-Tenant': TENANT, 'Fiware-Service': TENANT, 'Content-Type': 'application/json', 'Link': _link()}
+
+
+def make_op(op_type='spraying', status='completed', **attrs):
+    op_id = f'urn:ngsi-ld:AgriParcelOperation:{TENANT}:t-{uuid.uuid4().hex[:10]}'
+    body = {
+        'id': op_id, 'type': 'AgriParcelOperation',
+        'operationType': {'type': 'Property', 'value': op_type},
+        'status': {'type': 'Property', 'value': status},
+        'endedAt': {'type': 'Property', 'value': {'@type': 'DateTime', '@value': '2026-05-01T10:00:00Z'}},
+        'hasAgriParcel': {'type': 'Relationship', 'object': f'urn:ngsi-ld:AgriParcel:{TENANT}:p-1'},
+    }
+    defaults = {
+        'spraying': {'productName': 'Producto A', 'productRegistryRef': 'ES-00001', 'productRate': 1.5,
+                     'productRateUnit': 'L/ha', 'targetPest': 'Oidio', 'notes': 'nota'},
+        'fertilization': {'fertilizerType': 'NPK', 'fertilizerRegistryRef': 'F-1', 'fertilizerRate': 200},
+    }[op_type]
+    defaults.update(attrs)
+    for k, v in defaults.items():
+        body[k] = {'type': 'Property', 'value': v}
+    r = requests.post(f'{ORION}/ngsi-ld/v1/entities', json=body, headers=_headers(), timeout=10)
+    assert r.status_code == 201, r.text
+    return op_id
+
+
+def broker_get(urn):
+    r = requests.get(f'{ORION}/ngsi-ld/v1/entities/{urn}', params={'options': 'keyValues'},
+                     headers={'NGSILD-Tenant': TENANT, 'Link': _link()}, timeout=10)
+    return r.status_code, (r.json() if r.status_code == 200 else None)
+
+
+def db(sql, args=()):
+    conn = psycopg2.connect(PG)
+    conn.cursor_factory = psycopg2.extras.RealDictCursor
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(sql, args)
+            return cur.fetchall() if cur.description else None
+    finally:
+        conn.close()
+
+
+def test_create_is_idempotent_and_writes_official_record():
+    op = make_op()
+    status, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert status == 201 and body['created'] is True
+    urn = body['id']
+    assert urn == op.replace('AgriParcelOperation', 'AgriPhytosanitary')
+
+    b_status, rec = broker_get(urn)
+    assert b_status == 200
+    assert rec['type'] == 'AgriPhytosanitary'
+    assert rec['subtype'] == {'code': 'ES-00001', 'name': 'Producto A'}
+    assert rec['dose'] == '1.5' and rec['infection'] == 'Oidio' and rec['dt'] == '2026-05-01'
+    # The broker compacts the parcel link to either alias of the same IRI.
+    assert (rec.get('hasAgriParcel') or rec.get('refAgriParcel')) == f'urn:ngsi-ld:AgriParcel:{TENANT}:p-1'
+
+    status2, body2 = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert status2 == 200 and body2['created'] is False
+    assert db('SELECT count(*) AS n FROM cue_registro_siex WHERE urn = %s', (urn,))[0]['n'] == 1
+
+
+def test_operation_not_completed_leaves_nothing():
+    op = make_op(status='incomplete')
+    with pytest.raises(sr.RecordError) as e:
+        sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert e.value.status == 409
+    urn = op.replace('AgriParcelOperation', 'AgriPhytosanitary')
+    assert broker_get(urn)[0] == 404
+    assert db('SELECT count(*) AS n FROM cue_registro_siex WHERE urn = %s', (urn,))[0]['n'] == 0
+
+
+def test_withdraw_then_retry_is_gone_and_restore_brings_it_back():
+    op = make_op('fertilization')
+    _, body = sr.register(TENANT, 'AgriFertilize', {'operation_id': op})
+    urn, entity_id = body['id'], body['id'].rsplit(':', 1)[1]
+
+    assert sr.withdraw(TENANT, 'AgriFertilize', entity_id)[0] == 200
+    assert broker_get(urn)[0] == 404
+    assert sr.state(TENANT, urn)[1]['estado'] == 'anulado'
+    with pytest.raises(sr.RecordError) as e:
+        sr.register(TENANT, 'AgriFertilize', {'operation_id': op})
+    assert e.value.status == 410
+    assert broker_get(urn)[0] == 404                       # the retry did not recreate it
+
+    assert sr.restore(TENANT, 'AgriFertilize', entity_id)[0] == 200
+    b_status, rec = broker_get(urn)
+    assert b_status == 200 and rec['dose'] == 200
+    motivos = [r['motivo'] for r in db('SELECT motivo FROM cue_registro_siex_version WHERE urn = %s ORDER BY id', (urn,))]
+    assert motivos == ['baja', 'restauracion']
+
+
+def test_replace_updates_and_drops_stale_attributes():
+    op = make_op()
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    urn = body['id']
+    assert 'detail' in broker_get(urn)[1]
+
+    # The operation changes: new rate, notes removed.
+    requests.patch(f'{ORION}/ngsi-ld/v1/entities/{op}', json={'productRate': {'type': 'Property', 'value': 2}},
+                   headers=_headers(), timeout=10).raise_for_status()
+    requests.delete(f'{ORION}/ngsi-ld/v1/entities/{op}/attrs/notes', headers=_headers(), timeout=10).raise_for_status()
+
+    status, body2 = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
+    assert status == 200 and body2['version'] == 2
+    rec = broker_get(urn)[1]
+    assert rec['dose'] == '2' and 'detail' not in rec
+    assert db('SELECT motivo, version FROM cue_registro_siex_version WHERE urn = %s', (urn,)) == [
+        {'motivo': 'reemplazo', 'version': 1}]
+
+
+def test_record_in_signed_submission_is_frozen():
+    op = make_op()
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    urn, entity_id = body['id'], body['id'].rsplit(':', 1)[1]
+    envio = db("INSERT INTO cue_estado_envio (tenant_id, farm_id, estado) VALUES (%s, 'f', 'firmado') RETURNING id",
+               (TENANT,))[0]['id']
+    sr.link_submission(envio, [{'id': urn}])
+
+    with pytest.raises(sr.RecordError) as e:
+        sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
+    assert (e.value.status, e.value.extra['estado_envio']) == (409, 'firmado')
+    with pytest.raises(sr.RecordError) as e:
+        sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id)
+    assert e.value.status == 409
+    assert broker_get(urn)[0] == 200
+
+
+def test_record_in_draft_submission_can_still_be_replaced():
+    # Negative control for the freeze: a draft submission does not lock the record.
+    op = make_op()
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    envio = db("INSERT INTO cue_estado_envio (tenant_id, farm_id, estado) VALUES (%s, 'f', 'validado') RETURNING id",
+               (TENANT,))[0]['id']
+    sr.link_submission(envio, [{'id': body['id']}])
+    assert sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})[0] == 200
+
+
+def test_failed_broker_delete_is_retriable():
+    op = make_op()
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    urn, entity_id = body['id'], body['id'].rsplit(':', 1)[1]
+
+    with patch('app.siex_records.remove_entity', return_value=(500, {})):
+        with pytest.raises(sr.RecordError) as e:
+            sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id)
+    assert e.value.status == 502 and e.value.extra['retry'] is True
+    assert sr.state(TENANT, urn)[1]['estado'] == 'anulado'
+    assert broker_get(urn)[0] == 200                       # still in the broker
+
+    assert sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id)[0] == 200
+    assert broker_get(urn)[0] == 404
+    # The retry did not write a second withdrawal version.
+    assert db("SELECT count(*) AS n FROM cue_registro_siex_version WHERE urn = %s AND motivo = 'baja'",
+              (urn,))[0]['n'] == 1
+
+
+def test_applicator_of_another_tenant_is_rejected():
+    aid = db("INSERT INTO cue_aplicador_ropo (tenant_id, nombre, numero_carne_ropo) VALUES "
+             "('tenant-b', 'X', %s) RETURNING id", (uuid.uuid4().hex[:12],))[0]['id']
+    op = make_op()
+    with pytest.raises(sr.RecordError) as e:
+        sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'aplicador_id': aid})
+    assert e.value.status == 422
+    assert broker_get(op.replace('AgriParcelOperation', 'AgriPhytosanitary'))[0] == 404
+
+
+def test_broker_conflict_without_ledger_row_is_recovered():
+    # Crash between the broker create and the ledger insert: the retry adopts the entity.
+    op = make_op()
+    entity_id = op.rsplit(':', 1)[1]
+    orion_client.create_entity('AgriPhytosanitary', TENANT, entity_id, {'name': {'type': 'Property', 'value': 'old'}})
+    status, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert status == 201
+    assert broker_get(body['id'])[1]['name'] == 'Producto A'

@@ -193,9 +193,12 @@ class TestBackendBugFixes:
         assert r.status_code == 200
         mock_val.assert_called_once()
 
-    def test_create_tratamiento_accepts_full_parcel_urn_and_returns_id(self, client, monkeypatch):
+    def test_create_tratamiento_without_operation_is_rejected(self, client, monkeypatch):
+        # Records come only from field operations: the old free-form body is refused
+        # before any read or write.
         monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
-        with patch('app.cue_api.create_entity', return_value=(201, {})) as mock_create:
+        with patch('app.siex_records._conn') as conn, \
+                patch('app.siex_records.create_entity') as create:
             r = client.post(
                 '/api/modules/cue/tratamientos',
                 json={
@@ -207,11 +210,10 @@ class TestBackendBugFixes:
                 },
                 headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'},
             )
-        assert r.status_code == 201
-        body = r.get_json()
-        assert body['id'].startswith('urn:ngsi-ld:AgriPest:acme:')
-        attrs = mock_create.call_args[0][3]
-        assert attrs['hasAgriParcel']['object'] == 'urn:ngsi-ld:AgriParcel:acme:p-123'
+        assert r.status_code == 400
+        assert r.get_json()['error'] == 'operation_id_required'
+        conn.assert_not_called()
+        create.assert_not_called()
 
     def test_normalize_entity_id(self):
         assert _normalize_entity_id('urn:ngsi-ld:AgriParcel:acme:p-123') == 'p-123'
