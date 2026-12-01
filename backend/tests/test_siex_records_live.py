@@ -290,3 +290,14 @@ def test_withdrawn_record_left_in_broker_blocks_documents():
     # A current record passes.
     _, other = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': make_op()})
     sr.require_current(TENANT, [{'id': other['id']}], [])
+
+
+def test_notebook_reads_record_states_from_the_ledger():
+    from app.notebook_aggregator import _fetch_record_states
+    op = make_op()
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    other = make_op()
+    states = _fetch_record_states(TENANT, 'AgriPhytosanitary', [op, other])
+    assert states == {op: 'vigente'}
+    sr.withdraw(TENANT, 'AgriPhytosanitary', body['id'].rsplit(':', 1)[1])
+    assert _fetch_record_states(TENANT, 'AgriPhytosanitary', [op]) == {op: 'anulado'}

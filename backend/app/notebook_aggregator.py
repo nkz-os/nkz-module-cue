@@ -143,6 +143,56 @@ def fetch_fast_plan_summary(
         return None
 
 
+def _fetch_record_states(tenant_id: str, entity_type: str, operation_urns: List[str]) -> Dict[str, str]:
+    """SIEX record state (vigente | anulado) per operation URN, from cue's ledger.
+
+    Only current records are submitted to SIEX, so the notebook shows which
+    operations are still unregistered. A failed read aborts like the masters.
+    """
+    if not operation_urns:
+        return {}
+    conn = cur = None
+    try:
+        conn = psycopg2.connect(get_postgres_url())
+        conn.cursor_factory = RealDictCursor
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT operation_urn, estado FROM cue_registro_siex "
+            "WHERE tenant_id = %s AND entity_type = %s AND operation_urn = ANY(%s)",
+            (tenant_id, entity_type, operation_urns),
+        )
+        return {r['operation_urn']: r['estado'] for r in cur.fetchall()}
+    except Exception as exc:
+        logger.error("Could not load SIEX record states for %s: %s", tenant_id, exc)
+        err = SourceReadError(f"SIEX record ledger unavailable: {exc}")
+        err.entity_type = 'cue_registro_siex'
+        raise err from exc
+    finally:
+        if cur:
+            cur.close()
+        if conn:
+            conn.close()
+
+
+def _mark_registration(tenant_id: str, rows: List[dict], entity_type: str, bloque: str,
+                       incidencias: List[Dict[str, Any]]) -> None:
+    """Add `registro_siex` to each row; flag operations without a current record."""
+    states = _fetch_record_states(tenant_id, entity_type, [r['operation_id'] for r in rows if r.get('operation_id')])
+    pending = 0
+    for row in rows:
+        state = states.get(row.get('operation_id'))
+        row['registro_siex'] = state or 'pendiente'
+        if state != 'vigente':
+            pending += 1
+    if pending:
+        incidencias.append({
+            'severidad': 'warning',
+            'bloque': bloque,
+            'codigo': 'PENDIENTE_REGISTRAR',
+            'mensaje': f"{pending} operaciones sin registro SIEX vigente: no se incluirán en el envío.",
+        })
+
+
 def _fetch_legal_masters(tenant_id: str) -> tuple[list[dict], list[dict]]:
     """Load active ROMA equipment and ROPO applicators/advisors for tenant."""
     conn = cur = None
@@ -382,6 +432,10 @@ def build_campaign_notebook(
         incidencias.append({'severidad': 'error', 'bloque': 'fertilizacion', **err})
     for warn in fert_check.get('warnings', []):
         incidencias.append({'severidad': 'warning', 'bloque': 'fertilizacion', **warn})
+
+    # Only current SIEX records are submitted: show which operations are not registered.
+    _mark_registration(tenant_id, tratamientos, 'AgriPhytosanitary', 'tratamientos_fitosanitarios', incidencias)
+    _mark_registration(tenant_id, fertilizaciones, 'AgriFertilize', 'fertilizacion', incidencias)
 
     # Sort all operational tables chronologically
     for lst in (tratamientos, fertilizaciones, riegos, siembras_labores, cosechas, observaciones):
