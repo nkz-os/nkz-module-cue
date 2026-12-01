@@ -72,6 +72,51 @@ def _float_or_none(val: Any) -> Optional[float]:
         return None
 
 
+
+def spraying_fields(op: dict) -> dict:
+    """Fields of a spraying AgriParcelOperation, as the notebook and the SIEX record read them."""
+    return {
+        'producto': _unwrap(op.get('productName')) or '',
+        'numero_registro': _unwrap(op.get('productRegistryRef')) or '',
+        'dosis': _float_or_none(op.get('productRate')),
+        'unidad_dosis': _unwrap(op.get('productRateUnit')) or 'L/ha',
+        'plaga_objeto': _unwrap(op.get('target')) or _unwrap(op.get('targetPest')) or '',
+        'superficie_tratada_ha': _float_or_none(op.get('treatedAreaHa')),
+        'volumen_caldo_l_ha': _float_or_none(op.get('sprayVolumeLHa')),
+        'equipo_roma': _unwrap(op.get('equipmentRoma')) or _unwrap(op.get('equipmentRef')) or '',
+        'aplicador_ropo': _unwrap(op.get('applicatorRopo')) or _unwrap(op.get('operator')) or '',
+        'asesor_gip': _unwrap(op.get('advisorRopo')) or '',
+        'justificacion_gip': _unwrap(op.get('gipJustification')) or '',
+        'lote': _unwrap(op.get('batchNumber')) or '',
+        'eficacia': _unwrap(op.get('efficacy')) or '',
+        'notas': _unwrap(op.get('notes')) or '',
+    }
+
+
+def fertilization_fields(op: dict) -> dict:
+    """Fields of a fertilization AgriParcelOperation, as the notebook and the SIEX record read them."""
+    rate = _float_or_none(op.get('fertilizerRate')) or 0.0
+    n_pct = _float_or_none(op.get('nitrogenContent')) or 0.0
+    p_pct = _float_or_none(op.get('phosphorusPentoxideContent')) or 0.0
+    k_pct = _float_or_none(op.get('potassiumOxideContent')) or 0.0
+    return {
+        'producto': _unwrap(op.get('fertilizerType')) or '',
+        'numero_registro': _unwrap(op.get('fertilizerRegistryRef')) or '',
+        'organico': bool(_unwrap(op.get('organicFertilizer'))),
+        'forma_n': _unwrap(op.get('nitrogenForm')) or '',
+        'dosis_kg_ha': round(rate, 3),
+        'contenido_n_pct': n_pct,
+        'contenido_p2o5_pct': p_pct,
+        'contenido_k2o_pct': k_pct,
+        'n_aplicado_kg_ha': round(rate * n_pct / 100.0, 2),
+        'p2o5_aplicado_kg_ha': round(rate * p_pct / 100.0, 2),
+        'k2o_aplicado_kg_ha': round(rate * k_pct / 100.0, 2),
+        'metodo_incorporacion': _unwrap(op.get('incorporationMethod')) or '',
+        'horas_incorporacion': _float_or_none(op.get('incorporationHours')),
+        'origen_organico_rega': _unwrap(op.get('organicOriginRega')) or '',
+        'notas': _unwrap(op.get('notes')) or '',
+    }
+
 def fetch_fast_plan_summary(
     tenant_id: str,
     parcel_urn: str,
@@ -96,6 +141,56 @@ def fetch_fast_plan_summary(
     except requests.RequestException as exc:
         logger.warning("FaST plan summary unavailable for %s/%s: %s", tenant_id, parcel_urn, exc)
         return None
+
+
+def _fetch_record_states(tenant_id: str, entity_type: str, operation_urns: List[str]) -> Dict[str, str]:
+    """SIEX record state (vigente | anulado) per operation URN, from cue's ledger.
+
+    Only current records are submitted to SIEX, so the notebook shows which
+    operations are still unregistered. A failed read aborts like the masters.
+    """
+    if not operation_urns:
+        return {}
+    conn = cur = None
+    try:
+        conn = psycopg2.connect(get_postgres_url())
+        conn.cursor_factory = RealDictCursor
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT operation_urn, estado FROM cue_registro_siex "
+            "WHERE tenant_id = %s AND entity_type = %s AND operation_urn = ANY(%s)",
+            (tenant_id, entity_type, operation_urns),
+        )
+        return {r['operation_urn']: r['estado'] for r in cur.fetchall()}
+    except Exception as exc:
+        logger.error("Could not load SIEX record states for %s: %s", tenant_id, exc)
+        err = SourceReadError(f"SIEX record ledger unavailable: {exc}")
+        err.entity_type = 'cue_registro_siex'
+        raise err from exc
+    finally:
+        if cur:
+            cur.close()
+        if conn:
+            conn.close()
+
+
+def _mark_registration(tenant_id: str, rows: List[dict], entity_type: str, bloque: str,
+                       incidencias: List[Dict[str, Any]]) -> None:
+    """Add `registro_siex` to each row; flag operations without a current record."""
+    states = _fetch_record_states(tenant_id, entity_type, [r['operation_id'] for r in rows if r.get('operation_id')])
+    pending = 0
+    for row in rows:
+        state = states.get(row.get('operation_id'))
+        row['registro_siex'] = state or 'pendiente'
+        if state != 'vigente':
+            pending += 1
+    if pending:
+        incidencias.append({
+            'severidad': 'warning',
+            'bloque': bloque,
+            'codigo': 'PENDIENTE_REGISTRAR',
+            'mensaje': f"{pending} operaciones sin registro SIEX vigente: no se incluirán en el envío.",
+        })
 
 
 def _fetch_legal_masters(tenant_id: str) -> tuple[list[dict], list[dict]]:
@@ -235,21 +330,10 @@ def build_campaign_notebook(
                 'parcela_id': parcel_urn,
                 'parcela_nombre': parcel_name,
                 'cultivo': p_info.get('cultivo', ''),
-                'producto': _unwrap(op.get('productName')) or '',
-                'numero_registro': _unwrap(op.get('productRegistryRef')) or '',
-                'dosis': _float_or_none(op.get('productRate')),
-                'unidad_dosis': _unwrap(op.get('productRateUnit')) or 'L/ha',
-                'plaga_objeto': _unwrap(op.get('target')) or _unwrap(op.get('targetPest')) or '',
-                'superficie_tratada_ha': _float_or_none(op.get('treatedAreaHa')) or p_info.get('superficie_ha'),
-                'volumen_caldo_l_ha': _float_or_none(op.get('sprayVolumeLHa')),
-                'equipo_roma': _unwrap(op.get('equipmentRoma')) or _unwrap(op.get('equipmentRef')) or '',
-                'aplicador_ropo': _unwrap(op.get('applicatorRopo')) or _unwrap(op.get('operator')) or '',
-                'asesor_gip': _unwrap(op.get('advisorRopo')) or '',
-                'justificacion_gip': _unwrap(op.get('gipJustification')) or '',
-                'lote': _unwrap(op.get('batchNumber')) or '',
-                'eficacia': _unwrap(op.get('efficacy')) or '',
-                'notas': _unwrap(op.get('notes')) or '',
+                **spraying_fields(op),
             }
+            if not rec['superficie_tratada_ha']:
+                rec['superficie_tratada_ha'] = p_info.get('superficie_ha')
             missing_legal = [
                 k for k in ('numero_registro', 'plaga_objeto', 'equipo_roma', 'aplicador_ropo')
                 if not rec.get(k)
@@ -265,31 +349,13 @@ def build_campaign_notebook(
             tratamientos.append(rec)
 
         elif op_type == 'fertilization':
-            rate = _float_or_none(op.get('fertilizerRate')) or 0.0
-            n_pct = _float_or_none(op.get('nitrogenContent')) or 0.0
-            p_pct = _float_or_none(op.get('phosphorusPentoxideContent')) or 0.0
-            k_pct = _float_or_none(op.get('potassiumOxideContent')) or 0.0
             rec = {
                 'operation_id': op.get('id', ''),
                 'fecha': day,
                 'parcela_id': parcel_urn,
                 'parcela_nombre': parcel_name,
                 'cultivo': p_info.get('cultivo', ''),
-                'producto': _unwrap(op.get('fertilizerType')) or '',
-                'numero_registro': _unwrap(op.get('fertilizerRegistryRef')) or '',
-                'organico': bool(_unwrap(op.get('organicFertilizer'))),
-                'forma_n': _unwrap(op.get('nitrogenForm')) or '',
-                'dosis_kg_ha': round(rate, 3),
-                'contenido_n_pct': n_pct,
-                'contenido_p2o5_pct': p_pct,
-                'contenido_k2o_pct': k_pct,
-                'n_aplicado_kg_ha': round(rate * n_pct / 100.0, 2),
-                'p2o5_aplicado_kg_ha': round(rate * p_pct / 100.0, 2),
-                'k2o_aplicado_kg_ha': round(rate * k_pct / 100.0, 2),
-                'metodo_incorporacion': _unwrap(op.get('incorporationMethod')) or '',
-                'horas_incorporacion': _float_or_none(op.get('incorporationHours')),
-                'origen_organico_rega': _unwrap(op.get('organicOriginRega')) or '',
-                'notas': _unwrap(op.get('notes')) or '',
+                **fertilization_fields(op),
             }
             fertilizaciones.append(rec)
 
@@ -366,6 +432,10 @@ def build_campaign_notebook(
         incidencias.append({'severidad': 'error', 'bloque': 'fertilizacion', **err})
     for warn in fert_check.get('warnings', []):
         incidencias.append({'severidad': 'warning', 'bloque': 'fertilizacion', **warn})
+
+    # Only current SIEX records are submitted: show which operations are not registered.
+    _mark_registration(tenant_id, tratamientos, 'AgriPhytosanitary', 'tratamientos_fitosanitarios', incidencias)
+    _mark_registration(tenant_id, fertilizaciones, 'AgriFertilize', 'fertilizacion', incidencias)
 
     # Sort all operational tables chronologically
     for lst in (tratamientos, fertilizaciones, riegos, siembras_labores, cosechas, observaciones):

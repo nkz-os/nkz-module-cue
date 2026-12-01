@@ -49,9 +49,9 @@ class TestXMLInjectionPrevention:
 
     def test_treatment_xml_escapes_product_ref(self):
         treatment = {
-            'productoROPORef': {'type': 'Property', 'value': '12345</ProductoROPORef><Dosis>999</Dosis>'},
-            'dateObserved': {'type': 'Property', 'value': '2026-01-15'},
-            'plagaObjeto': {'type': 'Property', 'value': 'plaga'},
+            'subtype': {'type': 'Property', 'value': {'code': '12345</ProductoROPORef><Dosis>999</Dosis>'}},
+            'dt': {'type': 'Property', 'value': '2026-01-15'},
+            'infection': {'type': 'Property', 'value': 'plaga'},
         }
         xml = build_treatment_xml(treatment)
         # The injected </ProductoROPORef> must be escaped
@@ -71,8 +71,8 @@ class TestXMLInjectionPrevention:
 
     def test_fertilization_xml_escapes_type(self):
         fert = {
-            'tipoFertilizante': {'type': 'Property', 'value': 'Org</TipoFertilizante><Injected>'},
-            'dateObserved': {'type': 'Property', 'value': '2026-02-01'},
+            'subtype': {'type': 'Property', 'value': {'name': 'Org</TipoFertilizante><Injected>'}},
+            'inidate': {'type': 'Property', 'value': '2026-02-01'},
         }
         xml = build_fertilization_xml(fert)
         assert '&lt;/TipoFertilizante&gt;' in xml, (
@@ -129,13 +129,11 @@ class TestSerializerNoRegression:
 
     def test_normal_treatment_serialization(self):
         treatment = {
-            'productoROPORef': {'type': 'Property', 'value': 'ES-12345'},
-            'dateObserved': {'type': 'Property', 'value': '2026-01-15'},
-            'dosisAplicada': {
-                'type': 'Property',
-                'value': {'value': 2.5, 'unitCode': 'L/ha'}
-            },
-            'plagaObjeto': {'type': 'Property', 'value': 'Oidio'},
+            'subtype': {'type': 'Property', 'value': {'code': 'ES-12345', 'name': 'Producto'}},
+            'dt': {'type': 'Property', 'value': '2026-01-15'},
+            'dose': {'type': 'Property', 'value': '2.5'},
+            'measure': {'type': 'Property', 'value': 'L/ha'},
+            'infection': {'type': 'Property', 'value': 'Oidio'},
             'hasAgriParcel': {
                 'type': 'Relationship',
                 'object': 'urn:ngsi-ld:AgriParcel:test:parcel1'

@@ -67,8 +67,12 @@ class TestUnitCodes:
     def test_hectare_uses_har(self):
         assert '"unitCode": "HAR"' in _payload_source()
 
-    def test_percent_uses_p1(self):
-        assert '"unitCode": "P1"' in _payload_source()
+    def test_record_payloads_carry_no_percent(self):
+        # Nutrient content is read from the product master, not stored on the record.
+        from app import siex_records
+        with open(siex_records.__file__, encoding="utf-8") as fh:
+            src = fh.read()
+        assert '"P1"' not in src and "'P1'" not in src
 
 
 def _payload_source() -> str:

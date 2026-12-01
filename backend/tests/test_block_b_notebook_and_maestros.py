@@ -104,6 +104,10 @@ def _sample_orion_data():
     return farms, parcels, ops
 
 
+def _phyto_registered(tenant, entity_type, urns):
+    return {u: 'vigente' for u in urns} if entity_type == 'AgriPhytosanitary' else {}
+
+
 class TestCampaignNotebookAggregator:
     def test_aggregates_all_sources_and_flags_zvn_and_expired_iteaf(self):
         farms, parcels, ops = _sample_orion_data()
@@ -132,6 +136,7 @@ class TestCampaignNotebookAggregator:
 
         with patch('app.orion_client.query_entities', side_effect=_fake_query), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=(equipos, aplicadores)), \
+             patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=fast_plan):
             nb = build_campaign_notebook('acme', 2026, vulnerable_zone=True)
 
@@ -148,11 +153,28 @@ class TestCampaignNotebookAggregator:
         assert 'ITEAF_CADUCADA' in codes
         assert 'ZVN_LIMITE_N_ORGANICO_EXCEDIDO' in codes
         assert 'SIN_PLAN_ABONADO_FIRMADO' not in codes
+        # Only current SIEX records are submitted: the unregistered fertilization is flagged.
+        assert nb['tratamientos_fitosanitarios'][0]['registro_siex'] == 'vigente'
+        assert nb['fertilizaciones'][0]['registro_siex'] == 'pendiente'
+        pending = [i for i in nb['incidencias'] if i.get('codigo') == 'PENDIENTE_REGISTRAR']
+        assert [i['bloque'] for i in pending] == ['fertilizacion']
+
+    def test_record_ledger_failure_aborts_notebook(self):
+        from app.orion_client import SourceReadError
+        farms, parcels, ops = _sample_orion_data()
+        with patch('app.orion_client.query_entities', side_effect=lambda t, *a: (200, {'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': ops}.get(t, []))), \
+             patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
+             patch('app.notebook_aggregator.psycopg2.connect', side_effect=Exception('down')), \
+             patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
+            with pytest.raises(SourceReadError) as e:
+                build_campaign_notebook('acme', 2026)
+        assert e.value.entity_type == 'cue_registro_siex'
 
     def test_exports_html_xlsx_and_pdf(self):
         farms, parcels, ops = _sample_orion_data()
         with patch('app.orion_client.query_entities', side_effect=lambda t, *a: (200, {'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': ops}.get(t, []))), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
+             patch('app.notebook_aggregator._fetch_record_states', return_value={}), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
             nb = build_campaign_notebook('acme', 2026, vulnerable_zone=False)
 

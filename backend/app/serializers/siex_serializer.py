@@ -160,35 +160,6 @@ def _map_fields(entity: dict, field_map: List[Tuple[str, str]]) -> List[str]:
     return children
 
 
-def _get_dosis_value(dosis_field: Any) -> Tuple[Optional[str], Optional[str]]:
-    """Extract (dosis, unitCode) from an NGSI-LD dosis attribute.
-
-    NGSI-LD pattern for measured values:
-        {'type': 'Property', 'value': {'value': 2.5, 'unitCode': 'L/ha'}}
-
-    The outer 'type'/'value' is the NGSI-LD Property wrapper.
-    The inner dict is the "value container" holding both the
-    numeric value and metadata like unitCode.
-
-    To avoid _get_ngsi_value collapsing the inner dict (it sees
-    the nested 'value' key and recurses), we handle the Property
-    wrapper directly.
-    """
-    if not isinstance(dosis_field, dict) or 'value' not in dosis_field:
-        return None, None
-
-    container = dosis_field['value']
-    if not isinstance(container, dict):
-        # Simple scalar value, no unitCode
-        return str(container), None
-
-    # Structured container: {'value': 2.5, 'unitCode': 'L/ha'}
-    dosis = container.get('value')
-    unit = container.get('unitCode')
-    return (str(dosis) if dosis is not None else None,
-            str(unit) if unit else None)
-
-
 # ---------------------------------------------------------------------------
 # Public builders
 # ---------------------------------------------------------------------------
@@ -259,127 +230,87 @@ def build_enclosure_xml(enclosure: dict) -> str:
     return _element('Recinto', children)
 
 
+def _record_parcel(record: dict) -> Any:
+    """Parcel link of a record; the broker may return it as refAgriParcel (same IRI)."""
+    return _get_ngsi_value(record.get('hasAgriParcel') or record.get('refAgriParcel') or '')
+
+
+def _official_part(attr: Any, key: str) -> Any:
+    """Read ``key`` from an object-valued official property (subtype, measure)."""
+    obj = attr.get('value') if isinstance(attr, dict) and attr.get('type') == 'Property' else attr
+    return obj.get(key) if isinstance(obj, dict) else None
+
+
 def build_treatment_xml(treatment: dict) -> str:
-    """Build XML for an AgriPest entity.
+    """Build XML for an AgriPhytosanitary record (official Smart Data Models attributes).
 
     XSD sequence (TratamientoFitoType):
       FechaAplicacion, ProductoROPORef, [Dosis, UnidadDosis], Plaga,
       [Equipo?, Aplicador?, Hora?], ParcelaRef
 
-    Dosis/UnidadDosis are computed from the NGSI-LD dosisAplicada attribute.
-    ParcelaRef is resolved from the hasAgriParcel Relationship.
+    The applicator lives in cue's database, not in the record, so Aplicador is
+    not emitted here. This XML path is to be replaced by the SIEX REST+JSON client.
     """
     children: List[str] = []
 
-    # FechaAplicacion, ProductoROPORef
-    for key in ('dateObserved', 'productoROPORef'):
-        val = _get_ngsi_value(treatment.get(key, ''))
-        xml_key = 'FechaAplicacion' if key == 'dateObserved' else 'ProductoROPORef'
-        if val:
-            children.append(_text(xml_key, str(val)))
+    fecha = _get_ngsi_value(treatment.get('dt', ''))
+    if fecha:
+        children.append(_text('FechaAplicacion', str(fecha)))
+    registro = _official_part(treatment.get('subtype'), 'code')
+    if registro:
+        children.append(_text('ProductoROPORef', str(registro)))
 
-    # Dosis + UnidadDosis (computed, position 3-4 in XSD sequence)
-    dosis_val, unit_val = _get_dosis_value(treatment.get('dosisAplicada', {}))
-    if dosis_val:
-        children.append(_text('Dosis', dosis_val))
-    if unit_val:
-        children.append(_text('UnidadDosis', unit_val))
+    dosis = _get_ngsi_value(treatment.get('dose', ''))
+    if dosis not in (None, ''):
+        children.append(_text('Dosis', str(dosis)))
+        unidad = _get_ngsi_value(treatment.get('measure', ''))
+        if unidad:
+            children.append(_text('UnidadDosis', str(unidad)))
 
-    # Plaga (plagaObjeto), then optional fields
-    plaga = _get_ngsi_value(treatment.get('plagaObjeto', ''))
+    plaga = _get_ngsi_value(treatment.get('infection', ''))
     if plaga:
         children.append(_text('Plaga', str(plaga)))
 
-    for key in ('equipoAplicacion', 'aplicador', 'horaAplicacion'):
-        val = _get_ngsi_value(treatment.get(key, ''))
-        xml_key = {
-            'equipoAplicacion': 'Equipo',
-            'aplicador': 'Aplicador',
-            'horaAplicacion': 'Hora',
-        }[key]
-        if val:
-            children.append(_text(xml_key, str(val)))
+    machines = _get_ngsi_value(treatment.get('machine', []))
+    if isinstance(machines, list) and machines and isinstance(machines[0], dict):
+        equipo = machines[0].get('idmachine') or machines[0].get('id')
+        if equipo:
+            children.append(_text('Equipo', str(equipo)))
 
     # ParcelaRef -- last in XSD sequence
-    parcela_urn = _get_ngsi_value(treatment.get('hasAgriParcel', {}))
+    parcela_urn = _record_parcel(treatment)
     if parcela_urn:
         children.append(_text('ParcelaRef', str(parcela_urn)))
 
     return _element('TratamientoFitosanitario', children)
 
 
-def _extract_value_container(ngsi_field: Any) -> Optional[dict]:
-    """Extract the inner value container from an NGSI-LD Property.
-
-    NGSI-LD pattern:
-        {'type': 'Property', 'value': {'value': 46}}
-
-    Returns the inner dict {'value': 46}, or None if the field
-    is missing/empty. This avoids _get_ngsi_value() collapsing
-    nested value containers.
-    """
-    if not isinstance(ngsi_field, dict):
-        return None
-    container = ngsi_field.get('value')
-    if isinstance(container, dict):
-        return container
-    return None
-
-
-def _extract_scalar_or_container(ngsi_field: Any) -> Any:
-    """Extract a scalar value from an NGSI-LD Property.
-
-    Handles both simple values:
-        {'type': 'Property', 'value': 150}
-    and value containers:
-        {'type': 'Property', 'value': {'value': 150}}
-
-    Returns the scalar value if available, else None.
-    """
-    if not isinstance(ngsi_field, dict):
-        return None
-    container = ngsi_field.get('value')
-    if isinstance(container, dict):
-        return container.get('value')
-    return container
-
-
 def build_fertilization_xml(fertilization: dict) -> str:
-    """Build XML for an AgriFertilize entity.
+    """Build XML for an AgriFertilize record (official Smart Data Models attributes).
 
     XSD sequence (FertilizacionType):
       FechaAplicacion, TipoFertilizante, DosisKGHA,
       [ContenidoNPCT?, ContenidoPPCT?], ParcelaRef
 
-    DosisKGHA is computed from dosisFertilizante.
-    NP content from contenidoN / contenidoP.
-    ParcelaRef from hasAgriParcel Relationship.
+    Nutrient content is not stored on the record (it comes from the product
+    master), so the optional content elements are not emitted. This XML path is
+    to be replaced by the SIEX REST+JSON client.
     """
     children: List[str] = []
 
-    # FechaAplicacion, TipoFertilizante (simple string properties)
-    for key in ('dateObserved', 'tipoFertilizante'):
-        val = _get_ngsi_value(fertilization.get(key, ''))
-        if val:
-            xml_key = 'FechaAplicacion' if key == 'dateObserved' else 'TipoFertilizante'
-            children.append(_text(xml_key, str(val)))
+    fecha = _get_ngsi_value(fertilization.get('inidate', ''))
+    if fecha:
+        children.append(_text('FechaAplicacion', str(fecha)))
+    tipo = _official_part(fertilization.get('subtype'), 'name')
+    if tipo:
+        children.append(_text('TipoFertilizante', str(tipo)))
 
-    # DosisKGHA (computed from dosisFertilizante Property)
-    dosis_val = _extract_scalar_or_container(fertilization.get('dosisFertilizante', {}))
-    if dosis_val is not None:
-        children.append(_text('DosisKGHA', str(dosis_val)))
-
-    # NP content (optional, in XSD order)
-    for src_key in ('contenidoN', 'contenidoP'):
-        container = _extract_value_container(fertilization.get(src_key, {}))
-        if container is not None:
-            xml_key = 'ContenidoNPCT' if src_key == 'contenidoN' else 'ContenidoPPCT'
-            val = container.get('value')
-            if val is not None:
-                children.append(_text(xml_key, str(val)))
+    dosis = _get_ngsi_value(fertilization.get('dose', ''))
+    if dosis not in (None, ''):
+        children.append(_text('DosisKGHA', str(dosis)))
 
     # ParcelaRef -- last in XSD sequence
-    parcela_urn = _get_ngsi_value(fertilization.get('hasAgriParcel', {}))
+    parcela_urn = _record_parcel(fertilization)
     if parcela_urn:
         children.append(_text('ParcelaRef', str(parcela_urn)))
 
@@ -416,7 +347,7 @@ def serialize_explotacion_to_xml(
         farm: AgriFarm entity dict from NGSI-LD
         parcelas: List of AgriParcel entity dicts
         enclosures: List of SigpacEnclosure entity dicts
-        treatments: List of AgriPest entity dicts
+        treatments: List of AgriPhytosanitary record dicts
         fertilizations: List of AgriFertilize entity dicts
         payload_type: 'Alta', 'Modificacion', or 'Anulacion'
         original_trace_id: csv_trace_id of the original submission (required for

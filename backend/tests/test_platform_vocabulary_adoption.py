@@ -68,9 +68,12 @@ class TestSdmTypeNames:
     def test_official_types_are_used(self):
         import pathlib
 
-        text = (pathlib.Path(__file__).resolve().parents[1] / "app" / "cue_api.py").read_text()
-        assert "AgriPest" in text
+        app_dir = pathlib.Path(__file__).resolve().parents[1] / "app"
+        text = (app_dir / "cue_api.py").read_text() + (app_dir / "siex_records.py").read_text()
+        assert "AgriPhytosanitary" in text
         assert "AgriFertilize" in text
+        # AgriPest is the pest itself, never a treatment record.
+        assert "'AgriPest'" not in text
 
 
 class TestServedContextRemoved:
