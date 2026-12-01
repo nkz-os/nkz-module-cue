@@ -111,7 +111,7 @@ class TestInternalAuth:
             json={},
             headers={"X-Internal-Service-Secret": "s3cr3t", "X-Tenant-ID": "acmefarm"},
         )
-        assert r.status_code == 401
+        assert r.status_code == 403
 
     def test_internal_secret_bypasses_siex_write(self, client, monkeypatch):
         monkeypatch.setenv("INTERNAL_SERVICE_SECRET", "s3cr3t")
