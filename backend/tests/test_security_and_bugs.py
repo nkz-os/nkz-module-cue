@@ -142,7 +142,7 @@ class TestTenantIsolationAndPollGuard:
 
     def test_transition_submission_passes_tenant_id(self, client, monkeypatch):
         monkeypatch.setenv('REQUIRE_HMAC_SIGNATURE', 'false')
-        token = _make_jwt('tenant-a')
+        token = _make_jwt('tenant-a', roles=['PlatformAdmin'])
         with patch('app.cue_api.transition_state', return_value=(False, 'Envio 42 no encontrado')) as mock_tr:
             r = client.post(
                 '/api/modules/cue/submissions/42/transition',
@@ -398,3 +398,78 @@ class TestAuthBoundary:
             },
         )
         assert r.status_code == 401
+
+
+class TestSubmissionIntegrity:
+    """I11: nobody fakes the administration's answer; no orphan 'firmado' rows."""
+
+    def test_transition_forbidden_for_tenant_user(self, client, monkeypatch):
+        from tests.auth_helpers import user_headers
+        headers = user_headers(monkeypatch, 'acme', roles=['Farmer', 'TenantAdmin'])
+        with patch('app.cue_api.transition_state') as mock_tr:
+            r = client.post('/api/modules/cue/submissions/7/transition',
+                            json={'estado': 'aceptado'}, headers=headers)
+        assert r.status_code == 403
+        mock_tr.assert_not_called()
+
+    def test_submit_disabled_by_default(self, client, monkeypatch):
+        from tests.auth_helpers import user_headers
+        monkeypatch.delenv('CUE_IUWS_SUBMIT_ENABLED', raising=False)
+        headers = user_headers(monkeypatch, 'acme')
+        with patch('app.cue_api.get_entity') as mock_get, \
+                patch('app.cue_api.create_submission') as mock_create:
+            r = client.post('/api/modules/cue/submit/farm1', json={}, headers=headers)
+        assert r.status_code == 503
+        mock_get.assert_not_called()
+        mock_create.assert_not_called()
+
+    def test_invalid_certificate_leaves_no_submission(self, client, monkeypatch):
+        from tests.auth_helpers import user_headers
+        monkeypatch.setenv('CUE_IUWS_SUBMIT_ENABLED', 'true')
+        headers = user_headers(monkeypatch, 'acme')
+        farm = {'id': 'urn:ngsi-ld:AgriFarm:acme:farm1', 'regepa': '310000000001',
+                'ownedBy': 'urn:ngsi-ld:Person:12345678Z'}
+        with patch('app.cue_api.get_entity', return_value=(200, farm)), \
+                patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
+                patch('app.cue_api.resolve_iuws_url', return_value='https://iuws.example.org'), \
+                patch('app.cue_api.query_entities', return_value=(200, [])), \
+                patch('app.cue_api._fetch_enclosures_for_parcelas', return_value=[]), \
+                patch('app.cue_api.serialize_explotacion_to_xml', return_value='<x/>'), \
+                patch('app.cue_api.validate_against_xsd', return_value=(True, None)), \
+                patch('app.cue_api.create_submission') as mock_create, \
+                patch('app.cue_api.transition_state') as mock_tr, \
+                patch('app.cue_api.submit_cue') as mock_submit:
+            r = client.post('/api/modules/cue/submit/farm1',
+                            json={'certificado': 'not-base64!!', 'contrasena': 'x'},
+                            headers=headers)
+        assert r.status_code == 400
+        mock_create.assert_not_called()
+        mock_tr.assert_not_called()
+        mock_submit.assert_not_called()
+
+    def test_signed_state_only_after_send_and_failure_recorded(self, client, monkeypatch):
+        from tests.auth_helpers import user_headers
+        monkeypatch.setenv('CUE_IUWS_SUBMIT_ENABLED', 'true')
+        headers = user_headers(monkeypatch, 'acme')
+        farm = {'id': 'urn:ngsi-ld:AgriFarm:acme:farm1', 'regepa': '310000000001',
+                'ownedBy': 'urn:ngsi-ld:Person:12345678Z'}
+        order = []
+        with patch('app.cue_api.get_entity', return_value=(200, farm)), \
+                patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
+                patch('app.cue_api.resolve_iuws_url', return_value='https://iuws.example.org'), \
+                patch('app.cue_api.query_entities', return_value=(200, [])), \
+                patch('app.cue_api._fetch_enclosures_for_parcelas', return_value=[]), \
+                patch('app.cue_api.serialize_explotacion_to_xml', return_value='<x/>'), \
+                patch('app.cue_api.validate_against_xsd', return_value=(True, None)), \
+                patch('app.cue_api.create_submission', return_value=9), \
+                patch('app.cue_api.transition_state',
+                      side_effect=lambda sid, st, *a, **k: order.append(st) or (True, 'ok')), \
+                patch('app.cue_api.submit_cue',
+                      side_effect=lambda *a, **k: order.append('SEND') or (500, {'e': 1})):
+            r = client.post('/api/modules/cue/submit/farm1', json={}, headers=headers)
+        assert r.status_code == 502
+        assert order == ['validado', 'SEND', 'firmado', 'rechazado_con_errores']
+
+    def test_state_machine_allows_rejection_after_signing(self):
+        from app.integration.state_machine import TRANSITIONS
+        assert 'rechazado_con_errores' in TRANSITIONS['firmado']

@@ -36,7 +36,7 @@ STATES = [
 TRANSITIONS = {
     'borrador': ['validado'],
     'validado': ['firmado'],
-    'firmado': ['pendiente'],
+    'firmado': ['pendiente', 'rechazado_con_errores'],  # IUWS refused the signed request
     'pendiente': ['procesando', 'rechazado_con_errores'],
     'procesando': ['aceptado', 'aceptado_con_advertencias', 'pendiente_de_subsanacion', 'rechazado_con_errores'],
     'aceptado': [],  # Terminal

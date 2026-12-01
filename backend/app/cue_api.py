@@ -1697,6 +1697,18 @@ def serialize_explotacion(farm_id):
 # IUWS SUBMISSION ROUTES
 # =========================================================================
 
+def _iuws_submission_enabled() -> bool:
+    return os.getenv('CUE_IUWS_SUBMIT_ENABLED', 'false').lower() in ('1', 'true', 'yes', 'on')
+
+
+def _transition_or_log(submission_id, new_state, metadata=None):
+    ok, msg = transition_state(submission_id, new_state, metadata)
+    if not ok:
+        logger.error("Submission state transition failed submission=%s to=%s: %s",
+                     submission_id, new_state, msg)
+    return ok
+
+
 @cue_bp.route('/submit/<farm_id>', methods=['POST'])
 @require_auth
 def submit_to_iuws(farm_id):
@@ -1710,6 +1722,12 @@ def submit_to_iuws(farm_id):
     5. Submits XML payload via mTLS
     6. Returns idTicket for status polling
     """
+    if not _iuws_submission_enabled():
+        # Fail-safe: no real submission to the administration until the official
+        # IUWS contract is implemented and the switch is turned on deliberately.
+        logger.warning("IUWS submission refused: disabled (farm_id=%s)", farm_id)
+        return jsonify({'error': 'El envío a la administración está desactivado'}), 503
+
     tenant = get_current_tenant()
     data = request.json or {}
     payload_type = data.get('tipo', 'Alta')
@@ -1773,33 +1791,37 @@ def submit_to_iuws(farm_id):
     if not nif:
         return jsonify({'error': 'La explotación no tiene NIF del titular (ownedBy)'}), 400
 
-    # Create state machine entry (borrador -> validado)
-    submission_id = create_submission(
-        tenant, farm_id, payload_type, provincia, iuws_url, xml_str, True
-    )
-    transition_state(submission_id, 'validado')
-    transition_state(submission_id, 'firmado')
-
-    # 7. Load ephemeral PKCS#12 cert atomically in this request (Vía B) if provided
+    # 7. Read the ephemeral PKCS#12 cert (Vía B) BEFORE recording anything: an
+    # invalid certificate must not leave a submission row behind.
     cert_b64 = data.get('certificado')
     cert_password = data.get('contrasena')
+    cert_pair = None
     if cert_b64 and cert_password:
         try:
-            cert_pem, key_pem = _extract_pkcs12_pem(cert_b64, cert_password)
-            set_ephemeral_cert(cert_pem, key_pem)
+            cert_pair = _extract_pkcs12_pem(cert_b64, cert_password)
         except ValueError as exc:
             return jsonify({'error': str(exc)}), 400
 
+    # State machine: borrador -> validado now; firmado only once the signed
+    # (mTLS) request is actually sent.
+    submission_id = create_submission(
+        tenant, farm_id, payload_type, provincia, iuws_url, xml_str, True
+    )
+    _transition_or_log(submission_id, 'validado')
+
     # 8. Submit to IUWS
     try:
+        if cert_pair:
+            set_ephemeral_cert(*cert_pair)
         status, result = submit_cue(iuws_url, xml_str, nif, cif)
     finally:
         # Always purge ephemeral cert after IUWS call, regardless of outcome
         purge_ephemeral_cert()
+    _transition_or_log(submission_id, 'firmado')
 
     if status in (200, 201, 202):
         set_ticket(submission_id, result.get('idTicket'))
-        transition_state(submission_id, 'pendiente')
+        _transition_or_log(submission_id, 'pendiente')
         return jsonify({
             'status': 'submitted',
             'idTicket': result.get('idTicket'),
@@ -1808,7 +1830,7 @@ def submit_to_iuws(farm_id):
             'submission_id': submission_id,
         }), 200
     else:
-        transition_state(submission_id, 'rechazado_con_errores', result)
+        _transition_or_log(submission_id, 'rechazado_con_errores', result)
         return jsonify({
             'error': 'El envío a la administración falló',
             'iuws_status': status,
@@ -1932,7 +1954,15 @@ def get_submission_endpoint(submission_id):
 @cue_bp.route('/submissions/<int:submission_id>/transition', methods=['POST'])
 @require_auth
 def transition_submission_endpoint(submission_id):
-    """Manually transition a submission state (scoped to current tenant)."""
+    """Manually transition a submission state (scoped to current tenant).
+
+    PlatformAdmin only: the states after `pendiente` record the administration's
+    answer, which a tenant user must never be able to set by hand.
+    """
+    if 'PlatformAdmin' not in (getattr(g, 'roles', []) or []):
+        logger.warning("Manual submission transition refused user=%s submission=%s",
+                       getattr(g, 'user_id', None), submission_id)
+        return jsonify({'error': 'Acceso restringido a administración de la plataforma'}), 403
     tenant = get_current_tenant()
     data = request.json or {}
     new_state = data.get('estado')
