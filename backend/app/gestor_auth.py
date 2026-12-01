@@ -148,18 +148,27 @@ def lookup_user_by_email(email):
 
     try:
         # Search user by email
+        # exact=true: Keycloak's email search is a substring match otherwise, and an
+        # authorisation must never land on a different user. The returned address is
+        # compared again because exact matching is case-insensitive server-side only.
+        wanted = (email or '').strip().lower()
+        if not wanted:
+            return None
         search_url = (f"{KEYCLOAK_INTERNAL_URL}/admin/realms/{KEYCLOAK_REALM}/users"
-                      f"?email={urllib.parse.quote(email)}&max=1")
+                      f"?email={urllib.parse.quote(wanted)}&exact=true")
         req = urllib.request.Request(search_url, headers={'Authorization': f'Bearer {token}'})
         users = json_mod.loads(urllib.request.urlopen(req, timeout=10).read())
 
-        if not users:
+        matches = [u for u in users or [] if (u.get('email') or '').strip().lower() == wanted]
+        if len(matches) != 1:
+            if len(matches) > 1:
+                logger.error("Ambiguous Keycloak email lookup: %d users share one address", len(matches))
             return None
 
-        user = users[0]
+        user = matches[0]
         user_id = user['id']
         username = user.get('username', '')
-        user_email = user.get('email', email)
+        user_email = user.get('email', wanted)
 
         # Get user attributes (tenant_id)
         tenant_id = ''

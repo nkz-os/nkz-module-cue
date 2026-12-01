@@ -473,3 +473,37 @@ class TestSubmissionIntegrity:
     def test_state_machine_allows_rejection_after_signing(self):
         from app.integration.state_machine import TRANSITIONS
         assert 'rechazado_con_errores' in TRANSITIONS['firmado']
+
+
+class TestGestorEmailLookup:
+    """I5: authorising a gestor by email never picks a partial match."""
+
+    def _run(self, monkeypatch, users, email):
+        import io
+        import json as _json
+        from app import gestor_auth
+        calls = []
+
+        def fake_urlopen(req, timeout=10):
+            calls.append(req.full_url)
+            if '/role-mappings/' in req.full_url:
+                return io.BytesIO(b'[{"name": "GestorCUE"}]')
+            return io.BytesIO(_json.dumps(users).encode())
+
+        monkeypatch.setattr(gestor_auth, '_get_keycloak_admin_token', lambda: 'tok')
+        monkeypatch.setattr(gestor_auth.urllib.request, 'urlopen', fake_urlopen)
+        return gestor_auth.lookup_user_by_email(email), calls
+
+    def test_partial_match_is_rejected(self, monkeypatch):
+        result, calls = self._run(monkeypatch, [{'id': 'u2', 'email': 'juana@example.org'}], 'ana@example.org')
+        assert result is None
+        assert 'exact=true' in calls[0]
+
+    def test_exact_match_case_insensitive(self, monkeypatch):
+        result, _ = self._run(monkeypatch, [{'id': 'u1', 'email': 'Ana@Example.org'}], 'ana@example.org')
+        assert result is not None and result['sub'] == 'u1'
+
+    def test_ambiguous_match_is_rejected(self, monkeypatch):
+        users = [{'id': 'u1', 'email': 'ana@example.org'}, {'id': 'u3', 'email': 'ana@example.org'}]
+        result, _ = self._run(monkeypatch, users, 'ana@example.org')
+        assert result is None
