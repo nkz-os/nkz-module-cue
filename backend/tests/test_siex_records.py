@@ -345,3 +345,73 @@ class TestSubmitGate:
         assert e.value.extra['registros'] == [
             {'id': 'urn:b', 'motivos': ['validacion_no_valido']}, {'id': 'urn:c', 'motivos': ['sin_registro']}]
         sr.require_submittable('acme', [{'id': 'urn:a'}])  # negative control: a sendable record passes
+
+
+class TestRegisterExport:
+    ROW = {**dict.fromkeys(sr.EXPORT_COLUMNS), 'registro_id': 'urn:a', 'producto': '=HYPERLINK("x")',
+           'dosis': 1.5, 'faltan': ['dosis', 'superficie_tratada_ha'], 'observaciones': '-nota', 'version': 2}
+
+    @pytest.mark.parametrize('value,cell', [
+        ('=1+1', "'=1+1"), ('+34', "'+34"), ('-x', "'-x"), ('@SUM', "'@SUM"), ('\tx', "'\tx"),
+        ('texto', 'texto'), (1.5, '1.5'), (-2, '-2'), (None, ''), (['a', 'b'], 'a|b'),
+    ])
+    def test_csv_cells_never_run_as_formulas(self, value, cell):
+        assert sr.csv_cell(value) == cell
+
+    def test_range_limits(self):
+        from datetime import date
+        with pytest.raises(sr.RecordError) as e:
+            sr.export_register('acme', date(2026, 1, 1), date(2027, 1, 2))
+        assert (e.value.status, e.value.code) == (413, 'export_range_too_large')
+        with pytest.raises(sr.RecordError) as e:
+            sr.export_register('acme', date(2026, 2, 1), date(2026, 1, 1))
+        assert e.value.code == 'export_range_invalid'
+
+    def test_export_row_without_legal_copy(self):
+        r = {'urn': 'urn:a', 'operation_urn': 'urn:op', 'version': 1, 'estado': 'anulado',
+             'validacion_estado': None, 'validacion_detalle': None, 'campos_legales': None,
+             'snapshot': {'dt': {'type': 'Property', 'value': '2026-05-01'},
+                          'subtype': {'type': 'Property', 'value': {'code': 'ES-1', 'name': 'P'}},
+                          'hasAgriParcel': {'type': 'Relationship', 'object': 'urn:p'}}}
+        row = sr._export_row(r)
+        assert (row['copia_legal'], row['fecha'], row['numero_registro'], row['estado_registro'], row['parcela_id']) == \
+               ('ausente', '2026-05-01', 'ES-1', 'anulado', 'urn:p')
+        assert list(row) == list(sr.EXPORT_COLUMNS)
+
+    def test_csv_route(self, client, monkeypatch):
+        with patch('app.siex_records.export_register', return_value=[dict(self.ROW)]) as fn:
+            r = client.get('/api/modules/cue/registro-fitosanitario/export?formato=csv&campana=2026',
+                           headers=user_headers(monkeypatch, tenant='acme'))
+        assert r.status_code == 200 and r.mimetype == 'text/csv'
+        assert [str(a) for a in fn.call_args[0]] == ['acme', '2026-01-01', '2026-12-31']
+        lines = r.get_data(as_text=True).lstrip('﻿').split('\r\n')
+        assert lines[0].split(';') == list(sr.EXPORT_COLUMNS)
+        cells = dict(zip(sr.EXPORT_COLUMNS, next(__import__('csv').reader([lines[1]], delimiter=';'))))
+        assert cells['producto'] == "'=HYPERLINK(\"x\")" and cells['observaciones'] == "'-nota"
+        assert cells['faltan'] == 'dosis|superficie_tratada_ha' and cells['dosis'] == '1.5'
+
+    def test_json_route(self, client, monkeypatch):
+        with patch('app.siex_records.export_register', return_value=[dict(self.ROW)]):
+            r = client.get('/api/modules/cue/registro-fitosanitario/export?formato=json&desde=2026-01-01&hasta=2026-03-31',
+                           headers=user_headers(monkeypatch, tenant='acme'))
+        body = r.get_json()
+        assert r.status_code == 200 and body['registros'][0]['producto'] == '=HYPERLINK("x")'
+
+    @pytest.mark.parametrize('query', ['formato=pdf&campana=2026', 'formato=csv', 'campana=1999',
+                                       'desde=2026-01-01&hasta=nope'])
+    def test_bad_requests(self, client, monkeypatch, query):
+        with patch('app.siex_records.export_register') as fn:
+            r = client.get(f'/api/modules/cue/registro-fitosanitario/export?{query}',
+                           headers=user_headers(monkeypatch, tenant='acme'))
+        assert r.status_code == 400 and not fn.called
+
+    def test_range_too_large_is_413(self, client, monkeypatch):
+        r = client.get('/api/modules/cue/registro-fitosanitario/export?desde=2025-01-01&hasta=2026-06-01',
+                       headers=user_headers(monkeypatch, tenant='acme'))
+        assert r.status_code == 413 and r.get_json()['error'] == 'export_range_too_large'
+
+    def test_export_is_not_internal(self, client, monkeypatch):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        r = client.get('/api/modules/cue/registro-fitosanitario/export?campana=2026',
+                       headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
+        assert r.status_code == 403

@@ -438,3 +438,21 @@ def test_only_valid_complete_treatments_can_be_sent():
     assert e.value.extra['registros'][0]['motivos'] == ['copia_legal_ausente']
     sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': ok_op, 'reemplazar': True})
     sr.require_submittable(TENANT, [{'id': ok['id']}])
+
+
+def test_export_reads_the_ledger_with_withdrawn_and_legacy_rows():
+    from datetime import date
+    day = '2026-03-1' + str(uuid.uuid4().int % 10)
+    ok_op = make_op(crop=make_crop(), treatedAreaHa=1.0, endedAt=f'{day}T12:00:00Z')
+    _, ok = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': ok_op})
+    _, gone = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': make_op(endedAt=f'{day}T12:00:00Z')})
+    sr.withdraw(TENANT, 'AgriPhytosanitary', gone['id'].rsplit(':', 1)[1])
+    _, legacy = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': make_op(endedAt=f'{day}T12:00:00Z')})
+    db('UPDATE cue_registro_siex SET campos_legales = NULL, validacion_estado = NULL WHERE urn = %s', (legacy['id'],))
+    rows = {r['registro_id']: r for r in sr.export_register(TENANT, date.fromisoformat(day), date.fromisoformat(day))}
+    assert {ok['id'], gone['id'], legacy['id']} <= set(rows)
+    assert (rows[ok['id']]['copia_legal'], rows[ok['id']]['cultivo_eppo']) == ('presente', 'TRZAX')
+    assert rows[gone['id']]['estado_registro'] == 'anulado'
+    assert (rows[legacy['id']]['copia_legal'], rows[legacy['id']]['fecha']) == ('ausente', day)
+    # Other tenants never appear.
+    assert all(r['registro_id'].startswith(f'urn:ngsi-ld:AgriPhytosanitary:{TENANT}:') for r in rows.values())

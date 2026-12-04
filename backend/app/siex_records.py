@@ -728,6 +728,102 @@ def require_submittable(tenant: str, treatments: List[dict]) -> None:
         raise RecordError(409, 'record_not_submittable', registros=blocked)
 
 
+# --- machine-readable register export (contract v2.2 §3.6) -------------------------------
+
+EXPORT_MAX_DAYS = 366
+# Fixed order: the annex of Reg. (UE) 2023/564 and part I.B of RD 1311/2012, plus the record state.
+EXPORT_COLUMNS = (
+    'registro_id', 'operacion_id', 'version', 'estado_registro', 'validacion_estado', 'validacion_causa',
+    'copia_legal', 'fecha', 'hora_inicio', 'zona_horaria', 'parcela_id', 'recintos_sigpac',
+    'cultivo_eppo', 'cultivo_nombre', 'cultivo_fuente', 'situacion_tierra', 'bbch',
+    'producto', 'numero_registro', 'dosis', 'unidad_dosis', 'superficie_tratada_ha', 'plaga',
+    'aplicador_nombre', 'aplicador_carne_ropo', 'aplicador_declarado', 'equipo_roma', 'eficacia',
+    'observaciones', 'faltan',
+)
+
+
+def _snap(snapshot: dict, name: str) -> Any:
+    attr = (snapshot or {}).get(name)
+    if isinstance(attr, dict):
+        return attr.get('object', attr.get('value'))
+    return attr
+
+
+def _export_row(r: dict) -> dict:
+    legal = r['campos_legales']
+    snap = r['snapshot'] or {}
+    detail = r['validacion_detalle'] or {}
+    row = dict.fromkeys(EXPORT_COLUMNS)
+    row.update({
+        'registro_id': r['urn'], 'operacion_id': r['operation_urn'], 'version': r['version'],
+        'estado_registro': r['estado'], 'validacion_estado': r['validacion_estado'],
+        'validacion_causa': detail.get('causa'), 'parcela_id': _snap(snap, 'hasAgriParcel'),
+    })
+    if not legal:
+        # Written by a cue without the legal copy: only what the broker record held.
+        subtype = _snap(snap, 'subtype') or {}
+        row.update({'copia_legal': 'ausente', 'fecha': _snap(snap, 'dt'), 'producto': _snap(snap, 'name'),
+                    'numero_registro': subtype.get('code') if isinstance(subtype, dict) else None,
+                    'dosis': _snap(snap, 'dose'), 'unidad_dosis': _snap(snap, 'measure'),
+                    'superficie_tratada_ha': _snap(snap, 'surface'), 'plaga': _snap(snap, 'infection'),
+                    'observaciones': _snap(snap, 'detail')})
+        return row
+    applicator = legal.get('aplicador') or {}
+    row.update({k: legal.get(k) for k in (
+        'hora_inicio', 'zona_horaria', 'recintos_sigpac', 'cultivo_eppo', 'cultivo_nombre', 'cultivo_fuente',
+        'situacion_tierra', 'bbch', 'producto', 'numero_registro', 'dosis', 'unidad_dosis',
+        'superficie_tratada_ha', 'plaga', 'aplicador_declarado', 'equipo_roma', 'eficacia', 'observaciones',
+        'faltan')})
+    row.update({'copia_legal': 'presente' if legal.get('version') == r['version'] else 'desfasada',
+                'fecha': legal.get('dia'), 'aplicador_nombre': applicator.get('nombre'),
+                'aplicador_carne_ropo': applicator.get('numero_carne_ropo')})
+    return row
+
+
+def export_register(tenant: str, desde: date, hasta: date) -> List[dict]:
+    """Phytosanitary register rows of a tenant between two local days, withdrawn ones with their state.
+
+    Reads only cue's ledger: the legal copy as it was fixed, never the broker.
+    """
+    if hasta < desde:
+        raise RecordError(400, 'export_range_invalid')
+    if (hasta - desde).days + 1 > EXPORT_MAX_DAYS:
+        raise RecordError(413, 'export_range_too_large', max_days=EXPORT_MAX_DAYS)
+    conn = _conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT urn, operation_urn, version, estado, validacion_estado, validacion_detalle, "
+                "campos_legales, snapshot, "
+                "COALESCE(campos_legales->>'dia', snapshot->'dt'->>'value') AS dia "
+                "FROM cue_registro_siex WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' "
+                "AND COALESCE(campos_legales->>'dia', snapshot->'dt'->>'value') BETWEEN %s AND %s "
+                "ORDER BY dia, urn",
+                (tenant, desde.isoformat(), hasta.isoformat()),
+            )
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+    return [_export_row(r) for r in rows]
+
+
+_FORMULA_START = ('=', '+', '-', '@', '\t', '\r')
+
+
+def csv_cell(value: Any) -> str:
+    """Text of one CSV cell; text that a spreadsheet would run as a formula is quoted with '."""
+    if value is None:
+        return ''
+    if isinstance(value, list):
+        value = '|'.join(str(v) for v in value)
+    elif isinstance(value, bool) or not isinstance(value, (int, float)):
+        value = str(value)
+        if value.startswith(_FORMULA_START):
+            return "'" + value
+        return value
+    return str(value)
+
+
 def withdrawn_snapshots(tenant: str, record_type: str, parcel_urn: str = '') -> list:
     """Withdrawn records of a type (optionally of one parcel), for listings that ask for them."""
     conn = _conn()
