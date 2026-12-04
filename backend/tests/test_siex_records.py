@@ -354,6 +354,7 @@ class TestRegisterExport:
     @pytest.mark.parametrize('value,cell', [
         ('=1+1', "'=1+1"), ('+34', "'+34"), ('-x', "'-x"), ('@SUM', "'@SUM"), ('\tx', "'\tx"),
         ('texto', 'texto'), (1.5, '1.5'), (-2, '-2'), (None, ''), (['a', 'b'], 'a|b'),
+        (['=HYPERLINK("x")', 'b'], "'=HYPERLINK(\"x\")|b"), (['@x'], "'@x"),
     ])
     def test_csv_cells_never_run_as_formulas(self, value, cell):
         assert sr.csv_cell(value) == cell
@@ -415,3 +416,55 @@ class TestRegisterExport:
         r = client.get('/api/modules/cue/registro-fitosanitario/export?campana=2026',
                        headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
         assert r.status_code == 403
+
+
+class TestReviewFixes:
+    @pytest.mark.parametrize('bad', ['NaN', 'nan', 'Infinity', '-inf', float('nan')])
+    def test_non_finite_rate_is_rejected_before_any_write(self, bad):
+        with pytest.raises(sr.RecordError) as e:
+            sr._check_operation(spraying_op(productRate=bad), 'AgriPhytosanitary')
+        assert (e.value.status, e.value.code) == (422, 'rate_not_a_number')
+
+    def test_the_rules_get_the_dose_unit(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: seen.append(kw) or {
+            'estado': 'valido', 'causa': None, 'motivos': [], 'avisos': []})
+        sr.assess({'dia': '2026-05-01', 'numero_registro': 'ES-1', 'dosis': 2.0, 'unidad_dosis': 'kg/ha',
+                   'cultivo_eppo': 'TRZAX'})
+        assert seen[0]['unidad_dosis'] == 'kg/ha'
+
+    def test_revalidate_refreshes_a_stale_cause_with_the_same_state(self, monkeypatch):
+        legal = {'version': 1, 'dia': '2026-05-01', 'numero_registro': 'ES-1', 'dosis': 1.0, 'faltan': []}
+        rows = [{'urn': 'urn:a', 'version': 1, 'validacion_estado': 'no_validado',
+                 'validacion_detalle': {'causa': 'catalogo_vacio', 'motivos': [], 'avisos': []},
+                 'campos_legales': legal}]
+        updates = []
+
+        class Cur:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def execute(self, sql, args=()):
+                if sql.startswith('UPDATE'):
+                    updates.append(args)
+                self.sql = sql
+            def fetchone(self):
+                import datetime
+                return {'v': datetime.datetime(2026, 12, 1), 'n': 10}
+            def fetchall(self): return rows
+
+        class Conn:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def cursor(self): return Cur()
+            def close(self): pass
+        monkeypatch.setattr(sr, '_conn', lambda: Conn())
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: {
+            'estado': 'no_validado', 'causa': 'sin_cultivo', 'motivos': [], 'avisos': []})
+        _, out = sr.revalidate('acme')
+        assert out['cambiados'] == [{'id': 'urn:a', 'antes': 'no_validado', 'despues': 'no_validado'}]
+        assert updates and updates[0][1].adapted['causa'] == 'sin_cultivo'
+        # Negative control: the same verdict and cause is left alone.
+        rows[0]['validacion_detalle']['causa'] = 'sin_cultivo'
+        updates.clear()
+        _, out = sr.revalidate('acme')
+        assert out['cambiados'] == [] and out['sin_cambio'] == 1 and not updates

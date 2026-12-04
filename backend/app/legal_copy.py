@@ -137,13 +137,17 @@ def _instant(raw: Any) -> Optional[datetime]:
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
+def is_user_time(op: dict) -> bool:
+    return _text(_attr(op, 'timeSource')) == USER_TIME
+
+
 def day_and_hour(op: dict, zone: Optional[ZoneInfo]) -> tuple[Optional[str], Optional[str]]:
     """(local day, local start hour HH:MM or None) — the rule of field-ops ``spray_time.operation_day``.
 
     With ``timeSource = "user"`` and the parcel zone: the local date and hour of startedAt.
     Otherwise the day is the date of endedAt, then of startedAt, and the hour is unknown.
     """
-    if zone is not None and _text(_attr(op, 'timeSource')) == USER_TIME:
+    if zone is not None and is_user_time(op):
         started = _instant(_attr(op, 'startedAt'))
         if started is not None:
             local = started.astimezone(zone)
@@ -191,11 +195,16 @@ def build(
     day, hour = day_and_hour(op, zone)
     eppo = eppo_of(crop) if crop else None
     species = _text(_attr(crop, 'species')) if crop else None
-    if not eppo and species and _EPPO_CODE.match(species.upper()):
-        eppo, crop_source = species.upper(), 'species'
+    # Case-sensitive: field-ops stores the EPPO code in upper case; a lower-case name is not a code.
+    if not eppo and species and _EPPO_CODE.match(species):
+        eppo, crop_source = species, 'species'
     else:
         crop_source = 'relatedSource' if eppo else None
     refs = sorted({r for r in (_text(_attr(e, 'sigpacReference')) for e in (enclosures or [])) if r})
+    if not refs and parcel:
+        # No enclosure: the parcel's own SIGPAC reference (contract §2.2).
+        raw = _plain(_attr(parcel, 'sigpacReference'))
+        refs = sorted({r for r in (_text(v) for v in (raw if isinstance(raw, list) else [raw])) if r})
     copy = {
         'version': version,
         'dia': day,
@@ -206,6 +215,9 @@ def build(
         'dosis': f['dosis'],
         'unidad_dosis': f['unidad_dosis'] if f['dosis'] is not None else None,
         'superficie_tratada_ha': f['superficie_tratada_ha'],
+        # Without SIGPAC, art. 1.2 allows the parcel's id and name instead.
+        'parcela_id': (parcel or {}).get('id') or relationship(op, 'hasAgriParcel', 'refAgriParcel'),
+        'parcela_nombre': _text(_attr(parcel, 'name')) if parcel else None,
         'recintos_sigpac': refs if refs else NOT_AVAILABLE,
         'cultivo_ref': crop_ref if crop else None,
         'cultivo_eppo': eppo,

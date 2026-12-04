@@ -56,7 +56,8 @@ def db(monkeypatch):
 
 
 def assess(**kw):
-    args = {'numero_registro': 'ES-00001', 'dosis': 1.5, 'cultivo': 'TRZAX', 'plaga': 'Oidio', 'fecha_aplicacion': DAY}
+    args = {'numero_registro': 'ES-00001', 'dosis': 1.5, 'cultivo': 'TRZAX', 'plaga': 'Oidio', 'fecha_aplicacion': DAY,
+            'unidad_dosis': 'L/ha'}
     args.update(kw)
     return engine.assess_tratamiento(**args)
 
@@ -120,3 +121,23 @@ def test_validate_endpoint_keeps_failing_closed_on_a_read_error(db):
     db['fail'] = True
     r = engine.validate_tratamiento('ES-00001', 1.5, 'TRZAX', 'Oidio', DAY)
     assert r['valid'] is False and r['errors'][0]['rule'] == 'maestros_no_disponibles'
+
+
+def test_dose_in_another_unit_is_not_judged_by_numbers(db):
+    # 2 kg/ha against a 500 g/ha maximum would pass a raw number comparison.
+    db['dose'] = (500.0, 'g/ha', 'Producto A')
+    r = assess(dosis=2.0, unidad_dosis='kg/ha')
+    assert (r['estado'], r['causa']) == ('no_validado', 'unidad_no_comparable')
+
+
+def test_same_unit_in_another_spelling_is_comparable(db):
+    db['dose'] = (2.0, 'l / HA', 'Producto A')
+    assert assess(dosis=1.5, unidad_dosis='L/ha')['estado'] == 'valido'
+    assert assess(dosis=3.0, unidad_dosis='L/ha')['estado'] == 'no_valido'
+
+
+def test_other_rule_failures_still_count_with_an_incomparable_unit(db):
+    db['dose'] = (500.0, 'g/ha', 'Producto A')
+    db['uses'] = (['ZEAMX'], ['Oidio'], 'Producto A')
+    r = assess(dosis=2.0, unidad_dosis='kg/ha')
+    assert r['estado'] == 'no_valido' and [m['rule'] for m in r['motivos']] == ['producto_autorizado_cultivo']

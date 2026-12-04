@@ -444,6 +444,40 @@ def _catalog_rows() -> int:
             conn.close()
 
 
+def _norm_unit(unit: Optional[str]) -> str:
+    return ''.join((unit or '').split()).casefold()
+
+
+def _max_dose_unit(numero_registro: str, cultivo: str, plaga: str, fecha_aplicacion: date) -> Optional[str]:
+    """Unit of the legal maximum dose that dosis_legal compares against (per use first, then product)."""
+    conn = cur = None
+    try:
+        conn = _get_pg_conn()
+        cur = conn.cursor()
+        uso = _lookup_per_use_authorization(cur, numero_registro, cultivo, plaga, fecha_aplicacion)
+        if uso and uso[0] is not None:
+            return uso[1] or 'L/ha'
+        cur.execute(
+            "SELECT dosis_maxima, unidad_dosis FROM cue_producto_ropo "
+            "WHERE numero_registro = %s AND fecha_inicio_validez <= %s "
+            "AND (fecha_fin_validez IS NULL OR fecha_fin_validez > %s) "
+            "ORDER BY fecha_inicio_validez DESC LIMIT 1",
+            (numero_registro, fecha_aplicacion, fecha_aplicacion),
+        )
+        row = cur.fetchone()
+        return row[1] if row and row[0] else None
+    except RulesUnavailable:
+        raise
+    except Exception as e:
+        logger.error(f"Error reading the maximum dose unit: {e}")
+        raise RulesUnavailable('dosis_unidad') from e
+    finally:
+        if cur:
+            cur.close()
+        if conn:
+            conn.close()
+
+
 def assess_tratamiento(
     numero_registro: str,
     dosis: float,
@@ -452,6 +486,7 @@ def assess_tratamiento(
     fecha_aplicacion: date,
     fecha_cosecha: Optional[date] = None,
     fecha_registro: Optional[date] = None,
+    unidad_dosis: Optional[str] = None,
 ) -> dict:
     """Qualify a recorded treatment: the record is kept whatever the verdict (contract v2.2, §1).
 
@@ -473,6 +508,13 @@ def assess_tratamiento(
     if not (cultivo or '').strip():
         return verdict('no_validado', 'sin_cultivo')
     errors, warnings = _evaluate(numero_registro, dosis, cultivo, plaga, fecha_aplicacion, fecha_cosecha, fecha_registro)
+    max_unit = _max_dose_unit(numero_registro, cultivo, plaga, fecha_aplicacion)
+    # A dose in another unit than the legal maximum cannot be judged by comparing numbers.
+    incomparable = bool(max_unit) and _norm_unit(max_unit) != _norm_unit(unidad_dosis)
+    if incomparable:
+        errors = [e for e in errors if e['rule'] != 'dosis_legal']
     if errors:
         return verdict('no_valido', motivos=errors, avisos=warnings)
+    if incomparable:
+        return verdict('no_validado', 'unidad_no_comparable', avisos=warnings)
     return verdict('valido', avisos=warnings)

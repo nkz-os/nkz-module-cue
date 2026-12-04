@@ -100,12 +100,17 @@ class TestCrop:
         assert c['cultivo_eppo'] is None and c['cultivo_fuente'] is None
 
     def test_species_when_no_related_source(self):
-        c = build(crop=crop(relatedSource=None, species=P('hordv')))
+        c = build(crop=crop(relatedSource=None, species=P('HORDV')))
         assert (c['cultivo_eppo'], c['cultivo_fuente']) == ('HORDV', 'species')
 
     def test_free_text_species_is_not_an_eppo_code(self):
         c = build(crop=crop(relatedSource=None, species=P('Triticum aestivum')))
         assert (c['cultivo_eppo'], c['cultivo_fuente'], c['cultivo_nombre']) == (None, None, 'trigo blando')
+
+    @pytest.mark.parametrize('word', ['trigo', 'olivo', 'maize', 'Wheat'])
+    def test_a_short_lower_case_species_name_is_not_an_eppo_code(self, word):
+        c = build(crop=crop(relatedSource=None, species=P(word)))
+        assert c['cultivo_eppo'] is None and c['cultivo_fuente'] is None
 
     def test_never_from_the_id(self):
         c = build(crop={'id': 'urn:ngsi-ld:AgriCrop:acme:TRZAX', 'type': 'AgriCrop'}, crop_ref='urn:ngsi-ld:AgriCrop:acme:TRZAX')
@@ -145,6 +150,16 @@ class TestFields:
         assert c['zona_horaria'] == 'Europe/Madrid'
         assert c['recintos_sigpac'] == ['31:201:0:0:5:11:1', '31:201:0:0:5:12:1']
         assert (c['dosis'], c['unidad_dosis'], c['superficie_tratada_ha']) == (1.5, 'L/ha', 2.5)
+
+    def test_parcel_sigpac_reference_when_there_are_no_enclosures(self):
+        p = dict(parcel(), sigpacReference=P('31:201:0:0:5:12:1'), name=P('La Huerta'))
+        c = build(parcel=p)
+        assert c['recintos_sigpac'] == ['31:201:0:0:5:12:1']
+        assert (c['parcela_id'], c['parcela_nombre']) == (PARCEL, 'La Huerta')
+
+    def test_enclosures_win_over_the_parcel_reference(self):
+        p = dict(parcel(), sigpacReference=P('31:201:0:0:5:12:1'))
+        assert build(parcel=p, enclosures=[{'sigpacReference': 'E'}])['recintos_sigpac'] == ['E']
 
     def test_sigpac_not_available_does_not_count_as_missing(self):
         c = build()

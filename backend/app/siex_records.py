@@ -146,8 +146,10 @@ def _check_operation(op: dict, record_type: str) -> str:
         if raw in (None, ''):
             continue
         try:
-            Decimal(str(raw))
+            number = Decimal(str(raw))
         except (InvalidOperation, ValueError):
+            raise RecordError(422, 'rate_not_a_number', field=field)
+        if not number.is_finite():  # NaN/Infinity cannot be stored in the ledger (jsonb)
             raise RecordError(422, 'rate_not_a_number', field=field)
     return op_type
 
@@ -179,6 +181,9 @@ def _legal_copy(tenant: str, op: dict, applicator: Optional[dict], version: int,
     copy = legal_copy.build(op, applicator=applicator, version=version, land_situation=land_situation, **sources)
     if not copy['dia']:
         raise RecordError(422, 'operation_date_missing')
+    if copy['hora_inicio'] is None and legal_copy.is_user_time(op):
+        logger.warning('user start time without a usable parcel zone: hour not recorded',
+                       extra={'tenant': tenant, 'operation': op.get('id'), 'parcel': copy.get('parcela_id')})
     return copy
 
 
@@ -198,6 +203,7 @@ def assess(copy: dict) -> dict:
             verdict = assess_tratamiento(
                 numero_registro=copy.get('numero_registro') or '',
                 dosis=copy['dosis'] if copy.get('dosis') is not None else 0.0,
+                unidad_dosis=copy.get('unidad_dosis'),
                 cultivo=crop,
                 plaga=copy.get('plaga') or '',
                 fecha_aplicacion=applied_on,
@@ -541,7 +547,7 @@ def revalidate(tenant: str) -> tuple[int, dict]:
             with conn.cursor() as cur:
                 catalogue = _catalogue_version(cur)
                 cur.execute(
-                    "SELECT urn, version, validacion_estado, campos_legales FROM cue_registro_siex "
+                    "SELECT urn, version, validacion_estado, validacion_detalle, campos_legales FROM cue_registro_siex "
                     "WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' AND estado = 'vigente' "
                     "AND validacion_estado IN ('no_valido', 'no_validado') ORDER BY urn FOR UPDATE",
                     (tenant,),
@@ -552,7 +558,9 @@ def revalidate(tenant: str) -> tuple[int, dict]:
                         skipped += 1
                         continue
                     verdict = assess(legal)
-                    if verdict['estado'] == row['validacion_estado']:
+                    before = row['validacion_detalle'] or {}
+                    if (verdict['estado'], verdict.get('causa'), verdict.get('motivos')) == \
+                            (row['validacion_estado'], before.get('causa'), before.get('motivos')):
                         kept += 1
                         continue
                     estado_v, detalle_v, validado_en = _verdict_columns(verdict)
@@ -734,7 +742,7 @@ EXPORT_MAX_DAYS = 366
 # Fixed order: the annex of Reg. (UE) 2023/564 and part I.B of RD 1311/2012, plus the record state.
 EXPORT_COLUMNS = (
     'registro_id', 'operacion_id', 'version', 'estado_registro', 'validacion_estado', 'validacion_causa',
-    'copia_legal', 'fecha', 'hora_inicio', 'zona_horaria', 'parcela_id', 'recintos_sigpac',
+    'copia_legal', 'fecha', 'hora_inicio', 'zona_horaria', 'parcela_id', 'parcela_nombre', 'recintos_sigpac',
     'cultivo_eppo', 'cultivo_nombre', 'cultivo_fuente', 'situacion_tierra', 'bbch',
     'producto', 'numero_registro', 'dosis', 'unidad_dosis', 'superficie_tratada_ha', 'plaga',
     'aplicador_nombre', 'aplicador_carne_ropo', 'aplicador_declarado', 'equipo_roma', 'eficacia',
@@ -770,7 +778,7 @@ def _export_row(r: dict) -> dict:
         return row
     applicator = legal.get('aplicador') or {}
     row.update({k: legal.get(k) for k in (
-        'hora_inicio', 'zona_horaria', 'recintos_sigpac', 'cultivo_eppo', 'cultivo_nombre', 'cultivo_fuente',
+        'hora_inicio', 'zona_horaria', 'parcela_nombre', 'recintos_sigpac', 'cultivo_eppo', 'cultivo_nombre', 'cultivo_fuente',
         'situacion_tierra', 'bbch', 'producto', 'numero_registro', 'dosis', 'unidad_dosis',
         'superficie_tratada_ha', 'plaga', 'aplicador_declarado', 'equipo_roma', 'eficacia', 'observaciones',
         'faltan')})
@@ -816,7 +824,7 @@ def csv_cell(value: Any) -> str:
         return ''
     if isinstance(value, list):
         value = '|'.join(str(v) for v in value)
-    elif isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         value = str(value)
         if value.startswith(_FORMULA_START):
             return "'" + value
