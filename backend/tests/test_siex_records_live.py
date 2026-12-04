@@ -364,3 +364,59 @@ def test_notebook_reads_record_states_from_the_ledger():
     assert states == {op: 'vigente'}
     sr.withdraw(TENANT, 'AgriPhytosanitary', body['id'].rsplit(':', 1)[1])
     assert _fetch_record_states(TENANT, 'AgriPhytosanitary', [op]) == {op: 'anulado'}
+
+
+def test_land_situation_completes_a_treatment_without_crop():
+    op = make_op(treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert body['faltan'] == ['cultivo_o_situacion']
+    entity_id = body['id'].rsplit(':', 1)[1]
+    before = broker_get(body['id'])[1]
+    status, done = sr.complete_land_situation(TENANT, entity_id, {'situacion_tierra': ' barbecho '})
+    assert status == 200 and done['version'] == 2 and done['faltan'] == []
+    assert broker_get(body['id'])[1] == before            # nothing written to the broker
+    legal = db('SELECT campos_legales FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['campos_legales']
+    assert (legal['situacion_tierra'], legal['version']) == ('barbecho', 2)
+    old = db('SELECT motivo, campos_legales FROM cue_registro_siex_version WHERE urn = %s', (body['id'],))
+    assert [(o['motivo'], o['campos_legales']['situacion_tierra']) for o in old] == [('complecion', None)]
+    # Not needed any more.
+    with pytest.raises(sr.RecordError) as e:
+        sr.complete_land_situation(TENANT, entity_id, {'situacion_tierra': 'otra'})
+    assert (e.value.status, e.value.code) == (409, 'land_situation_not_needed')
+    # A replacement while the operation still has no crop keeps it.
+    _, again = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
+    assert again['faltan'] == []
+    legal = db('SELECT campos_legales FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['campos_legales']
+    assert (legal['situacion_tierra'], legal['version']) == ('barbecho', 3)
+
+
+def test_land_situation_refused_when_a_crop_is_known_or_withdrawn():
+    op = make_op(crop=make_crop(), treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    entity_id = body['id'].rsplit(':', 1)[1]
+    with pytest.raises(sr.RecordError) as e:
+        sr.complete_land_situation(TENANT, entity_id, {'situacion_tierra': 'barbecho'})
+    assert e.value.code == 'land_situation_not_needed'
+    sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id)
+    with pytest.raises(sr.RecordError) as e:
+        sr.complete_land_situation(TENANT, entity_id, {'situacion_tierra': 'barbecho'})
+    assert e.value.status == 410
+
+
+def test_revalidate_after_a_catalogue_load_changes_only_the_verdict(monkeypatch):
+    monkeypatch.setattr(sr, 'assess_tratamiento', REAL_ASSESS)
+    reg = 'ES-R' + uuid.uuid4().hex[:6]
+    op = make_op(crop=make_crop(), productRegistryRef=reg, treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert body['validacion_estado'] == 'no_validado'
+    db("INSERT INTO cue_producto_ropo (numero_registro, nombre_comercial, cultivos_autorizados, plagas_autorizadas, "
+       "fecha_inicio_validez) VALUES (%s, 'Producto A', ARRAY['TRZAX'], ARRAY['Oidio'], '2000-01-01')", (reg,))
+    try:
+        status, out = sr.revalidate(TENANT)
+        assert status == 200
+        assert {'id': body['id'], 'antes': 'no_validado', 'despues': 'valido'} in out['cambiados']
+        row = db('SELECT validacion_estado, version FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]
+        assert (row['validacion_estado'], row['version']) == ('valido', 1)
+        assert db('SELECT count(*) AS n FROM cue_registro_siex_version WHERE urn = %s', (body['id'],))[0]['n'] == 0
+    finally:
+        db('DELETE FROM cue_producto_ropo WHERE numero_registro = %s', (reg,))

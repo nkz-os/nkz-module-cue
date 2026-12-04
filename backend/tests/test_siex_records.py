@@ -196,6 +196,36 @@ class TestRoutes:
         assert r.status_code == 503
         assert r.get_json() == {'error': 'ledger_unavailable'}
 
+    def test_land_situation_route_calls_completion_with_caller_tenant(self, client, monkeypatch):
+        with patch('app.siex_records.complete_land_situation', return_value=(200, {'id': 'x'})) as fn:
+            r = client.post('/api/modules/cue/tratamientos/op-1/campos-legales', json={'situacion_tierra': 'barbecho'},
+                            headers=user_headers(monkeypatch, tenant='acme'))
+        assert r.status_code == 200
+        assert fn.call_args[0] == ('acme', 'op-1', {'situacion_tierra': 'barbecho'})
+
+    def test_land_situation_route_is_not_internal(self, client, monkeypatch):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        r = client.post('/api/modules/cue/tratamientos/op-1/campos-legales', json={'situacion_tierra': 'x'},
+                        headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
+        assert r.status_code == 403
+
+    def test_revalidate_needs_an_admin(self, client, monkeypatch):
+        with patch('app.siex_records.revalidate') as fn:
+            r = client.post('/api/modules/cue/registros/revalidar', headers=user_headers(monkeypatch, tenant='acme'))
+        assert r.status_code == 403 and not fn.called
+
+    def test_revalidate_runs_for_the_admin_tenant(self, client, monkeypatch):
+        with patch('app.siex_records.revalidate', return_value=(200, {'cambiados': []})) as fn:
+            r = client.post('/api/modules/cue/registros/revalidar',
+                            headers=user_headers(monkeypatch, tenant='acme', roles=['TenantAdmin']))
+        assert r.status_code == 200 and fn.call_args[0] == ('acme',)
+
+    def test_land_situation_must_be_text(self):
+        for bad in ({}, {'situacion_tierra': ''}, {'situacion_tierra': 3}, {'situacion_tierra': 'x' * 201}):
+            with pytest.raises(sr.RecordError) as e:
+                sr.complete_land_situation('acme', 'op-1', bad)
+            assert (e.value.status, e.value.code) == (400, 'situacion_tierra_invalid')
+
     def test_state_route_other_paths_not_internal(self, client, monkeypatch):
         # Negative control for the allowlist: a nested path is not the state route.
         monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')

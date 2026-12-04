@@ -473,6 +473,103 @@ def register(tenant: str, record_type: str, body: dict) -> tuple[int, dict]:
         conn.close()
 
 
+LAND_SITUATION_MAX = 200
+
+
+def complete_land_situation(tenant: str, entity_id: str, body: dict) -> tuple[int, dict]:
+    """Record the land situation of a treatment without a crop (annex: "situations/uses of the land").
+
+    Only when the legal copy lacks the crop or situation; a new version of the legal copy,
+    nothing written to the broker. Contract v2.2 §3.5 (d).
+    """
+    situation = body.get('situacion_tierra')
+    if not isinstance(situation, str) or not situation.strip() or len(situation.strip()) > LAND_SITUATION_MAX:
+        raise RecordError(400, 'situacion_tierra_invalid', max_length=LAND_SITUATION_MAX)
+    situation = situation.strip()
+    urn = record_urn('AgriPhytosanitary', tenant, entity_id)
+    conn = _conn()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                row = _ledger_row(cur, urn, tenant)
+                if not row:
+                    raise RecordError(404, 'record_not_found')
+                if row['estado'] == 'anulado':
+                    raise RecordError(410, 'record_withdrawn', id=urn, estado='anulado')
+                locked = _locking_submission(cur, urn)
+                if locked:
+                    raise RecordError(409, 'record_in_submission', id=urn, estado_envio=locked)
+                legal = row.get('campos_legales')
+                if not legal:
+                    raise RecordError(409, 'legal_copy_missing', id=urn)
+                if legal.get('version') != row['version']:
+                    raise RecordError(409, 'legal_copy_stale', id=urn)
+                if 'cultivo_o_situacion' not in (legal.get('faltan') or []):
+                    raise RecordError(409, 'land_situation_not_needed', id=urn)
+                updated = dict(legal, situacion_tierra=situation, version=row['version'] + 1)
+                updated['faltan'] = legal_copy.missing(updated)
+                _save_version(cur, row, 'complecion')
+                cur.execute(
+                    'UPDATE cue_registro_siex SET campos_legales = %s, version = version + 1 '
+                    'WHERE urn = %s RETURNING version',
+                    (psycopg2.extras.Json(updated), urn),
+                )
+                version = cur.fetchone()['version']
+                logger.info('siex record land situation completed',
+                            extra={'tenant': tenant, 'urn': urn, 'version': version})
+                return 200, {'id': urn, 'estado': 'vigente', 'version': version,
+                             **_summary(row.get('validacion_estado'), updated)}
+    finally:
+        conn.close()
+
+
+def _catalogue_version(cur) -> Optional[str]:
+    cur.execute('SELECT max(updated_at) AS v, count(*) AS n FROM cue_producto_ropo')
+    r = cur.fetchone()
+    return f"{r['n']}@{r['v'].isoformat() if r['v'] else '-'}"
+
+
+def revalidate(tenant: str) -> tuple[int, dict]:
+    """Judge again the treatments not `valido` (after a catalogue load). Changes only the verdict.
+
+    Reads only the stored legal copy, so the verdict always qualifies the recorded fact.
+    """
+    changed, kept, skipped = [], 0, 0
+    conn = _conn()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                catalogue = _catalogue_version(cur)
+                cur.execute(
+                    "SELECT urn, version, validacion_estado, campos_legales FROM cue_registro_siex "
+                    "WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' AND estado = 'vigente' "
+                    "AND validacion_estado IN ('no_valido', 'no_validado') ORDER BY urn FOR UPDATE",
+                    (tenant,),
+                )
+                for row in cur.fetchall():
+                    legal = row['campos_legales']
+                    if not legal or legal.get('version') != row['version']:
+                        skipped += 1
+                        continue
+                    verdict = assess(legal)
+                    if verdict['estado'] == row['validacion_estado']:
+                        kept += 1
+                        continue
+                    estado_v, detalle_v, validado_en = _verdict_columns(verdict)
+                    cur.execute(
+                        'UPDATE cue_registro_siex SET validacion_estado = %s, validacion_detalle = %s, '
+                        'validado_en = %s WHERE urn = %s',
+                        (estado_v, detalle_v, validado_en, row['urn']),
+                    )
+                    logger.info('siex record revalidated', extra={
+                        'tenant': tenant, 'urn': row['urn'], 'version': row['version'],
+                        'antes': row['validacion_estado'], 'despues': estado_v, 'catalogo': catalogue})
+                    changed.append({'id': row['urn'], 'antes': row['validacion_estado'], 'despues': estado_v})
+    finally:
+        conn.close()
+    return 200, {'cambiados': changed, 'sin_cambio': kept, 'sin_copia_legal': skipped, 'catalogo': catalogue}
+
+
 def withdraw(tenant: str, record_type: str, entity_id: str) -> tuple[int, dict]:
     """Withdraw a record: mark it `anulado` and remove it from the broker.
 

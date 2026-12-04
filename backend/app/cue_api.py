@@ -1132,6 +1132,24 @@ def restore_tratamiento(tratamiento_id):
     return _record_response(siex_records.restore, get_current_tenant(), 'AgriPhytosanitary', tratamiento_id)
 
 
+@cue_bp.route('/tratamientos/<tratamiento_id>/campos-legales', methods=['POST'])
+@require_auth
+def complete_tratamiento(tratamiento_id):
+    """Record the land situation of a treatment made where no crop stood that day."""
+    return _record_response(siex_records.complete_land_situation, get_current_tenant(), tratamiento_id,
+                            request.get_json(silent=True) or {})
+
+
+@cue_bp.route('/registros/revalidar', methods=['POST'])
+@require_auth
+def revalidate_records():
+    """Judge again this tenant's treatments that are not valid (after a catalogue load). Admins only."""
+    roles = getattr(g, 'roles', []) or []
+    if not ({'TenantAdmin', 'PlatformAdmin'} & set(roles)):
+        return jsonify({'error': 'Acceso restringido a administración'}), 403
+    return _record_response(siex_records.revalidate, get_current_tenant())
+
+
 @cue_bp.route('/fertilizaciones', methods=['GET'])
 @require_auth
 def list_fertilizaciones():
