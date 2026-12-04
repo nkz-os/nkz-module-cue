@@ -1,0 +1,248 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { AlertCircle, AlertTriangle, CheckCircle, Download, FileSpreadsheet, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
+import { registroApi } from '../services/cueApi';
+import {
+  LAND_SITUATION_MAX, RegistroRow, causeKey, completionErrorKey, cropOrSituation, entityIdOf, isSendable,
+  landSituationError, missingKey, missingOf, needsLandSituation, ruleKey, rowsOf, validationKey,
+} from '../lib/registro';
+
+const BADGE: Record<string, string> = {
+  valido: 'bg-green-100 text-green-800',
+  no_valido: 'bg-red-100 text-red-700',
+  no_validado: 'bg-amber-100 text-amber-800',
+  none: 'bg-gray-100 text-gray-600',
+};
+
+const LandSituationForm: React.FC<{ row: RegistroRow; onSaved: () => void }> = ({ row, onSaved }) => {
+  const { t } = useTranslation('cue');
+  const [text, setText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    const invalid = landSituationError(text);
+    if (invalid) {
+      setError(t(`registro.landSituation.${invalid}`, { max: LAND_SITUATION_MAX }));
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await registroApi.completeLandSituation(entityIdOf(row.registro_id), text);
+      onSaved();
+    } catch (err) {
+      setError(t(completionErrorKey(err)));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      <label className="text-xs font-medium text-gray-700" htmlFor={`situacion-${row.registro_id}`}>
+        {t('registro.landSituation.label')}
+      </label>
+      <input
+        id={`situacion-${row.registro_id}`}
+        type="text"
+        value={text}
+        maxLength={LAND_SITUATION_MAX}
+        placeholder={t('registro.landSituation.placeholder')}
+        onChange={(e) => setText(e.target.value)}
+        className="border border-gray-300 rounded px-2.5 py-1.5 text-sm bg-white flex-1"
+      />
+      <button
+        type="button"
+        onClick={save}
+        disabled={saving}
+        className="px-2.5 py-1.5 text-xs border border-gray-300 rounded hover:bg-gray-50 flex items-center gap-1 disabled:opacity-50"
+      >
+        {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+        {t('registro.landSituation.save')}
+      </button>
+      {error && <span className="text-xs text-red-700">{error}</span>}
+    </div>
+  );
+};
+
+const RegistroCard: React.FC<{ row: RegistroRow; onChanged: () => void }> = ({ row, onChanged }) => {
+  const { t } = useTranslation('cue');
+  const state = row.validacion_estado ?? 'none';
+  const cause = causeKey(row.validacion_causa);
+  const rules = row.validacion_motivos || [];
+  const missing = missingOf(row);
+  const crop = cropOrSituation(row);
+  const withdrawn = row.estado_registro === 'anulado';
+
+  return (
+    <div className={`border rounded-lg p-3 ${withdrawn ? 'bg-gray-50 border-gray-200' : 'bg-white border-gray-200'}`}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="font-semibold text-gray-900 text-sm">{row.producto || t('registro.noProduct')}</div>
+          <div className="text-xs text-gray-500">
+            {[row.numero_registro, row.fecha, row.hora_inicio, row.parcela_nombre || row.parcela_id].filter(Boolean).join(' · ')}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {withdrawn && (
+            <span className="text-xs font-medium px-2 py-0.5 rounded bg-gray-200 text-gray-700">{t('registro.withdrawn')}</span>
+          )}
+          <span className={`text-xs font-medium px-2 py-0.5 rounded ${BADGE[state] || BADGE.none}`}>{t(validationKey(row))}</span>
+          {isSendable(row) && (
+            <span className="text-xs text-green-700 flex items-center gap-1">
+              <CheckCircle className="h-3.5 w-3.5" />
+              {t('registro.sendable')}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="text-xs text-gray-700 mt-2 grid grid-cols-2 gap-1">
+        <div>
+          {t('registro.cropOrSituation')}: {crop.kind === 'none' ? '—' : crop.text}
+          {crop.kind === 'situation' ? ` (${t('registro.situationTag')})` : ''}
+        </div>
+        <div>{t('registro.bbch')}: {row.bbch || '—'}</div>
+        <div>{t('registro.dose')}: {row.dosis != null ? `${row.dosis} ${row.unidad_dosis || ''}` : '—'}</div>
+        <div>{t('registro.area')}: {row.superficie_tratada_ha != null ? `${row.superficie_tratada_ha} ha` : '—'}</div>
+      </div>
+
+      {(cause || rules.length > 0) && (
+        <div className="mt-2 text-xs text-amber-800 flex items-start gap-1">
+          <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
+          <span>{[cause ? t(cause) : null, ...rules.map((r) => t(ruleKey(r)))].filter(Boolean).join(' · ')}</span>
+        </div>
+      )}
+
+      {missing.length > 0 && !withdrawn && (
+        <div className="mt-1 text-xs text-red-700">
+          {t('registro.missingLabel')}: {missing.map((m) => t(missingKey(m))).join(', ')}
+        </div>
+      )}
+
+      {row.copia_legal !== 'presente' && !withdrawn && (
+        <div className="mt-1 text-xs text-gray-600">{t(`registro.legalCopy.${row.copia_legal}`)}</div>
+      )}
+
+      {needsLandSituation(row) && <LandSituationForm row={row} onSaved={onChanged} />}
+    </div>
+  );
+};
+
+export const RegistroFitosanitarioPanel: React.FC = () => {
+  const { t } = useTranslation('cue');
+  const currentYear = new Date().getFullYear();
+  const years = Array.from({ length: 6 }, (_, i) => currentYear - i);
+
+  const [campaign, setCampaign] = useState<number>(currentYear);
+  const [rows, setRows] = useState<RegistroRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState<'csv' | 'json' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setRows(rowsOf(await registroApi.listCampaign(campaign)));
+    } catch {
+      setRows([]);
+      setError(t('registro.loadError'));
+    } finally {
+      setLoading(false);
+    }
+  }, [campaign, t]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const download = async (format: 'csv' | 'json') => {
+    setExporting(format);
+    setError(null);
+    try {
+      await registroApi.downloadCampaign(campaign, format);
+    } catch {
+      setError(t('registro.exportError'));
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="bg-cyan-50 border border-cyan-200 rounded-lg p-3 text-xs text-cyan-800 flex items-start gap-2">
+        <ShieldCheck className="h-4 w-4 text-cyan-600 mt-0.5 flex-shrink-0" />
+        <span>{t('registro.notice')}</span>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-gray-200 rounded-lg p-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <label className="text-xs font-medium text-gray-700">{t('notebook.campaign')}</label>
+            <select
+              value={campaign}
+              onChange={(e) => setCampaign(Number(e.target.value))}
+              className="border border-gray-300 rounded px-2.5 py-1.5 text-sm bg-white"
+            >
+              {years.map((y) => (
+                <option key={y} value={y}>{y}</option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={load}
+            disabled={loading}
+            className="px-2.5 py-1.5 text-xs border border-gray-300 rounded hover:bg-gray-50 flex items-center gap-1 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            {t('notebook.refresh')}
+          </button>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => download('csv')}
+            disabled={loading || exporting !== null}
+            className="px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white rounded hover:bg-emerald-800 flex items-center gap-1.5 disabled:opacity-50"
+          >
+            {exporting === 'csv' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5" />}
+            {t('registro.exportCsv')}
+          </button>
+          <button
+            type="button"
+            onClick={() => download('json')}
+            disabled={loading || exporting !== null}
+            className="px-3 py-1.5 text-xs font-medium bg-cyan-700 text-white rounded hover:bg-cyan-800 flex items-center gap-1.5 disabled:opacity-50"
+          >
+            {exporting === 'json' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+            {t('registro.exportJson')}
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="bg-red-50 border border-red-200 rounded p-3 flex items-center gap-2 text-sm text-red-700">
+          <AlertCircle className="h-4 w-4 text-red-500 flex-shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="flex justify-center py-8">
+          <Loader2 className="h-6 w-6 animate-spin text-cyan-700" />
+        </div>
+      ) : !error && rows.length === 0 ? (
+        <div className="text-center py-12 text-gray-400 text-sm">{t('registro.empty')}</div>
+      ) : (
+        <div className="space-y-2">
+          {rows.map((row) => (
+            <RegistroCard key={row.registro_id} row={row} onChanged={load} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

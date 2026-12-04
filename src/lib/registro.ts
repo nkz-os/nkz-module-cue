@@ -1,0 +1,109 @@
+// Phytosanitary register (Reg. (UE) 2023/564) as the backend export gives it: one row per
+// treatment, read from cue's ledger (legal copy, verdict, missing fields).
+
+export type ValidationState = 'valido' | 'no_valido' | 'no_validado';
+
+export interface RegistroRow {
+  registro_id: string;
+  operacion_id: string | null;
+  version: number;
+  estado_registro: 'vigente' | 'anulado';
+  validacion_estado: ValidationState | null;
+  validacion_causa: string | null;
+  validacion_motivos: string[] | null;
+  copia_legal: 'presente' | 'desfasada' | 'ausente';
+  fecha: string | null;
+  hora_inicio: string | null;
+  zona_horaria: string | null;
+  parcela_id: string | null;
+  parcela_nombre: string | null;
+  recintos_sigpac: string[] | string | null;
+  cultivo_eppo: string | null;
+  cultivo_nombre: string | null;
+  situacion_tierra: string | null;
+  bbch: string | null;
+  producto: string | null;
+  numero_registro: string | null;
+  dosis: number | string | null;
+  unidad_dosis: string | null;
+  superficie_tratada_ha: number | string | null;
+  plaga: string | null;
+  faltan: string[] | null;
+}
+
+export const LAND_SITUATION_MAX = 200;
+const KNOWN_CAUSES = ['catalogo_vacio', 'sin_cultivo', 'sin_numero_registro', 'unidad_no_comparable'];
+const KNOWN_RULES = ['producto_autorizado', 'producto_autorizado_cultivo', 'dosis_legal', 'plazo_seguridad'];
+const KNOWN_MISSING = ['numero_registro', 'dosis', 'superficie_tratada_ha', 'cultivo_o_situacion'];
+const KNOWN_ERRORS = [
+  'situacion_tierra_invalid', 'land_situation_not_needed', 'record_withdrawn', 'record_in_submission',
+  'legal_copy_missing', 'legal_copy_stale', 'record_not_found', 'ledger_unavailable',
+];
+
+/** Entity id the record routes take: the last segment of the record URN. */
+export function entityIdOf(urn: string): string {
+  const parts = (urn || '').split(':');
+  return parts[parts.length - 1] || '';
+}
+
+/** Rows of the export answer; anything else (old backend, error body) is no rows. */
+export function rowsOf(body: unknown): RegistroRow[] {
+  const rows = (body as { registros?: unknown } | null)?.registros;
+  return Array.isArray(rows) ? (rows as RegistroRow[]) : [];
+}
+
+export function missingOf(row: RegistroRow): string[] {
+  return Array.isArray(row.faltan) ? row.faltan : [];
+}
+
+/** The user can give the land situation only where the backend accepts it. */
+export function needsLandSituation(row: RegistroRow): boolean {
+  return row.estado_registro === 'vigente' && row.copia_legal === 'presente'
+    && missingOf(row).includes('cultivo_o_situacion');
+}
+
+/** Same rule as the backend send gate: valid, complete and with a current legal copy. */
+export function isSendable(row: RegistroRow): boolean {
+  return row.estado_registro === 'vigente' && row.copia_legal === 'presente'
+    && row.validacion_estado === 'valido' && missingOf(row).length === 0;
+}
+
+export function landSituationError(text: string): 'empty' | 'tooLong' | null {
+  const value = (text || '').trim();
+  if (!value) return 'empty';
+  if (value.length > LAND_SITUATION_MAX) return 'tooLong';
+  return null;
+}
+
+export function validationKey(row: RegistroRow): string {
+  return `registro.validation.${row.validacion_estado ?? 'none'}`;
+}
+
+export function causeKey(cause: string | null): string | null {
+  if (!cause) return null;
+  return KNOWN_CAUSES.includes(cause) ? `registro.cause.${cause}` : 'registro.cause.other';
+}
+
+export function ruleKey(rule: string): string {
+  return KNOWN_RULES.includes(rule) ? `registro.rule.${rule}` : 'registro.rule.other';
+}
+
+export function missingKey(field: string): string {
+  return KNOWN_MISSING.includes(field) ? `registro.missing.${field}` : 'registro.missing.other';
+}
+
+/** i18n key of a backend refusal of the land situation; a generic one for anything unknown. */
+export function completionErrorKey(err: unknown): string {
+  const code = (err as { error?: unknown } | null)?.error;
+  return typeof code === 'string' && KNOWN_ERRORS.includes(code) ? `registro.error.${code}` : 'registro.error.generic';
+}
+
+/** Crop of the day, else the land situation, else nothing. */
+export function cropOrSituation(row: RegistroRow): { kind: 'crop' | 'situation' | 'none'; text: string } {
+  if (row.cultivo_nombre || row.cultivo_eppo) {
+    const text = [row.cultivo_nombre, row.cultivo_eppo ? `(${row.cultivo_eppo})` : null].filter(Boolean).join(' ');
+    return { kind: 'crop', text };
+  }
+  if (row.situacion_tierra) return { kind: 'situation', text: row.situacion_tierra };
+  return { kind: 'none', text: '' };
+}

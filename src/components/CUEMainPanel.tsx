@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { SlotShell } from '@nekazari/viewer-kit';
 import { Loader2, AlertCircle, Plus, Search } from 'lucide-react';
 import { CuadernoCampanyaPanel } from './CuadernoCampanyaPanel';
+import { RegistroFitosanitarioPanel } from './RegistroFitosanitarioPanel';
 import { MaestrosPanel } from './MaestrosPanel';
 import { ExplotacionList } from './ExplotacionList';
 import { ExplotacionForm } from './ExplotacionForm';
@@ -14,7 +15,7 @@ import { FirmaWidget } from './FirmaWidget';
 import { GestorDashboard } from './GestorDashboard';
 import { GestorFarmSelector } from './GestorFarmSelector';
 
-type TabId = 'cuaderno' | 'maestros' | 'explotaciones' | 'catalogos' | 'recintos' | 'comunidades' | 'gestoria';
+type TabId = 'cuaderno' | 'registro' | 'maestros' | 'explotaciones' | 'catalogos' | 'recintos' | 'comunidades' | 'gestoria';
 type ViewMode = 'list' | 'create' | 'edit';
 
 const cueAccent = { base: '#0891B2', soft: '#CFFAFE', strong: '#155E75' };
@@ -28,6 +29,7 @@ export const CUEMainPanel: React.FC = () => {
 
   const TABS: { id: TabId; label: string }[] = [
     { id: 'cuaderno', label: t('nav.cuaderno') },
+    { id: 'registro', label: t('nav.registro') },
     { id: 'maestros', label: t('nav.maestros') },
     { id: 'explotaciones', label: t('nav.explotaciones') },
     { id: 'catalogos', label: t('nav.catalogos') },
@@ -387,6 +389,8 @@ export const CUEMainPanel: React.FC = () => {
     switch (activeTab) {
       case 'cuaderno':
         return React.createElement(CuadernoCampanyaPanel, null);
+      case 'registro':
+        return React.createElement(RegistroFitosanitarioPanel, null);
       case 'maestros':
         return React.createElement(MaestrosPanel, null);
       case 'explotaciones':

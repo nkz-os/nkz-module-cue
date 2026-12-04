@@ -14,7 +14,8 @@
     "fertilizaciones": "Fertilizations",
     "catalogos": "Catalogs",
     "comunidades": "Regions",
-    "gestoria": "Advisory"
+    "gestoria": "Advisory",
+    "registro": "Treatment register"
   },
   "notebook": {
     "singleSourceNotice": "Operational data is consolidated automatically from Field Operations and the signed Fertilization Plan (FaST). Record new field activities in Field Operations.",
@@ -83,5 +84,71 @@
     "loading": "Loading...",
     "error": "Error",
     "noData": "No data"
+  },
+  "registro": {
+    "notice": "Electronic register of phytosanitary treatments (Regulation (EU) 2023/564). It shows the legal copy fixed when each treatment was recorded; only valid, complete treatments can be sent to SIEX.",
+    "loadError": "The treatment register could not be loaded",
+    "exportError": "The register could not be downloaded",
+    "exportCsv": "Download CSV",
+    "exportJson": "Download JSON",
+    "empty": "No treatments recorded in this campaign",
+    "noProduct": "Treatment without product",
+    "withdrawn": "Withdrawn",
+    "sendable": "Ready to send",
+    "cropOrSituation": "Crop or situation",
+    "situationTag": "land situation",
+    "bbch": "Growth stage (BBCH)",
+    "dose": "Dose",
+    "area": "Treated area",
+    "missingLabel": "Missing data",
+    "validation": {
+      "valido": "Valid",
+      "no_valido": "Not valid",
+      "no_validado": "Not validated",
+      "none": "No validation"
+    },
+    "cause": {
+      "catalogo_vacio": "The product catalogue is not loaded yet",
+      "sin_cultivo": "No crop: the authorised use cannot be checked",
+      "sin_numero_registro": "The product registration number is missing",
+      "unidad_no_comparable": "The dose unit differs from the unit of the maximum authorised dose",
+      "other": "Could not be validated"
+    },
+    "rule": {
+      "producto_autorizado": "Product not authorised on the treatment date",
+      "producto_autorizado_cultivo": "Product not authorised for that crop or pest",
+      "dosis_legal": "The dose exceeds the maximum authorised",
+      "plazo_seguridad": "The pre-harvest interval is not met",
+      "other": "Fails a legal rule"
+    },
+    "missing": {
+      "numero_registro": "registration number",
+      "dosis": "dose",
+      "superficie_tratada_ha": "treated area",
+      "cultivo_o_situacion": "crop or land situation",
+      "other": "another required field"
+    },
+    "legalCopy": {
+      "ausente": "Recorded before the legal copy existed: record it again from the operation to send it",
+      "desfasada": "The legal copy is out of date: record it again from the operation"
+    },
+    "landSituation": {
+      "label": "Land situation",
+      "placeholder": "e.g. fallow, field margin, uncultivated area",
+      "save": "Save",
+      "empty": "Write the land situation",
+      "tooLong": "At most {{max}} characters"
+    },
+    "error": {
+      "situacion_tierra_invalid": "The land situation is not valid",
+      "land_situation_not_needed": "This treatment already has a crop or situation",
+      "record_withdrawn": "The treatment is withdrawn",
+      "record_in_submission": "The treatment is in a SIEX submission and cannot change",
+      "legal_copy_missing": "This treatment has no legal copy: record it again from the operation",
+      "legal_copy_stale": "The legal copy is out of date: record it again from the operation",
+      "record_not_found": "The treatment was not found",
+      "ledger_unavailable": "The register is not available now; try again later",
+      "generic": "The land situation could not be saved"
+    }
   }
 }
