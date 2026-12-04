@@ -7,19 +7,23 @@ Contract (internal docs, approved 2026-12-01):
   maps to the same record and the operation is found back without a query.
 - The broker holds only current records. Versions, withdrawals and the applicator
   live in PostgreSQL (migration 009).
+- v2.2 (migration 010): a treatment is recorded whatever its legal verdict (Reg. (UE)
+  2023/564, art. 3). The verdict and the legal copy (``legal_copy``) live in the ledger;
+  only a `valido` and complete record can be sent to SIEX.
 """
 
 import logging
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Tuple
 
 import psycopg2
 import psycopg2.extras
 
+from . import legal_copy
 from .common.db import get_postgres_url
 from .notebook_aggregator import _unwrap, fertilization_fields, spraying_fields
-from .rules.engine import validate_tratamiento
+from .rules.engine import RulesUnavailable, assess_tratamiento
 from .orion_client import (
     OrionReadError,
     SourceReadError,
@@ -148,39 +152,63 @@ def _check_operation(op: dict, record_type: str) -> str:
     return op_type
 
 
-def _parcel_crop(tenant: str, parcel_urn: str) -> str:
-    """Crop of the parcel, read as the notebook reads it (cropType, else hasCrop)."""
-    if not parcel_urn:
-        return ''
-    status, parcel = get_entity_by_uri(tenant, parcel_urn)
-    if status == 404:
-        raise RecordError(422, 'parcel_not_found')
-    if status != 200 or not isinstance(parcel, dict):
-        raise OrionReadError('AgriParcel', status, parcel)
-    return _unwrap(parcel.get('cropType')) or _unwrap(parcel.get('hasCrop')) or ''
-
-
-def _validate_treatment(tenant: str, op: dict) -> None:
-    """Legal checks of a phytosanitary treatment (product, crop/pest use, dose, safety period).
-
-    Strict: any error refuses the record. The rules fail closed when their masters
-    cannot be read.
-    """
-    f = spraying_fields(op)
-    day = _operation_day(op)
-    try:
-        applied_on = date.fromisoformat(day)
-    except ValueError:
-        raise RecordError(422, 'operation_date_missing')
-    result = validate_tratamiento(
-        numero_registro=f['numero_registro'],
-        dosis=f['dosis'] if f['dosis'] is not None else 0.0,
-        cultivo=_parcel_crop(tenant, _operation_parcel(op)),
-        plaga=f['plaga_objeto'],
-        fecha_aplicacion=applied_on,
+def _applicator(cur, tenant: str, aplicador_id: Optional[int]) -> Optional[dict]:
+    if aplicador_id is None:
+        return None
+    cur.execute(
+        'SELECT id, nombre, numero_carne_ropo, nivel_capacitacion FROM cue_aplicador_ropo '
+        'WHERE id = %s AND tenant_id = %s',
+        (aplicador_id, tenant),
     )
-    if not result['valid']:
-        raise RecordError(422, 'treatment_not_valid', validation=result)
+    row = cur.fetchone()
+    return dict(row) if row else None
+
+
+def _fetch_enclosures(tenant: str, parcels: list) -> list:
+    # Same resolver as the SIEX payload; imported here to keep one definition.
+    from .cue_api import _fetch_enclosures_for_parcelas
+    return _fetch_enclosures_for_parcelas(tenant, parcels)
+
+
+def _legal_copy(tenant: str, op: dict, applicator: Optional[dict], version: int,
+                land_situation: Optional[str]) -> dict:
+    try:
+        sources = legal_copy.read_sources(tenant, op, get_entity_by_uri, _fetch_enclosures)
+    except legal_copy.LegalCopyError as e:
+        raise RecordError(e.status, e.code, **e.extra)
+    copy = legal_copy.build(op, applicator=applicator, version=version, land_situation=land_situation, **sources)
+    if not copy['dia']:
+        raise RecordError(422, 'operation_date_missing')
+    return copy
+
+
+def assess(copy: dict) -> dict:
+    """Legal verdict of a recorded treatment, from its legal copy only (never re-reads the operation).
+
+    The crop may be named in the catalogue by its EPPO code or by its name (open until PND-579):
+    the first name that makes the treatment valid wins; otherwise the verdict of the first.
+    """
+    try:
+        applied_on = date.fromisoformat(copy['dia'])
+    except (TypeError, ValueError):
+        raise RecordError(422, 'operation_date_missing')
+    try:
+        verdicts = []
+        for crop in legal_copy.crop_candidates(copy) or ['']:
+            verdict = assess_tratamiento(
+                numero_registro=copy.get('numero_registro') or '',
+                dosis=copy['dosis'] if copy.get('dosis') is not None else 0.0,
+                cultivo=crop,
+                plaga=copy.get('plaga') or '',
+                fecha_aplicacion=applied_on,
+            )
+            if verdict['estado'] == 'valido':
+                return verdict
+            verdicts.append(verdict)
+        return verdicts[0]
+    except RulesUnavailable:
+        logger.exception('product masters unavailable: record not written')
+        raise RecordError(503, 'rules_unavailable')
 
 
 # --- attribute builders (official AgriPhytosanitary / AgriFertilize) --------
@@ -217,7 +245,8 @@ def _subtype(fields: dict) -> dict:
     return {k: v for k, v in (('code', fields['numero_registro']), ('name', fields['producto'])) if v}
 
 
-def build_phytosanitary_attrs(op: dict) -> dict:
+def build_phytosanitary_attrs(op: dict, legal: Optional[dict] = None) -> dict:
+    """``legal`` (the legal copy) gives the local day and the crop of the day."""
     f = spraying_fields(op)
     attrs: dict = {}
     _put(attrs, 'name', f['producto'])
@@ -228,7 +257,7 @@ def build_phytosanitary_attrs(op: dict) -> dict:
     _put(attrs, 'infection', f['plaga_objeto'])
     if f['equipo_roma']:
         attrs['machine'] = _property([{'idmachine': f['equipo_roma']}])
-    _put(attrs, 'dt', _operation_day(op))
+    _put(attrs, 'dt', (legal or {}).get('dia') or _operation_day(op))
     if f['justificacion_gip']:
         attrs['tj'] = _property([f['justificacion_gip']])
     if f['eficacia']:
@@ -240,10 +269,13 @@ def build_phytosanitary_attrs(op: dict) -> dict:
     parcel = _operation_parcel(op)
     if parcel:
         attrs['hasAgriParcel'] = _relationship(parcel)
+    crop = (legal or {}).get('cultivo_ref')
+    if crop:
+        attrs['hasAgriCrop'] = _relationship(crop)
     return attrs
 
 
-def build_fertilize_attrs(op: dict) -> dict:
+def build_fertilize_attrs(op: dict, legal: Optional[dict] = None) -> dict:
     f = fertilization_fields(op)
     attrs: dict = {}
     _put(attrs, 'name', f['producto'])
@@ -269,7 +301,8 @@ BUILDERS = {
 
 def _ledger_row(cur, urn: str, tenant: str) -> Optional[dict]:
     cur.execute(
-        'SELECT urn, tenant_id, entity_type, operation_urn, aplicador_id, estado, version, snapshot '
+        'SELECT urn, tenant_id, entity_type, operation_urn, aplicador_id, estado, version, snapshot, '
+        'validacion_estado, validacion_detalle, validado_en, campos_legales '
         'FROM cue_registro_siex WHERE urn = %s AND tenant_id = %s FOR UPDATE',
         (urn, tenant),
     )
@@ -306,13 +339,35 @@ def _check_applicator(cur, tenant: str, aplicador_id: Any) -> Optional[int]:
     return aid
 
 
+def _json(value):
+    return psycopg2.extras.Json(value) if value is not None else None
+
+
 def _save_version(cur, row: dict, motivo: str) -> None:
+    """Keep the whole current version (broker snapshot, legal copy, verdict) before it changes."""
     cur.execute(
-        'INSERT INTO cue_registro_siex_version (urn, version, estado, aplicador_id, snapshot, motivo) '
-        'VALUES (%s, %s, %s, %s, %s, %s)',
+        'INSERT INTO cue_registro_siex_version (urn, version, estado, aplicador_id, snapshot, motivo, '
+        'validacion_estado, validacion_detalle, validado_en, campos_legales) '
+        'VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)',
         (row['urn'], row['version'], row['estado'], row['aplicador_id'],
-         psycopg2.extras.Json(row['snapshot']), motivo),
+         psycopg2.extras.Json(row['snapshot']), motivo,
+         row.get('validacion_estado'), _json(row.get('validacion_detalle')), row.get('validado_en'),
+         _json(row.get('campos_legales'))),
     )
+
+
+def _verdict_columns(verdict: Optional[dict]) -> tuple:
+    if verdict is None:
+        return None, None, None
+    detail = {k: verdict.get(k) for k in ('causa', 'motivos', 'avisos')}
+    return verdict['estado'], psycopg2.extras.Json(detail), datetime.now(timezone.utc)
+
+
+def _summary(row_or_copy_state: Optional[str], legal: Optional[dict]) -> dict:
+    """Fields the caller sees about the legal state (absent for fertilizations)."""
+    if legal is None and row_or_copy_state is None:
+        return {}
+    return {'validacion_estado': row_or_copy_state, 'faltan': (legal or {}).get('faltan', [])}
 
 
 # --- broker writes -------------------------------------------------------------
@@ -357,7 +412,8 @@ def register(tenant: str, record_type: str, body: dict) -> tuple[int, dict]:
                 if row and row['estado'] == 'anulado':
                     raise RecordError(410, 'record_withdrawn', id=urn, estado='anulado')
                 if row and not replace:
-                    return 200, {'id': urn, 'estado': row['estado'], 'version': row['version'], 'created': False}
+                    return 200, {'id': urn, 'estado': row['estado'], 'version': row['version'], 'created': False,
+                                 **_summary(row.get('validacion_estado'), row.get('campos_legales'))}
                 if row:
                     locked = _locking_submission(cur, urn)
                     if locked:
@@ -365,38 +421,54 @@ def register(tenant: str, record_type: str, body: dict) -> tuple[int, dict]:
 
                 op = _read_operation(tenant, operation_urn)
                 _check_operation(op, record_type)
-                if record_type == 'AgriPhytosanitary':
-                    _validate_treatment(tenant, op)
                 if row and 'aplicador_id' not in body:
                     aplicador_id = row['aplicador_id']
                 else:
                     aplicador_id = _check_applicator(cur, tenant, body.get('aplicador_id'))
-                attrs = BUILDERS[record_type](op)
+
+                # Every read happens before the first broker write.
+                legal = verdict = None
+                if record_type == 'AgriPhytosanitary':
+                    previous = (row or {}).get('campos_legales') or {}
+                    legal = _legal_copy(tenant, op, _applicator(cur, tenant, aplicador_id),
+                                        version=(row['version'] + 1) if row else 1,
+                                        land_situation=previous.get('situacion_tierra'))
+                    verdict = assess(legal)
+                attrs = BUILDERS[record_type](op, legal)
+                estado_v, detalle_v, validado_en = _verdict_columns(verdict)
 
                 if row:
                     stale = set(row['snapshot'] or {}) - set(attrs)
                     _broker_overwrite(record_type, tenant, entity_id, attrs, stale)
                     _save_version(cur, row, 'reemplazo')
                     cur.execute(
-                        'UPDATE cue_registro_siex SET snapshot = %s, aplicador_id = %s, version = version + 1 '
+                        'UPDATE cue_registro_siex SET snapshot = %s, aplicador_id = %s, version = version + 1, '
+                        'validacion_estado = %s, validacion_detalle = %s, validado_en = %s, campos_legales = %s '
                         'WHERE urn = %s RETURNING version',
-                        (psycopg2.extras.Json(attrs), aplicador_id, urn),
+                        (psycopg2.extras.Json(attrs), aplicador_id, estado_v, detalle_v, validado_en,
+                         _json(legal), urn),
                     )
                     version = cur.fetchone()['version']
-                    logger.info('siex record replaced', extra={'tenant': tenant, 'urn': urn, 'version': version})
-                    return 200, {'id': urn, 'estado': 'vigente', 'version': version, 'created': False}
+                    logger.info('siex record replaced', extra={'tenant': tenant, 'urn': urn, 'version': version,
+                                                               'validacion_estado': estado_v})
+                    return 200, {'id': urn, 'estado': 'vigente', 'version': version, 'created': False,
+                                 **_summary(estado_v, legal)}
 
                 outcome = _broker_create(record_type, tenant, entity_id, attrs)
                 cur.execute(
-                    'INSERT INTO cue_registro_siex (urn, tenant_id, entity_type, operation_urn, aplicador_id, snapshot) '
-                    'VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (urn) DO NOTHING',
-                    (urn, tenant, record_type, operation_urn, aplicador_id, psycopg2.extras.Json(attrs)),
+                    'INSERT INTO cue_registro_siex (urn, tenant_id, entity_type, operation_urn, aplicador_id, snapshot, '
+                    'validacion_estado, validacion_detalle, validado_en, campos_legales) '
+                    'VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (urn) DO NOTHING',
+                    (urn, tenant, record_type, operation_urn, aplicador_id, psycopg2.extras.Json(attrs),
+                     estado_v, detalle_v, validado_en, _json(legal)),
                 )
                 if cur.rowcount == 0:
                     # A concurrent request for the same operation registered it first.
                     return 200, {'id': urn, 'estado': 'vigente', 'created': False}
-                logger.info('siex record created', extra={'tenant': tenant, 'urn': urn, 'broker': outcome})
-                return 201, {'id': urn, 'estado': 'vigente', 'version': 1, 'created': True}
+                logger.info('siex record created', extra={'tenant': tenant, 'urn': urn, 'broker': outcome,
+                                                          'validacion_estado': estado_v})
+                return 201, {'id': urn, 'estado': 'vigente', 'version': 1, 'created': True,
+                             **_summary(estado_v, legal)}
     finally:
         conn.close()
 

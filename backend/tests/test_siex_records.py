@@ -211,3 +211,64 @@ class TestRoutes:
                               headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
         assert r.status_code == 403
         wd.assert_not_called()
+
+
+class TestLegalVerdict:
+    """v2.2: the verdict qualifies the recorded fact; it never refuses the record."""
+
+    COPY = {'dia': '2026-05-01', 'numero_registro': 'ES-00001', 'dosis': 1.5, 'plaga': 'Oidio',
+            'cultivo_eppo': 'TRZAX', 'cultivo_nombre': 'trigo blando'}
+
+    def test_eppo_first_then_name(self, monkeypatch):
+        seen = []
+
+        def fake(**kw):
+            seen.append(kw['cultivo'])
+            return {'estado': 'valido' if kw['cultivo'] == 'trigo blando' else 'no_valido',
+                    'causa': None, 'motivos': [], 'avisos': []}
+        monkeypatch.setattr(sr, 'assess_tratamiento', fake)
+        assert sr.assess(dict(self.COPY))['estado'] == 'valido'
+        assert seen == ['TRZAX', 'trigo blando']
+
+    def test_no_name_valid_gives_the_first_verdict(self, monkeypatch):
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: {
+            'estado': 'no_valido', 'causa': None, 'motivos': [{'rule': kw['cultivo']}], 'avisos': []})
+        assert sr.assess(dict(self.COPY))['motivos'] == [{'rule': 'TRZAX'}]
+
+    def test_without_crop_the_rules_get_no_crop(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: seen.append(kw) or {
+            'estado': 'no_validado', 'causa': 'sin_cultivo', 'motivos': [], 'avisos': []})
+        copy = dict(self.COPY, cultivo_eppo=None, cultivo_nombre=None, situacion_tierra='barbecho')
+        assert sr.assess(copy)['causa'] == 'sin_cultivo' and seen[0]['cultivo'] == ''
+
+    def test_the_day_of_the_rules_is_the_local_day(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: seen.append(kw) or {
+            'estado': 'valido', 'causa': None, 'motivos': [], 'avisos': []})
+        sr.assess(dict(self.COPY, dia='2026-11-10'))
+        assert str(seen[0]['fecha_aplicacion']) == '2026-11-10'
+
+    def test_masters_unavailable_is_503_and_no_verdict(self, monkeypatch):
+        from app.rules.engine import RulesUnavailable
+
+        def down(**kw):
+            raise RulesUnavailable('cue_producto_ropo')
+        monkeypatch.setattr(sr, 'assess_tratamiento', down)
+        with pytest.raises(sr.RecordError) as e:
+            sr.assess(dict(self.COPY))
+        assert (e.value.status, e.value.code) == (503, 'rules_unavailable')
+
+    def test_builder_takes_day_and_crop_from_the_legal_copy(self):
+        crop = 'urn:ngsi-ld:AgriCrop:acme:c-1'
+        attrs = sr.build_phytosanitary_attrs(spraying_op(), {'dia': '2026-04-30', 'cultivo_ref': crop})
+        assert attrs['dt']['value'] == '2026-04-30'
+        assert attrs['hasAgriCrop'] == {'type': 'Relationship', 'object': crop}
+
+    def test_builder_writes_no_empty_structure(self):
+        # Coraine rejects {} or [] inside a value: absent fields are omitted, never sent empty.
+        op = spraying_op(productName='', productRegistryRef='', equipmentRoma='', notes='')
+        attrs = sr.build_phytosanitary_attrs(op, {'dia': '2026-05-01', 'cultivo_ref': None})
+        assert 'hasAgriCrop' not in attrs and 'subtype' not in attrs and 'machine' not in attrs
+        for attr in attrs.values():
+            assert attr.get('value') not in ({}, [])
