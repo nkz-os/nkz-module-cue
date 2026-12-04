@@ -1132,6 +1132,72 @@ def restore_tratamiento(tratamiento_id):
     return _record_response(siex_records.restore, get_current_tenant(), 'AgriPhytosanitary', tratamiento_id)
 
 
+@cue_bp.route('/tratamientos/<tratamiento_id>/campos-legales', methods=['POST'])
+@require_auth
+def complete_tratamiento(tratamiento_id):
+    """Record the land situation of a treatment made where no crop stood that day."""
+    return _record_response(siex_records.complete_land_situation, get_current_tenant(), tratamiento_id,
+                            request.get_json(silent=True) or {})
+
+
+@cue_bp.route('/registros/revalidar', methods=['POST'])
+@require_auth
+def revalidate_records():
+    """Judge again this tenant's treatments that are not valid (after a catalogue load). Admins only."""
+    roles = getattr(g, 'roles', []) or []
+    if not ({'TenantAdmin', 'PlatformAdmin'} & set(roles)):
+        return jsonify({'error': 'Acceso restringido a administración'}), 403
+    return _record_response(siex_records.revalidate, get_current_tenant())
+
+
+@cue_bp.route('/registro-fitosanitario/export', methods=['GET'])
+@require_auth
+def export_phytosanitary_register():
+    """Machine-readable phytosanitary register (Reg. (UE) 2023/564): ?formato=csv|json and
+    ?campana=YYYY or ?desde=YYYY-MM-DD&hasta=YYYY-MM-DD (366 days at most)."""
+    import csv
+    import io
+    from datetime import date as _date
+    tenant = get_current_tenant()
+    fmt = (request.args.get('formato') or 'csv').lower().strip()
+    if fmt not in ('csv', 'json'):
+        return jsonify({'error': 'export_format_invalid'}), 400
+    try:
+        if request.args.get('campana'):
+            year = int(request.args['campana'])
+            if not (2000 <= year <= 2100):
+                raise ValueError
+            desde, hasta = _date(year, 1, 1), _date(year, 12, 31)
+        else:
+            desde = _date.fromisoformat(request.args.get('desde', ''))
+            hasta = _date.fromisoformat(request.args.get('hasta', ''))
+    except ValueError:
+        return jsonify({'error': 'export_range_invalid'}), 400
+    try:
+        rows = siex_records.export_register(tenant, desde, hasta)
+    except siex_records.RecordError as e:
+        return jsonify(e.body()), e.status
+    except psycopg2.Error:
+        logger.exception('SIEX record ledger unavailable')
+        return jsonify({'error': 'ledger_unavailable'}), 503
+    logger.info('phytosanitary register exported', extra={
+        'tenant': tenant, 'user': getattr(g, 'user_id', None), 'desde': desde.isoformat(),
+        'hasta': hasta.isoformat(), 'filas': len(rows), 'formato': fmt})
+    filename = f'registro-fitosanitario-{desde.isoformat()}-{hasta.isoformat()}.{fmt}'
+    if fmt == 'json':
+        return Response(json.dumps({'desde': desde.isoformat(), 'hasta': hasta.isoformat(), 'registros': rows},
+                                   ensure_ascii=False, default=str),
+                        mimetype='application/json',
+                        headers={'Content-Disposition': f'attachment; filename="{filename}"'})
+    out = io.StringIO()
+    writer = csv.writer(out, delimiter=';', lineterminator='\r\n')
+    writer.writerow(siex_records.EXPORT_COLUMNS)
+    for row in rows:
+        writer.writerow([siex_records.csv_cell(row[c]) for c in siex_records.EXPORT_COLUMNS])
+    return Response('\ufeff' + out.getvalue(), mimetype='text/csv; charset=utf-8',
+                    headers={'Content-Disposition': f'attachment; filename="{filename}"'})
+
+
 @cue_bp.route('/fertilizaciones', methods=['GET'])
 @require_auth
 def list_fertilizaciones():
@@ -1489,6 +1555,8 @@ def serialize_explotacion(farm_id):
 
         # A withdrawn or unledgered record must never reach the document.
         siex_records.require_current(tenant, treatments, fertilizations)
+        # Only `valido` treatments with a complete, current legal copy go to SIEX.
+        siex_records.require_submittable(tenant, treatments)
 
         # 6. Generate XML
         xml_str = serialize_explotacion_to_xml(
@@ -1601,6 +1669,7 @@ def submit_to_iuws(farm_id):
     # A withdrawn or unledgered record must never be sent.
     try:
         siex_records.require_current(tenant, treatments, fertilizations)
+        siex_records.require_submittable(tenant, treatments)
     except siex_records.RecordError as e:
         return jsonify(e.body()), e.status
 

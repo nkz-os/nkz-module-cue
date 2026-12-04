@@ -61,5 +61,9 @@
   "hasAgriParcel": {
     "type": "Relationship",
     "object": "urn:ngsi-ld:AgriParcel:tenant-a:parcel-0001"
+  },
+  "hasAgriCrop": {
+    "type": "Relationship",
+    "object": "urn:ngsi-ld:AgriCrop:tenant-a:crop-0001"
   }
 }
