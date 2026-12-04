@@ -214,6 +214,34 @@ export const cuadernoApi = {
   },
 };
 
+// Phytosanitary register (Reg. (UE) 2023/564), read from cue's record ledger
+export const registroApi = {
+  listCampaign: (campaign: number) =>
+    cueGet('/registro-fitosanitario/export', { formato: 'json', campana: String(campaign) }),
+  downloadCampaign: async (campaign: number, format: 'csv' | 'json'): Promise<void> => {
+    const url = new URL(`${getApiUrl()}/api/cue/registro-fitosanitario/export`);
+    url.searchParams.set('formato', format);
+    url.searchParams.set('campana', String(campaign));
+    appendGestorParam(url);
+    const response = await fetch(url.toString(), { credentials: 'include' });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
+      throw err;
+    }
+    const blob = await response.blob();
+    const objectUrl = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = `registro-fitosanitario-${campaign}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(objectUrl);
+  },
+  completeLandSituation: (entityId: string, situation: string) =>
+    cuePost(`/tratamientos/${encodeURIComponent(entityId)}/campos-legales`, { situacion_tierra: situation.trim() }),
+};
+
 // Legal masters (ROMA equipment + ROPO applicators/advisors)
 export const maestrosApi = {
   listEquipos: (incluirInactivos: boolean = false) =>

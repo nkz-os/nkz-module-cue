@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import {
+  RegistroRow, completionErrorKey, cropOrSituation, entityIdOf, causeKey, isSendable, landSituationError,
+  missingKey, needsLandSituation, ruleKey, rowsOf, validationKey,
+} from './registro';
+
+const row = (over: Partial<RegistroRow> = {}): RegistroRow => ({
+  registro_id: 'urn:ngsi-ld:AgriPhytosanitary:acme:op-1', operacion_id: 'urn:ngsi-ld:AgriParcelOperation:acme:op-1',
+  version: 1, estado_registro: 'vigente', validacion_estado: 'valido', validacion_causa: null, validacion_motivos: null,
+  copia_legal: 'presente', fecha: '2026-05-01', hora_inicio: '08:30', zona_horaria: 'Europe/Madrid',
+  parcela_id: 'urn:ngsi-ld:AgriParcel:acme:p-1', parcela_nombre: 'Parcela A', recintos_sigpac: 'no_disponible',
+  cultivo_eppo: 'TRZAX', cultivo_nombre: 'trigo blando', situacion_tierra: null, bbch: '07', producto: 'Producto A',
+  numero_registro: 'ES-00001', dosis: 1.5, unidad_dosis: 'L/ha', superficie_tratada_ha: 2.5, plaga: 'Oidio', faltan: [],
+  ...over,
+});
+
+describe('registro', () => {
+  it('takes the entity id from the record urn', () => {
+    expect(entityIdOf('urn:ngsi-ld:AgriPhytosanitary:acme:op-1')).toBe('op-1');
+  });
+
+  it('reads rows only from a register answer', () => {
+    expect(rowsOf({ registros: [row()] })).toHaveLength(1);
+    expect(rowsOf({ error: 'x' })).toEqual([]);
+    expect(rowsOf(null)).toEqual([]);
+  });
+
+  it('asks for the land situation only where the backend accepts it', () => {
+    const missing = { faltan: ['cultivo_o_situacion'], cultivo_eppo: null, cultivo_nombre: null };
+    expect(needsLandSituation(row(missing))).toBe(true);
+    expect(needsLandSituation(row({ ...missing, estado_registro: 'anulado' }))).toBe(false);
+    expect(needsLandSituation(row({ ...missing, copia_legal: 'desfasada' }))).toBe(false);
+    expect(needsLandSituation(row({ ...missing, copia_legal: 'ausente' }))).toBe(false);
+    expect(needsLandSituation(row())).toBe(false);
+    expect(needsLandSituation(row({ faltan: null }))).toBe(false);
+  });
+
+  it('follows the backend send gate', () => {
+    expect(isSendable(row())).toBe(true);
+    expect(isSendable(row({ validacion_estado: 'no_validado' }))).toBe(false);
+    expect(isSendable(row({ faltan: ['dosis'] }))).toBe(false);
+    expect(isSendable(row({ copia_legal: 'desfasada' }))).toBe(false);
+    expect(isSendable(row({ estado_registro: 'anulado' }))).toBe(false);
+  });
+
+  it('checks the land situation text like the backend', () => {
+    expect(landSituationError('  ')).toBe('empty');
+    expect(landSituationError('x'.repeat(201))).toBe('tooLong');
+    expect(landSituationError(` ${'x'.repeat(200)} `)).toBeNull();
+    expect(landSituationError('barbecho')).toBeNull();
+  });
+
+  it('maps codes to translation keys, unknown ones to a generic key', () => {
+    expect(validationKey(row({ validacion_estado: null }))).toBe('registro.validation.none');
+    expect(validationKey(row({ validacion_estado: 'no_valido' }))).toBe('registro.validation.no_valido');
+    expect(causeKey('catalogo_vacio')).toBe('registro.cause.catalogo_vacio');
+    expect(causeKey('new_cause')).toBe('registro.cause.other');
+    expect(causeKey(null)).toBeNull();
+    expect(ruleKey('dosis_legal')).toBe('registro.rule.dosis_legal');
+    expect(ruleKey('zzz')).toBe('registro.rule.other');
+    expect(missingKey('cultivo_o_situacion')).toBe('registro.missing.cultivo_o_situacion');
+    expect(missingKey('zzz')).toBe('registro.missing.other');
+    expect(completionErrorKey({ error: 'land_situation_not_needed' })).toBe('registro.error.land_situation_not_needed');
+    expect(completionErrorKey({ error: 'HTTP 500' })).toBe('registro.error.generic');
+    expect(completionErrorKey(new Error('x'))).toBe('registro.error.generic');
+  });
+
+  it('shows the crop of the day before the land situation', () => {
+    expect(cropOrSituation(row())).toEqual({ kind: 'crop', text: 'trigo blando (TRZAX)' });
+    expect(cropOrSituation(row({ cultivo_eppo: null, cultivo_nombre: null, situacion_tierra: 'barbecho' })))
+      .toEqual({ kind: 'situation', text: 'barbecho' });
+    expect(cropOrSituation(row({ cultivo_eppo: null, cultivo_nombre: null }))).toEqual({ kind: 'none', text: '' });
+  });
+});
