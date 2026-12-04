@@ -742,6 +742,7 @@ EXPORT_MAX_DAYS = 366
 # Fixed order: the annex of Reg. (UE) 2023/564 and part I.B of RD 1311/2012, plus the record state.
 EXPORT_COLUMNS = (
     'registro_id', 'operacion_id', 'version', 'estado_registro', 'validacion_estado', 'validacion_causa',
+    'validacion_motivos',
     'copia_legal', 'fecha', 'hora_inicio', 'zona_horaria', 'parcela_id', 'parcela_nombre', 'recintos_sigpac',
     'cultivo_eppo', 'cultivo_nombre', 'cultivo_fuente', 'situacion_tierra', 'bbch',
     'producto', 'numero_registro', 'dosis', 'unidad_dosis', 'superficie_tratada_ha', 'plaga',
@@ -766,6 +767,8 @@ def _export_row(r: dict) -> dict:
         'registro_id': r['urn'], 'operacion_id': r['operation_urn'], 'version': r['version'],
         'estado_registro': r['estado'], 'validacion_estado': r['validacion_estado'],
         'validacion_causa': detail.get('causa'), 'parcela_id': _snap(snap, 'hasAgriParcel'),
+        # Rule ids only (stable, translatable); the long messages stay in the ledger.
+        'validacion_motivos': [m.get('rule') for m in detail.get('motivos') or [] if isinstance(m, dict)] or None,
     })
     if not legal:
         # Written by a cue without the legal copy: only what the broker record held.

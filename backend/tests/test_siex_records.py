@@ -368,6 +368,13 @@ class TestRegisterExport:
             sr.export_register('acme', date(2026, 2, 1), date(2026, 1, 1))
         assert e.value.code == 'export_range_invalid'
 
+    def test_export_row_lists_the_rules_that_failed(self):
+        r = {'urn': 'urn:a', 'operation_urn': 'urn:op', 'version': 1, 'estado': 'vigente',
+             'validacion_estado': 'no_valido', 'campos_legales': None, 'snapshot': {},
+             'validacion_detalle': {'causa': None, 'motivos': [{'rule': 'dosis_legal', 'message': 'x'}], 'avisos': []}}
+        assert sr._export_row(r)['validacion_motivos'] == ['dosis_legal']
+        assert sr.csv_cell(sr._export_row(r)['validacion_motivos']) == 'dosis_legal'
+
     def test_export_row_without_legal_copy(self):
         r = {'urn': 'urn:a', 'operation_urn': 'urn:op', 'version': 1, 'estado': 'anulado',
              'validacion_estado': None, 'validacion_detalle': None, 'campos_legales': None,
