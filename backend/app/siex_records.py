@@ -680,6 +680,54 @@ def require_current(tenant: str, treatments: List[dict], fertilizations: List[di
         raise RecordError(409, 'records_out_of_sync', urns=stray)
 
 
+def not_submittable(row: dict) -> List[str]:
+    """Why a phytosanitary ledger row cannot be sent to SIEX (empty list = it can)."""
+    legal = row.get('campos_legales')
+    if not legal:
+        return ['copia_legal_ausente']
+    reasons = []
+    if legal.get('version') != row.get('version'):
+        reasons.append('copia_legal_desfasada')
+    if row.get('validacion_estado') != 'valido':
+        reasons.append(f"validacion_{row.get('validacion_estado') or 'ausente'}")
+    reasons.extend(f'falta_{f}' for f in legal.get('faltan') or [])
+    return reasons
+
+
+def require_submittable(tenant: str, treatments: List[dict]) -> None:
+    """Refuse (409) when a phytosanitary record is not `valido` with a complete, current legal copy.
+
+    Recording never fails on the legal verdict (contract v2.2 §1); sending does.
+    Fertilizations carry no verdict in v2.2 and are not gated here.
+    """
+    urns = [r.get('id') for r in treatments if isinstance(r, dict) and r.get('id')]
+    if not urns:
+        return
+    try:
+        conn = _conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    'SELECT urn, version, validacion_estado, campos_legales FROM cue_registro_siex '
+                    'WHERE tenant_id = %s AND urn = ANY(%s)',
+                    (tenant, urns),
+                )
+                rows = {r['urn']: r for r in cur.fetchall()}
+        finally:
+            conn.close()
+    except psycopg2.Error as e:
+        logger.exception('SIEX record ledger read failed')
+        raise LedgerReadError(str(e)) from e
+    blocked = []
+    for urn in sorted(set(urns)):
+        reasons = not_submittable(rows[urn]) if urn in rows else ['sin_registro']
+        if reasons:
+            blocked.append({'id': urn, 'motivos': reasons})
+    if blocked:
+        logger.warning('siex records not submittable', extra={'tenant': tenant, 'n': len(blocked)})
+        raise RecordError(409, 'record_not_submittable', registros=blocked)
+
+
 def withdrawn_snapshots(tenant: str, record_type: str, parcel_urn: str = '') -> list:
     """Withdrawn records of a type (optionally of one parcel), for listings that ask for them."""
     conn = _conn()

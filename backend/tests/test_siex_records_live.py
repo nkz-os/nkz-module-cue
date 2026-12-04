@@ -420,3 +420,21 @@ def test_revalidate_after_a_catalogue_load_changes_only_the_verdict(monkeypatch)
         assert db('SELECT count(*) AS n FROM cue_registro_siex_version WHERE urn = %s', (body['id'],))[0]['n'] == 0
     finally:
         db('DELETE FROM cue_producto_ropo WHERE numero_registro = %s', (reg,))
+
+
+def test_only_valid_complete_treatments_can_be_sent():
+    ok_op = make_op(crop=make_crop(), treatedAreaHa=1.0)
+    _, ok = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': ok_op})
+    _, incomplete = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': make_op()})
+    sr.require_submittable(TENANT, [{'id': ok['id']}])
+    with pytest.raises(sr.RecordError) as e:
+        sr.require_submittable(TENANT, [{'id': ok['id']}, {'id': incomplete['id']}])
+    assert e.value.extra['registros'] == [{'id': incomplete['id'], 'motivos': [
+        'falta_superficie_tratada_ha', 'falta_cultivo_o_situacion']}]
+    # A row written by an older cue (no legal copy) waits for a new registration.
+    db('UPDATE cue_registro_siex SET campos_legales = NULL, validacion_estado = NULL WHERE urn = %s', (ok['id'],))
+    with pytest.raises(sr.RecordError) as e:
+        sr.require_submittable(TENANT, [{'id': ok['id']}])
+    assert e.value.extra['registros'][0]['motivos'] == ['copia_legal_ausente']
+    sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': ok_op, 'reemplazar': True})
+    sr.require_submittable(TENANT, [{'id': ok['id']}])

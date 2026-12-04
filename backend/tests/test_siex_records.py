@@ -302,3 +302,46 @@ class TestLegalVerdict:
         assert 'hasAgriCrop' not in attrs and 'subtype' not in attrs and 'machine' not in attrs
         for attr in attrs.values():
             assert attr.get('value') not in ({}, [])
+
+
+class TestSubmitGate:
+    LEGAL = {'version': 2, 'faltan': []}
+
+    def row(self, **over):
+        r = {'version': 2, 'validacion_estado': 'valido', 'campos_legales': dict(self.LEGAL)}
+        r.update(over)
+        return r
+
+    def test_valid_complete_current_copy_can_be_sent(self):
+        assert sr.not_submittable(self.row()) == []
+
+    @pytest.mark.parametrize('over,reason', [
+        ({'campos_legales': None}, 'copia_legal_ausente'),
+        ({'version': 3}, 'copia_legal_desfasada'),
+        ({'validacion_estado': 'no_validado'}, 'validacion_no_validado'),
+        ({'validacion_estado': 'no_valido'}, 'validacion_no_valido'),
+        ({'validacion_estado': None}, 'validacion_ausente'),
+        ({'campos_legales': {'version': 2, 'faltan': ['dosis']}}, 'falta_dosis'),
+    ])
+    def test_reasons(self, over, reason):
+        assert reason in sr.not_submittable(self.row(**over))
+
+    def test_gate_refuses_with_every_blocked_record(self, monkeypatch):
+        rows = [{'urn': 'urn:a', **self.row()}, {'urn': 'urn:b', **self.row(validacion_estado='no_valido')}]
+
+        class Cur:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def execute(self, *a): pass
+            def fetchall(self): return rows
+
+        class Conn:
+            def cursor(self): return Cur()
+            def close(self): pass
+        monkeypatch.setattr(sr, '_conn', lambda: Conn())
+        with pytest.raises(sr.RecordError) as e:
+            sr.require_submittable('acme', [{'id': 'urn:a'}, {'id': 'urn:b'}, {'id': 'urn:c'}])
+        assert (e.value.status, e.value.code) == (409, 'record_not_submittable')
+        assert e.value.extra['registros'] == [
+            {'id': 'urn:b', 'motivos': ['validacion_no_valido']}, {'id': 'urn:c', 'motivos': ['sin_registro']}]
+        sr.require_submittable('acme', [{'id': 'urn:a'}])  # negative control: a sendable record passes

@@ -1507,6 +1507,8 @@ def serialize_explotacion(farm_id):
 
         # A withdrawn or unledgered record must never reach the document.
         siex_records.require_current(tenant, treatments, fertilizations)
+        # Only `valido` treatments with a complete, current legal copy go to SIEX.
+        siex_records.require_submittable(tenant, treatments)
 
         # 6. Generate XML
         xml_str = serialize_explotacion_to_xml(
@@ -1619,6 +1621,7 @@ def submit_to_iuws(farm_id):
     # A withdrawn or unledgered record must never be sent.
     try:
         siex_records.require_current(tenant, treatments, fertilizations)
+        siex_records.require_submittable(tenant, treatments)
     except siex_records.RecordError as e:
         return jsonify(e.body()), e.status
 
