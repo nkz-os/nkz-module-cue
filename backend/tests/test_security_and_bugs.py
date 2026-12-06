@@ -551,3 +551,43 @@ class TestSubmitSendFailure:
         assert r.status_code == 502
         assert order == ['validado', 'firmado', 'rechazado_con_errores']
         mock_purge.assert_called_once()
+
+
+class TestSubmitGateOnLegalVerdict:
+    """v2.2: a treatment that is not `valido` and complete is recorded but never sent."""
+
+    def _run(self, client, monkeypatch, path, method):
+        from tests.auth_helpers import user_headers
+        from app import siex_records
+        monkeypatch.setenv('CUE_IUWS_SUBMIT_ENABLED', 'true')
+        farm = {'id': 'urn:ngsi-ld:AgriFarm:acme:farm1', 'regepa': '310000000001',
+                'ownedBy': 'urn:ngsi-ld:Person:12345678Z'}
+        parcel = {'id': 'urn:ngsi-ld:AgriParcel:acme:p-1'}
+        treatment = {'id': 'urn:ngsi-ld:AgriPhytosanitary:acme:op-1'}
+
+        def query_all(etype, tenant, params=None):
+            return {'AgriParcel': [parcel], 'AgriPhytosanitary': [treatment]}.get(etype, [])
+        blocked = siex_records.RecordError(409, 'record_not_submittable',
+                                           registros=[{'id': treatment['id'], 'motivos': ['validacion_no_validado']}])
+        with patch('app.cue_api.get_entity', return_value=(200, farm)), \
+                patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
+                patch('app.cue_api.resolve_iuws_url', return_value='https://iuws.example.org'), \
+                patch('app.cue_api.query_all', side_effect=query_all), \
+                patch('app.cue_api.query_entities', side_effect=lambda e, t, p=None: (200, query_all(e, t, p))), \
+                patch('app.cue_api._fetch_enclosures_for_parcelas', return_value=[]), \
+                patch('app.siex_records.require_current'), \
+                patch('app.siex_records.require_submittable', side_effect=blocked) as gate, \
+                patch('app.cue_api.serialize_explotacion_to_xml', return_value='<x/>') as ser, \
+                patch('app.cue_api.create_submission', return_value=9) as create:
+            r = getattr(client, method)(path, headers=user_headers(monkeypatch, 'acme'), json={} if method == 'post' else None)
+        return r, gate, ser, create
+
+    def test_submit_refuses_before_creating_a_submission(self, client, monkeypatch):
+        r, gate, ser, create = self._run(client, monkeypatch, '/api/modules/cue/submit/farm1', 'post')
+        assert r.status_code == 409 and r.get_json()['error'] == 'record_not_submittable'
+        assert gate.call_args[0][1] == [{'id': 'urn:ngsi-ld:AgriPhytosanitary:acme:op-1'}]
+        assert not ser.called and not create.called
+
+    def test_serialize_refuses(self, client, monkeypatch):
+        r, gate, ser, _ = self._run(client, monkeypatch, '/api/modules/cue/serialize/farm1', 'get')
+        assert r.status_code == 409 and gate.called and not ser.called

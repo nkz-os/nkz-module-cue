@@ -20,6 +20,7 @@ REWRITE_ENV = "NKZ_REWRITE_SDM_EXAMPLES"
 TENANT = "tenant-a"
 OPERATION = f"urn:ngsi-ld:AgriParcelOperation:{TENANT}:op-0001"
 PARCEL = f"urn:ngsi-ld:AgriParcel:{TENANT}:parcel-0001"
+CROP = f"urn:ngsi-ld:AgriCrop:{TENANT}:crop-0001"
 
 
 def _operation(op_type: str, fields: dict) -> dict:
@@ -35,12 +36,12 @@ def _operation(op_type: str, fields: dict) -> dict:
     }
 
 
-def _entity(record_type: str, op: dict) -> dict:
+def _entity(record_type: str, op: dict, legal: dict = None) -> dict:
     entity_id = sr.record_id_for_operation(op["id"], TENANT)
     return {
         "id": sr.record_urn(record_type, TENANT, entity_id),
         "type": record_type,
-        **sr.BUILDERS[record_type](op),
+        **sr.BUILDERS[record_type](op, legal),
     }
 
 
@@ -65,7 +66,8 @@ def examples() -> dict:
         "notes": "Example note",
     })
     return {
-        "AgriPhytosanitary.json": _entity("AgriPhytosanitary", spraying),
+        # The legal copy gives the local day and the crop of the day (hasAgriCrop).
+        "AgriPhytosanitary.json": _entity("AgriPhytosanitary", spraying, {"dia": "2026-05-01", "cultivo_ref": CROP}),
         "AgriFertilize.json": _entity("AgriFertilize", fertilization),
     }
 

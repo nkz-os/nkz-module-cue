@@ -196,6 +196,36 @@ class TestRoutes:
         assert r.status_code == 503
         assert r.get_json() == {'error': 'ledger_unavailable'}
 
+    def test_land_situation_route_calls_completion_with_caller_tenant(self, client, monkeypatch):
+        with patch('app.siex_records.complete_land_situation', return_value=(200, {'id': 'x'})) as fn:
+            r = client.post('/api/modules/cue/tratamientos/op-1/campos-legales', json={'situacion_tierra': 'barbecho'},
+                            headers=user_headers(monkeypatch, tenant='acme'))
+        assert r.status_code == 200
+        assert fn.call_args[0] == ('acme', 'op-1', {'situacion_tierra': 'barbecho'})
+
+    def test_land_situation_route_is_not_internal(self, client, monkeypatch):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        r = client.post('/api/modules/cue/tratamientos/op-1/campos-legales', json={'situacion_tierra': 'x'},
+                        headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
+        assert r.status_code == 403
+
+    def test_revalidate_needs_an_admin(self, client, monkeypatch):
+        with patch('app.siex_records.revalidate') as fn:
+            r = client.post('/api/modules/cue/registros/revalidar', headers=user_headers(monkeypatch, tenant='acme'))
+        assert r.status_code == 403 and not fn.called
+
+    def test_revalidate_runs_for_the_admin_tenant(self, client, monkeypatch):
+        with patch('app.siex_records.revalidate', return_value=(200, {'cambiados': []})) as fn:
+            r = client.post('/api/modules/cue/registros/revalidar',
+                            headers=user_headers(monkeypatch, tenant='acme', roles=['TenantAdmin']))
+        assert r.status_code == 200 and fn.call_args[0] == ('acme',)
+
+    def test_land_situation_must_be_text(self):
+        for bad in ({}, {'situacion_tierra': ''}, {'situacion_tierra': 3}, {'situacion_tierra': 'x' * 201}):
+            with pytest.raises(sr.RecordError) as e:
+                sr.complete_land_situation('acme', 'op-1', bad)
+            assert (e.value.status, e.value.code) == (400, 'situacion_tierra_invalid')
+
     def test_state_route_other_paths_not_internal(self, client, monkeypatch):
         # Negative control for the allowlist: a nested path is not the state route.
         monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
@@ -211,3 +241,237 @@ class TestRoutes:
                               headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
         assert r.status_code == 403
         wd.assert_not_called()
+
+
+class TestLegalVerdict:
+    """v2.2: the verdict qualifies the recorded fact; it never refuses the record."""
+
+    COPY = {'dia': '2026-05-01', 'numero_registro': 'ES-00001', 'dosis': 1.5, 'plaga': 'Oidio',
+            'cultivo_eppo': 'TRZAX', 'cultivo_nombre': 'trigo blando'}
+
+    def test_eppo_first_then_name(self, monkeypatch):
+        seen = []
+
+        def fake(**kw):
+            seen.append(kw['cultivo'])
+            return {'estado': 'valido' if kw['cultivo'] == 'trigo blando' else 'no_valido',
+                    'causa': None, 'motivos': [], 'avisos': []}
+        monkeypatch.setattr(sr, 'assess_tratamiento', fake)
+        assert sr.assess(dict(self.COPY))['estado'] == 'valido'
+        assert seen == ['TRZAX', 'trigo blando']
+
+    def test_no_name_valid_gives_the_first_verdict(self, monkeypatch):
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: {
+            'estado': 'no_valido', 'causa': None, 'motivos': [{'rule': kw['cultivo']}], 'avisos': []})
+        assert sr.assess(dict(self.COPY))['motivos'] == [{'rule': 'TRZAX'}]
+
+    def test_without_crop_the_rules_get_no_crop(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: seen.append(kw) or {
+            'estado': 'no_validado', 'causa': 'sin_cultivo', 'motivos': [], 'avisos': []})
+        copy = dict(self.COPY, cultivo_eppo=None, cultivo_nombre=None, situacion_tierra='barbecho')
+        assert sr.assess(copy)['causa'] == 'sin_cultivo' and seen[0]['cultivo'] == ''
+
+    def test_the_day_of_the_rules_is_the_local_day(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: seen.append(kw) or {
+            'estado': 'valido', 'causa': None, 'motivos': [], 'avisos': []})
+        sr.assess(dict(self.COPY, dia='2026-11-10'))
+        assert str(seen[0]['fecha_aplicacion']) == '2026-11-10'
+
+    def test_masters_unavailable_is_503_and_no_verdict(self, monkeypatch):
+        from app.rules.engine import RulesUnavailable
+
+        def down(**kw):
+            raise RulesUnavailable('cue_producto_ropo')
+        monkeypatch.setattr(sr, 'assess_tratamiento', down)
+        with pytest.raises(sr.RecordError) as e:
+            sr.assess(dict(self.COPY))
+        assert (e.value.status, e.value.code) == (503, 'rules_unavailable')
+
+    def test_builder_takes_day_and_crop_from_the_legal_copy(self):
+        crop = 'urn:ngsi-ld:AgriCrop:acme:c-1'
+        attrs = sr.build_phytosanitary_attrs(spraying_op(), {'dia': '2026-04-30', 'cultivo_ref': crop})
+        assert attrs['dt']['value'] == '2026-04-30'
+        assert attrs['hasAgriCrop'] == {'type': 'Relationship', 'object': crop}
+
+    def test_builder_writes_no_empty_structure(self):
+        # Coraine rejects {} or [] inside a value: absent fields are omitted, never sent empty.
+        op = spraying_op(productName='', productRegistryRef='', equipmentRoma='', notes='')
+        attrs = sr.build_phytosanitary_attrs(op, {'dia': '2026-05-01', 'cultivo_ref': None})
+        assert 'hasAgriCrop' not in attrs and 'subtype' not in attrs and 'machine' not in attrs
+        for attr in attrs.values():
+            assert attr.get('value') not in ({}, [])
+
+
+class TestSubmitGate:
+    LEGAL = {'version': 2, 'faltan': []}
+
+    def row(self, **over):
+        r = {'version': 2, 'validacion_estado': 'valido', 'campos_legales': dict(self.LEGAL)}
+        r.update(over)
+        return r
+
+    def test_valid_complete_current_copy_can_be_sent(self):
+        assert sr.not_submittable(self.row()) == []
+
+    @pytest.mark.parametrize('over,reason', [
+        ({'campos_legales': None}, 'copia_legal_ausente'),
+        ({'version': 3}, 'copia_legal_desfasada'),
+        ({'validacion_estado': 'no_validado'}, 'validacion_no_validado'),
+        ({'validacion_estado': 'no_valido'}, 'validacion_no_valido'),
+        ({'validacion_estado': None}, 'validacion_ausente'),
+        ({'campos_legales': {'version': 2, 'faltan': ['dosis']}}, 'falta_dosis'),
+    ])
+    def test_reasons(self, over, reason):
+        assert reason in sr.not_submittable(self.row(**over))
+
+    def test_gate_refuses_with_every_blocked_record(self, monkeypatch):
+        rows = [{'urn': 'urn:a', **self.row()}, {'urn': 'urn:b', **self.row(validacion_estado='no_valido')}]
+
+        class Cur:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def execute(self, *a): pass
+            def fetchall(self): return rows
+
+        class Conn:
+            def cursor(self): return Cur()
+            def close(self): pass
+        monkeypatch.setattr(sr, '_conn', lambda: Conn())
+        with pytest.raises(sr.RecordError) as e:
+            sr.require_submittable('acme', [{'id': 'urn:a'}, {'id': 'urn:b'}, {'id': 'urn:c'}])
+        assert (e.value.status, e.value.code) == (409, 'record_not_submittable')
+        assert e.value.extra['registros'] == [
+            {'id': 'urn:b', 'motivos': ['validacion_no_valido']}, {'id': 'urn:c', 'motivos': ['sin_registro']}]
+        sr.require_submittable('acme', [{'id': 'urn:a'}])  # negative control: a sendable record passes
+
+
+class TestRegisterExport:
+    ROW = {**dict.fromkeys(sr.EXPORT_COLUMNS), 'registro_id': 'urn:a', 'producto': '=HYPERLINK("x")',
+           'dosis': 1.5, 'faltan': ['dosis', 'superficie_tratada_ha'], 'observaciones': '-nota', 'version': 2}
+
+    @pytest.mark.parametrize('value,cell', [
+        ('=1+1', "'=1+1"), ('+34', "'+34"), ('-x', "'-x"), ('@SUM', "'@SUM"), ('\tx', "'\tx"),
+        ('texto', 'texto'), (1.5, '1.5'), (-2, '-2'), (None, ''), (['a', 'b'], 'a|b'),
+        (['=HYPERLINK("x")', 'b'], "'=HYPERLINK(\"x\")|b"), (['@x'], "'@x"),
+    ])
+    def test_csv_cells_never_run_as_formulas(self, value, cell):
+        assert sr.csv_cell(value) == cell
+
+    def test_range_limits(self):
+        from datetime import date
+        with pytest.raises(sr.RecordError) as e:
+            sr.export_register('acme', date(2026, 1, 1), date(2027, 1, 2))
+        assert (e.value.status, e.value.code) == (413, 'export_range_too_large')
+        with pytest.raises(sr.RecordError) as e:
+            sr.export_register('acme', date(2026, 2, 1), date(2026, 1, 1))
+        assert e.value.code == 'export_range_invalid'
+
+    def test_export_row_lists_the_rules_that_failed(self):
+        r = {'urn': 'urn:a', 'operation_urn': 'urn:op', 'version': 1, 'estado': 'vigente',
+             'validacion_estado': 'no_valido', 'campos_legales': None, 'snapshot': {},
+             'validacion_detalle': {'causa': None, 'motivos': [{'rule': 'dosis_legal', 'message': 'x'}], 'avisos': []}}
+        assert sr._export_row(r)['validacion_motivos'] == ['dosis_legal']
+        assert sr.csv_cell(sr._export_row(r)['validacion_motivos']) == 'dosis_legal'
+
+    def test_export_row_without_legal_copy(self):
+        r = {'urn': 'urn:a', 'operation_urn': 'urn:op', 'version': 1, 'estado': 'anulado',
+             'validacion_estado': None, 'validacion_detalle': None, 'campos_legales': None,
+             'snapshot': {'dt': {'type': 'Property', 'value': '2026-05-01'},
+                          'subtype': {'type': 'Property', 'value': {'code': 'ES-1', 'name': 'P'}},
+                          'hasAgriParcel': {'type': 'Relationship', 'object': 'urn:p'}}}
+        row = sr._export_row(r)
+        assert (row['copia_legal'], row['fecha'], row['numero_registro'], row['estado_registro'], row['parcela_id']) == \
+               ('ausente', '2026-05-01', 'ES-1', 'anulado', 'urn:p')
+        assert list(row) == list(sr.EXPORT_COLUMNS)
+
+    def test_csv_route(self, client, monkeypatch):
+        with patch('app.siex_records.export_register', return_value=[dict(self.ROW)]) as fn:
+            r = client.get('/api/modules/cue/registro-fitosanitario/export?formato=csv&campana=2026',
+                           headers=user_headers(monkeypatch, tenant='acme'))
+        assert r.status_code == 200 and r.mimetype == 'text/csv'
+        assert [str(a) for a in fn.call_args[0]] == ['acme', '2026-01-01', '2026-12-31']
+        lines = r.get_data(as_text=True).lstrip('﻿').split('\r\n')
+        assert lines[0].split(';') == list(sr.EXPORT_COLUMNS)
+        cells = dict(zip(sr.EXPORT_COLUMNS, next(__import__('csv').reader([lines[1]], delimiter=';'))))
+        assert cells['producto'] == "'=HYPERLINK(\"x\")" and cells['observaciones'] == "'-nota"
+        assert cells['faltan'] == 'dosis|superficie_tratada_ha' and cells['dosis'] == '1.5'
+
+    def test_json_route(self, client, monkeypatch):
+        with patch('app.siex_records.export_register', return_value=[dict(self.ROW)]):
+            r = client.get('/api/modules/cue/registro-fitosanitario/export?formato=json&desde=2026-01-01&hasta=2026-03-31',
+                           headers=user_headers(monkeypatch, tenant='acme'))
+        body = r.get_json()
+        assert r.status_code == 200 and body['registros'][0]['producto'] == '=HYPERLINK("x")'
+
+    @pytest.mark.parametrize('query', ['formato=pdf&campana=2026', 'formato=csv', 'campana=1999',
+                                       'desde=2026-01-01&hasta=nope'])
+    def test_bad_requests(self, client, monkeypatch, query):
+        with patch('app.siex_records.export_register') as fn:
+            r = client.get(f'/api/modules/cue/registro-fitosanitario/export?{query}',
+                           headers=user_headers(monkeypatch, tenant='acme'))
+        assert r.status_code == 400 and not fn.called
+
+    def test_range_too_large_is_413(self, client, monkeypatch):
+        r = client.get('/api/modules/cue/registro-fitosanitario/export?desde=2025-01-01&hasta=2026-06-01',
+                       headers=user_headers(monkeypatch, tenant='acme'))
+        assert r.status_code == 413 and r.get_json()['error'] == 'export_range_too_large'
+
+    def test_export_is_not_internal(self, client, monkeypatch):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        r = client.get('/api/modules/cue/registro-fitosanitario/export?campana=2026',
+                       headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
+        assert r.status_code == 403
+
+
+class TestReviewFixes:
+    @pytest.mark.parametrize('bad', ['NaN', 'nan', 'Infinity', '-inf', float('nan')])
+    def test_non_finite_rate_is_rejected_before_any_write(self, bad):
+        with pytest.raises(sr.RecordError) as e:
+            sr._check_operation(spraying_op(productRate=bad), 'AgriPhytosanitary')
+        assert (e.value.status, e.value.code) == (422, 'rate_not_a_number')
+
+    def test_the_rules_get_the_dose_unit(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: seen.append(kw) or {
+            'estado': 'valido', 'causa': None, 'motivos': [], 'avisos': []})
+        sr.assess({'dia': '2026-05-01', 'numero_registro': 'ES-1', 'dosis': 2.0, 'unidad_dosis': 'kg/ha',
+                   'cultivo_eppo': 'TRZAX'})
+        assert seen[0]['unidad_dosis'] == 'kg/ha'
+
+    def test_revalidate_refreshes_a_stale_cause_with_the_same_state(self, monkeypatch):
+        legal = {'version': 1, 'dia': '2026-05-01', 'numero_registro': 'ES-1', 'dosis': 1.0, 'faltan': []}
+        rows = [{'urn': 'urn:a', 'version': 1, 'validacion_estado': 'no_validado',
+                 'validacion_detalle': {'causa': 'catalogo_vacio', 'motivos': [], 'avisos': []},
+                 'campos_legales': legal}]
+        updates = []
+
+        class Cur:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def execute(self, sql, args=()):
+                if sql.startswith('UPDATE'):
+                    updates.append(args)
+                self.sql = sql
+            def fetchone(self):
+                import datetime
+                return {'v': datetime.datetime(2026, 12, 1), 'n': 10}
+            def fetchall(self): return rows
+
+        class Conn:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def cursor(self): return Cur()
+            def close(self): pass
+        monkeypatch.setattr(sr, '_conn', lambda: Conn())
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: {
+            'estado': 'no_validado', 'causa': 'sin_cultivo', 'motivos': [], 'avisos': []})
+        _, out = sr.revalidate('acme')
+        assert out['cambiados'] == [{'id': 'urn:a', 'antes': 'no_validado', 'despues': 'no_validado'}]
+        assert updates and updates[0][1].adapted['causa'] == 'sin_cultivo'
+        # Negative control: the same verdict and cause is left alone.
+        rows[0]['validacion_detalle']['causa'] = 'sin_cultivo'
+        updates.clear()
+        _, out = sr.revalidate('acme')
+        assert out['cambiados'] == [] and out['sin_cambio'] == 1 and not updates

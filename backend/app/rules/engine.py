@@ -42,6 +42,10 @@ class PlazoRegistroWarning(Exception):
     pass
 
 
+class RulesUnavailable(Exception):
+    """The product masters could not be read. Never a verdict on the treatment."""
+
+
 def _get_pg_conn():
     conn = psycopg2.connect(get_postgres_url())
     return conn
@@ -79,7 +83,7 @@ def producto_autorizado(numero_registro: str, fecha_aplicacion: date) -> Tuple[b
         return True, ''
     except Exception as e:
         logger.error(f"Error in producto_autorizado rule: {e}")
-        return False, f'Error al validar autorización del producto: {e}'
+        raise RulesUnavailable('producto_autorizado') from e
     finally:
         if cur:
             cur.close()
@@ -131,7 +135,7 @@ def producto_autorizado_cultivo(
         return True, ''
     except Exception as e:
         logger.error(f"Error in producto_autorizado_cultivo rule: {e}")
-        return False, f'Error al validar autorización cultivo/plaga: {e}'
+        raise RulesUnavailable('producto_autorizado_cultivo') from e
     finally:
         if cur:
             cur.close()
@@ -192,7 +196,7 @@ def dosis_legal(
         return True, ''
     except Exception as e:
         logger.error(f"Error in dosis_legal rule: {e}")
-        return False, f'Error al validar dosis: {e}'
+        raise RulesUnavailable('dosis_legal') from e
     finally:
         if cur:
             cur.close()
@@ -258,7 +262,7 @@ def plazo_seguridad(
         return True, ''
     except Exception as e:
         logger.error(f"Error in plazo_seguridad rule: {e}")
-        return False, f'Error al validar plazo de seguridad: {e}'
+        raise RulesUnavailable('plazo_seguridad') from e
     finally:
         if cur:
             cur.close()
@@ -308,8 +312,8 @@ def _lookup_per_use_authorization(
             (numero_registro, cultivo, plaga or '', plaga or '', fecha_aplicacion, fecha_aplicacion),
         )
         return cur.fetchone()
-    except Exception:
-        return None
+    except Exception as e:  # never fall back to the product default on a read error
+        raise RulesUnavailable('cue_producto_ropo_uso') from e
 
 
 def validate_fertilizacion_campanya(
@@ -382,36 +386,135 @@ def validate_tratamiento(
     Returns:
         {'valid': bool, 'errors': [...], 'warnings': [...]}
     """
-    errors = []
-    warnings = []
-
-    # Rule 1: Product authorization
-    ok, msg = producto_autorizado(numero_registro, fecha_aplicacion)
-    if not ok:
-        errors.append({'rule': 'producto_autorizado', 'message': msg})
-
-    # Rule 2: Crop/pest authorization
-    ok, msg = producto_autorizado_cultivo(numero_registro, cultivo, plaga, fecha_aplicacion)
-    if not ok:
-        errors.append({'rule': 'producto_autorizado_cultivo', 'message': msg})
-
-    # Rule 3: Dose (per-use product x crop x pest first, then product default)
-    ok, msg = dosis_legal(numero_registro, dosis, fecha_aplicacion, cultivo=cultivo, plaga=plaga)
-    if not ok:
-        errors.append({'rule': 'dosis_legal', 'message': msg})
-
-    # Rule 4: Safety period (per-use product x crop x pest first, then product default)
-    ok, msg = plazo_seguridad(numero_registro, fecha_aplicacion, fecha_cosecha, cultivo=cultivo, plaga=plaga)
-    if not ok:
-        errors.append({'rule': 'plazo_seguridad', 'message': msg})
-
-    # Rule 5: Registration window (warning only)
-    ok, msg = plazo_registro(fecha_aplicacion, fecha_registro)
-    if msg:
-        warnings.append({'rule': 'plazo_registro', 'message': msg})
-
+    try:
+        errors, warnings = _evaluate(numero_registro, dosis, cultivo, plaga, fecha_aplicacion,
+                                     fecha_cosecha, fecha_registro)
+    except RulesUnavailable as e:
+        logger.error(f"Product masters unavailable, treatment not validated: {e}")
+        errors = [{'rule': 'maestros_no_disponibles', 'message': 'No se pudieron leer los maestros de productos'}]
+        warnings = []
     return {
         'valid': len(errors) == 0,
         'errors': errors,
         'warnings': warnings,
     }
+
+
+def _evaluate(numero_registro, dosis, cultivo, plaga, fecha_aplicacion, fecha_cosecha=None, fecha_registro=None):
+    """(errors, warnings) of every rule; RulesUnavailable when the masters cannot be read."""
+    errors = []
+    warnings = []
+    # Rule 1: Product authorization
+    ok, msg = producto_autorizado(numero_registro, fecha_aplicacion)
+    if not ok:
+        errors.append({'rule': 'producto_autorizado', 'message': msg})
+    # Rule 2: Crop/pest authorization
+    ok, msg = producto_autorizado_cultivo(numero_registro, cultivo, plaga, fecha_aplicacion)
+    if not ok:
+        errors.append({'rule': 'producto_autorizado_cultivo', 'message': msg})
+    # Rule 3: Dose (per-use product x crop x pest first, then product default)
+    ok, msg = dosis_legal(numero_registro, dosis, fecha_aplicacion, cultivo=cultivo, plaga=plaga)
+    if not ok:
+        errors.append({'rule': 'dosis_legal', 'message': msg})
+    # Rule 4: Safety period (per-use product x crop x pest first, then product default)
+    ok, msg = plazo_seguridad(numero_registro, fecha_aplicacion, fecha_cosecha, cultivo=cultivo, plaga=plaga)
+    if not ok:
+        errors.append({'rule': 'plazo_seguridad', 'message': msg})
+    # Rule 5: Registration window (warning only)
+    ok, msg = plazo_registro(fecha_aplicacion, fecha_registro)
+    if msg:
+        warnings.append({'rule': 'plazo_registro', 'message': msg})
+    return errors, warnings
+
+
+def _catalog_rows() -> int:
+    conn = cur = None
+    try:
+        conn = _get_pg_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT count(*) FROM cue_producto_ropo")
+        return int(cur.fetchone()[0])
+    except Exception as e:
+        logger.error(f"Error counting the product catalog: {e}")
+        raise RulesUnavailable('cue_producto_ropo') from e
+    finally:
+        if cur:
+            cur.close()
+        if conn:
+            conn.close()
+
+
+def _norm_unit(unit: Optional[str]) -> str:
+    return ''.join((unit or '').split()).casefold()
+
+
+def _max_dose_unit(numero_registro: str, cultivo: str, plaga: str, fecha_aplicacion: date) -> Optional[str]:
+    """Unit of the legal maximum dose that dosis_legal compares against (per use first, then product)."""
+    conn = cur = None
+    try:
+        conn = _get_pg_conn()
+        cur = conn.cursor()
+        uso = _lookup_per_use_authorization(cur, numero_registro, cultivo, plaga, fecha_aplicacion)
+        if uso and uso[0] is not None:
+            return uso[1] or 'L/ha'
+        cur.execute(
+            "SELECT dosis_maxima, unidad_dosis FROM cue_producto_ropo "
+            "WHERE numero_registro = %s AND fecha_inicio_validez <= %s "
+            "AND (fecha_fin_validez IS NULL OR fecha_fin_validez > %s) "
+            "ORDER BY fecha_inicio_validez DESC LIMIT 1",
+            (numero_registro, fecha_aplicacion, fecha_aplicacion),
+        )
+        row = cur.fetchone()
+        return row[1] if row and row[0] else None
+    except RulesUnavailable:
+        raise
+    except Exception as e:
+        logger.error(f"Error reading the maximum dose unit: {e}")
+        raise RulesUnavailable('dosis_unidad') from e
+    finally:
+        if cur:
+            cur.close()
+        if conn:
+            conn.close()
+
+
+def assess_tratamiento(
+    numero_registro: str,
+    dosis: float,
+    cultivo: str,
+    plaga: str,
+    fecha_aplicacion: date,
+    fecha_cosecha: Optional[date] = None,
+    fecha_registro: Optional[date] = None,
+    unidad_dosis: Optional[str] = None,
+) -> dict:
+    """Qualify a recorded treatment: the record is kept whatever the verdict (contract v2.2, §1).
+
+    Returns ``{'estado': 'valido'|'no_valido'|'no_validado', 'causa': str|None, 'motivos': [...],
+    'avisos': [...]}``. Raises RulesUnavailable when the masters cannot be read: no verdict is made up.
+    ``no_validado`` = could not be judged (no registry number, empty catalogue, no crop);
+    ``no_valido`` = judged against a loaded catalogue and refused.
+    """
+    def verdict(estado, causa=None, motivos=(), avisos=()):
+        return {'estado': estado, 'causa': causa, 'motivos': list(motivos), 'avisos': list(avisos)}
+
+    if not (numero_registro or '').strip():
+        return verdict('no_validado', 'sin_numero_registro')
+    if _catalog_rows() == 0:
+        return verdict('no_validado', 'catalogo_vacio')
+    ok, msg = producto_autorizado(numero_registro, fecha_aplicacion)
+    if not ok:
+        return verdict('no_valido', motivos=[{'rule': 'producto_autorizado', 'message': msg}])
+    if not (cultivo or '').strip():
+        return verdict('no_validado', 'sin_cultivo')
+    errors, warnings = _evaluate(numero_registro, dosis, cultivo, plaga, fecha_aplicacion, fecha_cosecha, fecha_registro)
+    max_unit = _max_dose_unit(numero_registro, cultivo, plaga, fecha_aplicacion)
+    # A dose in another unit than the legal maximum cannot be judged by comparing numbers.
+    incomparable = bool(max_unit) and _norm_unit(max_unit) != _norm_unit(unidad_dosis)
+    if incomparable:
+        errors = [e for e in errors if e['rule'] != 'dosis_legal']
+    if errors:
+        return verdict('no_valido', motivos=errors, avisos=warnings)
+    if incomparable:
+        return verdict('no_validado', 'unidad_no_comparable', avisos=warnings)
+    return verdict('valido', avisos=warnings)
