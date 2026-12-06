@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useTranslation } from '@nekazari/sdk';
 import { SlotShell } from '@nekazari/viewer-kit';
 import { Loader2, AlertCircle, Plus, Search } from 'lucide-react';
 import { CuadernoCampanyaPanel } from './CuadernoCampanyaPanel';

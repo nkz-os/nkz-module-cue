@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useTranslation } from '@nekazari/sdk';
 import { Loader2, Plus, Trash2, AlertCircle } from 'lucide-react';
 import { maestrosApi } from '../services/cueApi';
 
