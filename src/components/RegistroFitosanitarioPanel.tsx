@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useTranslation } from '@nekazari/sdk';
 import { AlertCircle, AlertTriangle, CheckCircle, Download, FileSpreadsheet, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { registroApi } from '../services/cueApi';
 import {
