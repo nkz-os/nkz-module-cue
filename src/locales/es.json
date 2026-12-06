@@ -14,7 +14,8 @@
     "fertilizaciones": "Fertilizaciones",
     "catalogos": "Catálogos",
     "comunidades": "Comunidades",
-    "gestoria": "Gestoría"
+    "gestoria": "Gestoría",
+    "registro": "Registro de tratamientos"
   },
   "notebook": {
     "singleSourceNotice": "Datos operativos consolidados automáticamente desde Operaciones de Campo y Plan de Abonado (FaST). Registre nuevas labores, tratamientos o abonados en Operaciones de Campo.",
@@ -83,5 +84,71 @@
     "loading": "Cargando...",
     "error": "Error",
     "noData": "Sin datos"
+  },
+  "registro": {
+    "notice": "Registro electrónico de tratamientos fitosanitarios (Reglamento (UE) 2023/564). Se muestra la copia legal fijada al anotar cada tratamiento; solo los válidos y completos pueden enviarse a SIEX.",
+    "loadError": "No se pudo cargar el registro de tratamientos",
+    "exportError": "No se pudo descargar el registro",
+    "exportCsv": "Descargar CSV",
+    "exportJson": "Descargar JSON",
+    "empty": "No hay tratamientos anotados en esta campaña",
+    "noProduct": "Tratamiento sin producto",
+    "withdrawn": "Anulado",
+    "sendable": "Listo para enviar",
+    "cropOrSituation": "Cultivo o situación",
+    "situationTag": "situación de la tierra",
+    "bbch": "Estado fenológico (BBCH)",
+    "dose": "Dosis",
+    "area": "Superficie tratada",
+    "missingLabel": "Faltan datos",
+    "validation": {
+      "valido": "Válido",
+      "no_valido": "No válido",
+      "no_validado": "Sin validar",
+      "none": "Sin validación"
+    },
+    "cause": {
+      "catalogo_vacio": "El catálogo de productos aún no está cargado",
+      "sin_cultivo": "Sin cultivo: no se puede comprobar el uso autorizado",
+      "sin_numero_registro": "Falta el número de registro del producto",
+      "unidad_no_comparable": "La unidad de la dosis no coincide con la de la dosis máxima autorizada",
+      "other": "No se pudo validar"
+    },
+    "rule": {
+      "producto_autorizado": "Producto no autorizado en la fecha del tratamiento",
+      "producto_autorizado_cultivo": "Producto no autorizado para ese cultivo o plaga",
+      "dosis_legal": "La dosis supera la máxima autorizada",
+      "plazo_seguridad": "No se respeta el plazo de seguridad",
+      "other": "No cumple una regla legal"
+    },
+    "missing": {
+      "numero_registro": "número de registro",
+      "dosis": "dosis",
+      "superficie_tratada_ha": "superficie tratada",
+      "cultivo_o_situacion": "cultivo o situación de la tierra",
+      "other": "otro dato obligatorio"
+    },
+    "legalCopy": {
+      "ausente": "Anotado antes de la copia legal: vuelve a registrarlo desde la operación para poder enviarlo",
+      "desfasada": "La copia legal está desfasada: vuelve a registrarlo desde la operación"
+    },
+    "landSituation": {
+      "label": "Situación de la tierra",
+      "placeholder": "p. ej. barbecho, margen, zona no cultivada",
+      "save": "Guardar",
+      "empty": "Escribe la situación de la tierra",
+      "tooLong": "Máximo {{max}} caracteres"
+    },
+    "error": {
+      "situacion_tierra_invalid": "La situación de la tierra no es válida",
+      "land_situation_not_needed": "Este tratamiento ya tiene cultivo o situación",
+      "record_withdrawn": "El tratamiento está anulado",
+      "record_in_submission": "El tratamiento está en un envío a SIEX y no se puede cambiar",
+      "legal_copy_missing": "Este tratamiento no tiene copia legal: regístralo de nuevo desde la operación",
+      "legal_copy_stale": "La copia legal está desfasada: regístralo de nuevo desde la operación",
+      "record_not_found": "No se encontró el tratamiento",
+      "ledger_unavailable": "El registro no está disponible ahora; inténtalo más tarde",
+      "generic": "No se pudo guardar la situación de la tierra"
+    }
   }
 }
