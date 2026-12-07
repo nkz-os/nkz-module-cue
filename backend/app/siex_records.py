@@ -14,6 +14,7 @@ Contract (internal docs, approved 2026-12-01):
 
 import logging
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -35,6 +36,7 @@ from .orion_client import (
     create_entity,
     delete_attr,
     get_entity_by_uri,
+    query_all,
     remove_entity,
 )
 
@@ -187,10 +189,12 @@ def _legal_copy(tenant: str, op: dict, applicator: Optional[dict], version: int,
     return copy
 
 
-def assess(copy: dict) -> dict:
-    """Legal verdict of a recorded treatment, from its legal copy only (never re-reads the operation).
+def assess(copy: dict, fecha_cosecha: Optional[date] = None, fecha_registro: Optional[date] = None) -> dict:
+    """Legal verdict of a recorded treatment, from its legal copy (never re-reads the operation).
 
     The crop goes to the catalogue as its EPPO code and its name: the engine maps the code first.
+    ``fecha_cosecha``: the first harvest of the parcel after the treatment, when one is recorded.
+    ``fecha_registro``: when the record was made (the 30-day window), today by default.
     """
     try:
         applied_on = date.fromisoformat(copy['dia'])
@@ -205,6 +209,8 @@ def assess(copy: dict) -> dict:
             cultivo_nombre=copy.get('cultivo_nombre'),
             plaga=copy.get('plaga') or '',
             fecha_aplicacion=applied_on,
+            fecha_cosecha=fecha_cosecha,
+            fecha_registro=fecha_registro,
         )
     except RulesUnavailable:
         logger.exception('product masters unavailable: record not written')
@@ -539,14 +545,46 @@ def _covering_version(loads: List[date], day: Optional[str]) -> Optional[str]:
     return versions[-1].isoformat() if versions else None
 
 
-def revalidate(tenant: str) -> tuple[int, dict]:
-    """Judge again, after a catalogue load, the treatments whose verdict may have changed. Changes only the verdict.
+HARVEST_TYPES = ('harvesting', 'haymaking', 'baling')  # the notebook's harvest block
 
-    Those not `valido`, and the `valido` ones judged against another catalogue version than the one that
-    now holds for their day (a load dated on or before the treatment arrived after it was judged).
-    Reads only the stored legal copy, so the verdict always qualifies the recorded fact.
+
+def _harvests_by_parcel(tenant: str) -> Dict[str, List[dict]]:
+    """Completed harvest operations of the tenant, by parcel (OrionReadError if the broker fails)."""
+    out: Dict[str, List[dict]] = {}
+    for op in query_all(OPERATION_TYPE, tenant, {'q': 'status=="completed"'}):
+        if (_unwrap(op.get('operationType')) or '') in HARVEST_TYPES:
+            out.setdefault(_operation_parcel(op), []).append(op)
+    return out
+
+
+def _first_harvest(harvests: Dict[str, List[dict]], legal: dict) -> Optional[date]:
+    """First harvest day of the treated parcel on or after the treatment day, in the parcel's zone."""
+    try:
+        zone = ZoneInfo(legal['zona_horaria']) if legal.get('zona_horaria') else None
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = None
+    days = []
+    for op in harvests.get(legal.get('parcela_id') or '', []):
+        day, _ = legal_copy.day_and_hour(op, zone)
+        if day and day >= (legal.get('dia') or ''):
+            days.append(day)
+    return date.fromisoformat(min(days)) if days else None
+
+
+def _pending_safety_interval(detail: dict) -> bool:
+    return any(isinstance(a, dict) and a.get('rule') == 'plazo_seguridad_pendiente' for a in detail.get('avisos') or [])
+
+
+def revalidate(tenant: str) -> tuple[int, dict]:
+    """Judge again the treatments whose verdict may have changed (after a catalogue load or a harvest).
+
+    * not `valido`;
+    * `valido` judged against another catalogue version than the one that now holds for its day;
+    * `valido` with a pending safety interval whose parcel now has a harvest (owner decision 2026-12-07).
+    Reads only the stored legal copy and the parcel's completed harvests; changes only the verdict.
     """
     changed, kept, skipped = [], 0, 0
+    harvests: Optional[Dict[str, List[dict]]] = None
     conn = _conn()
     try:
         with conn:
@@ -554,25 +592,32 @@ def revalidate(tenant: str) -> tuple[int, dict]:
                 loads = _ok_loads(cur)
                 catalogue = loads[-1].isoformat() if loads else None
                 cur.execute(
-                    "SELECT urn, version, validacion_estado, validacion_detalle, campos_legales FROM cue_registro_siex "
-                    "WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' AND estado = 'vigente' "
-                    "AND validacion_estado IN ('no_valido', 'no_validado', 'valido') ORDER BY urn FOR UPDATE",
+                    "SELECT urn, version, validacion_estado, validacion_detalle, campos_legales, created_at "
+                    "FROM cue_registro_siex WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' "
+                    "AND estado = 'vigente' AND validacion_estado IN ('no_valido', 'no_validado', 'valido') "
+                    "ORDER BY urn FOR UPDATE",
                     (tenant,),
                 )
                 for row in cur.fetchall():
                     legal = row['campos_legales']
                     before = row['validacion_detalle'] or {}
-                    if row['validacion_estado'] == 'valido' and before.get('version_catalogo') and \
-                            before['version_catalogo'] == _covering_version(loads, (legal or {}).get('dia')):
-                        kept += 1
-                        continue
                     if not legal or legal.get('version') != row['version']:
                         skipped += 1
                         continue
-                    verdict = assess(legal)
-                    if (verdict['estado'], verdict.get('causa'), verdict.get('motivos')) == \
-                            (row['validacion_estado'], before.get('causa'), before.get('motivos')) and \
-                            verdict.get('version_catalogo') == before.get('version_catalogo'):
+                    if harvests is None:
+                        harvests = _harvests_by_parcel(tenant)
+                    harvest = _first_harvest(harvests, legal)
+                    current = before.get('version_catalogo') and \
+                        before['version_catalogo'] == _covering_version(loads, legal.get('dia'))
+                    if row['validacion_estado'] == 'valido' and current and \
+                            not (harvest and _pending_safety_interval(before)):
+                        kept += 1
+                        continue
+                    created = row.get('created_at')
+                    verdict = assess(legal, fecha_cosecha=harvest,
+                                     fecha_registro=created.date() if created else None)
+                    if (verdict['estado'], *(verdict.get(k) for k in ('causa', 'motivos', 'avisos', 'version_catalogo'))) \
+                            == (row['validacion_estado'], *(before.get(k) for k in ('causa', 'motivos', 'avisos', 'version_catalogo'))):
                         kept += 1
                         continue
                     estado_v, detalle_v, validado_en = _verdict_columns(verdict)
@@ -583,7 +628,8 @@ def revalidate(tenant: str) -> tuple[int, dict]:
                     )
                     logger.info('siex record revalidated', extra={
                         'tenant': tenant, 'urn': row['urn'], 'version': row['version'],
-                        'antes': row['validacion_estado'], 'despues': estado_v, 'catalogo': catalogue})
+                        'antes': row['validacion_estado'], 'despues': estado_v, 'catalogo': catalogue,
+                        'cosecha': harvest.isoformat() if harvest else None})
                     changed.append({'id': row['urn'], 'antes': row['validacion_estado'], 'despues': estado_v})
     finally:
         conn.close()

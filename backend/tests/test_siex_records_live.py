@@ -50,9 +50,9 @@ def live_env(monkeypatch):
     _ensure_parcel()
 
 
-def _ensure_parcel():
+def _ensure_parcel(parcel=PARCEL):
     # cropType is the parcel's current crop: it must never reach the record (not the crop of the day).
-    body = {'id': PARCEL, 'type': 'AgriParcel',
+    body = {'id': parcel, 'type': 'AgriParcel',
             'cropType': {'type': 'Property', 'value': 'trigo'},
             'timeZone': {'type': 'Property', 'value': 'Atlantic/Azores'}}
     r = requests.post(f'{ORION}/ngsi-ld/v1/entities', json=body, headers=_headers(), timeout=10)
@@ -78,19 +78,20 @@ def _headers():
     return {'NGSILD-Tenant': TENANT, 'Fiware-Service': TENANT, 'Content-Type': 'application/json', 'Link': _link()}
 
 
-def make_op(op_type='spraying', status='completed', crop=None, **attrs):
+def make_op(op_type='spraying', status='completed', crop=None, parcel=PARCEL, **attrs):
     op_id = f'urn:ngsi-ld:AgriParcelOperation:{TENANT}:t-{uuid.uuid4().hex[:10]}'
     body = {
         'id': op_id, 'type': 'AgriParcelOperation',
         'operationType': {'type': 'Property', 'value': op_type},
         'status': {'type': 'Property', 'value': status},
         'endedAt': {'type': 'Property', 'value': {'@type': 'DateTime', '@value': '2026-05-01T10:00:00Z'}},
-        'hasAgriParcel': {'type': 'Relationship', 'object': f'urn:ngsi-ld:AgriParcel:{TENANT}:p-1'},
+        'hasAgriParcel': {'type': 'Relationship', 'object': parcel},
     }
     defaults = {
         'spraying': {'productName': 'Producto A', 'productRegistryRef': 'ES-00001', 'productRate': 1.5,
                      'productRateUnit': 'L/ha', 'targetPest': 'Oidio', 'notes': 'nota'},
         'fertilization': {'fertilizerType': 'NPK', 'fertilizerRegistryRef': 'F-1', 'fertilizerRate': 200},
+        'harvesting': {},
     }[op_type]
     defaults.update(attrs)
     for k, v in defaults.items():
@@ -465,6 +466,33 @@ def test_a_valid_verdict_is_judged_again_when_a_load_dated_before_the_treatment_
     assert {'id': body['id'], 'antes': 'valido', 'despues': 'no_valido'} in out['cambiados']
     row = db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]
     assert row['validacion_detalle']['version_catalogo'] == '2026-04-01'
+
+
+@needs_admin
+def test_a_harvest_inside_the_safety_interval_turns_a_valid_treatment_not_valid(monkeypatch):
+    monkeypatch.setattr(sr, 'assess_tratamiento', REAL_ASSESS)
+    _empty_catalogue()
+    _load_catalogue([uso(agente='Oidio', dmin=1.0, dmax=2.0, unidad='l/ha', plazo='60')])
+    parcel = f'urn:ngsi-ld:AgriParcel:{TENANT}:p-h{uuid.uuid4().hex[:6]}'
+    _ensure_parcel(parcel)
+    op = make_op(crop=make_crop(), treatedAreaHa=1.0, parcel=parcel)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert body['validacion_estado'] == 'valido'
+    detail = db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['validacion_detalle']
+    assert [a['cosecha_no_antes_de'] for a in detail['avisos'] if a['rule'] == 'plazo_seguridad_pendiente'] == ['2026-06-30']
+    # Control: a harvest on another parcel changes nothing.
+    make_op('harvesting', endedAt='2026-05-20T10:00:00Z', parcel=PARCEL)
+    _, out = sr.revalidate(TENANT)
+    assert body['id'] not in [c['id'] for c in out['cambiados']]
+    # A harvest of the treated parcel 19 days after the treatment.
+    make_op('harvesting', endedAt='2026-05-20T10:00:00Z', parcel=parcel)
+    _, out = sr.revalidate(TENANT)
+    assert {'id': body['id'], 'antes': 'valido', 'despues': 'no_valido'} in out['cambiados']
+    detail = db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['validacion_detalle']
+    assert [m['rule'] for m in detail['motivos']] == ['plazo_seguridad']
+    # The next run keeps it: the harvest is read again, the verdict does not fall back to valid.
+    _, out = sr.revalidate(TENANT)
+    assert body['id'] not in [c['id'] for c in out['cambiados']]
 
 
 def test_only_valid_complete_treatments_can_be_sent():

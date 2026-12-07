@@ -442,6 +442,52 @@ class TestReviewFixes:
             sr._check_operation(spraying_op(productRate=bad), 'AgriPhytosanitary')
         assert (e.value.status, e.value.code) == (422, 'rate_not_a_number')
 
+    def test_the_rules_get_the_given_harvest_and_record_dates(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: seen.append(kw) or {
+            'estado': 'valido', 'causa': None, 'motivos': [], 'avisos': []})
+        from datetime import date as d
+        sr.assess({'dia': '2026-05-01', 'numero_registro': 'ES-1'}, fecha_cosecha=d(2026, 6, 1),
+                  fecha_registro=d(2026, 5, 3))
+        assert (str(seen[0]['fecha_cosecha']), str(seen[0]['fecha_registro'])) == ('2026-06-01', '2026-05-03')
+
+    def test_revalidate_keeps_the_record_date_for_the_registration_window(self, monkeypatch):
+        import datetime
+        legal = {'version': 1, 'dia': '2026-05-01', 'numero_registro': 'ES-1', 'dosis': 1.0, 'faltan': []}
+        rows = [{'urn': 'urn:a', 'version': 1, 'validacion_estado': 'no_validado', 'campos_legales': legal,
+                 'validacion_detalle': {'causa': 'catalogo_vacio'}, 'created_at': datetime.datetime(2026, 5, 2, 9)}]
+
+        class Cur:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def execute(self, sql, args=()): self.sql = sql
+            def fetchall(self): return [] if 'cue_catalogo_carga' in self.sql else rows
+
+        class Conn:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def cursor(self): return Cur()
+            def close(self): pass
+        seen = []
+        monkeypatch.setattr(sr, '_conn', lambda: Conn())
+        monkeypatch.setattr(sr, '_harvests_by_parcel', lambda tenant: {})
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: seen.append(kw) or {
+            'estado': 'no_validado', 'causa': 'catalogo_vacio', 'motivos': [], 'avisos': []})
+        sr.revalidate('acme')
+        # Not today: a record made in time must not read as late on a later run.
+        assert str(seen[0]['fecha_registro']) == '2026-05-02'
+
+    def test_first_harvest_is_the_parcels_first_on_or_after_the_treatment_day(self):
+        def harvest(parcel, ended):
+            return {'operationType': 'harvesting', 'hasAgriParcel': parcel,
+                    'endedAt': {'@type': 'DateTime', '@value': ended}}
+        p1, p2 = 'urn:ngsi-ld:AgriParcel:acme:p-1', 'urn:ngsi-ld:AgriParcel:acme:p-2'
+        harvests = {p1: [harvest(p1, '2026-04-30T10:00:00Z'), harvest(p1, '2026-07-01T10:00:00Z'),
+                         harvest(p1, '2026-06-02T10:00:00Z')], p2: [harvest(p2, '2026-05-02T10:00:00Z')]}
+        legal = {'dia': '2026-05-01', 'parcela_id': p1, 'zona_horaria': None}
+        assert str(sr._first_harvest(harvests, legal)) == '2026-06-02'
+        assert sr._first_harvest(harvests, dict(legal, dia='2026-07-02')) is None  # control
+
     def test_the_rules_get_the_dose_unit(self, monkeypatch):
         seen = []
         monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: seen.append(kw) or {
@@ -453,7 +499,8 @@ class TestReviewFixes:
     def test_revalidate_refreshes_a_stale_cause_with_the_same_state(self, monkeypatch):
         legal = {'version': 1, 'dia': '2026-05-01', 'numero_registro': 'ES-1', 'dosis': 1.0, 'faltan': []}
         rows = [{'urn': 'urn:a', 'version': 1, 'validacion_estado': 'no_validado',
-                 'validacion_detalle': {'causa': 'catalogo_vacio', 'motivos': [], 'avisos': []},
+                 'validacion_detalle': {'causa': 'catalogo_vacio', 'motivos': [], 'avisos': [],
+                                        'version_catalogo': None},
                  'campos_legales': legal}]
         updates = []
 
@@ -476,6 +523,7 @@ class TestReviewFixes:
             def cursor(self): return Cur()
             def close(self): pass
         monkeypatch.setattr(sr, '_conn', lambda: Conn())
+        monkeypatch.setattr(sr, '_harvests_by_parcel', lambda tenant: {})
         monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: {
             'estado': 'no_validado', 'causa': 'sin_cultivo', 'motivos': [], 'avisos': []})
         _, out = sr.revalidate('acme')
