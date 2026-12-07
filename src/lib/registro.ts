@@ -41,6 +41,7 @@ export const KNOWN_CAUSES = [
   'registro_no_encontrado', 'periodo_gracia_uso', 'fecha_limite_venta_ausente', 'producto_suspendido',
   'estado_desconocido', 'usos_no_cargados', 'cultivo_no_mapeado', 'cultivo_ambiguo', 'sin_plaga',
   'plaga_no_mapeada', 'sin_dosis', 'dosis_maxima_desconocida', 'uso_ambiguo', 'plazo_no_interpretable',
+  'cosecha_mismo_dia',
 ];
 const KNOWN_RULES = ['producto_autorizado', 'producto_autorizado_cultivo', 'dosis_legal', 'plazo_seguridad'];
 const KNOWN_MISSING = ['numero_registro', 'dosis', 'superficie_tratada_ha', 'cultivo_o_situacion'];

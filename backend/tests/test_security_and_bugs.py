@@ -193,6 +193,20 @@ class TestBackendBugFixes:
         assert r.status_code == 200
         mock_val.assert_called_once()
 
+    @pytest.mark.parametrize('result,status', [
+        ({'valid': False, 'estado': None, 'causa': 'maestros_no_disponibles', 'errors': [], 'warnings': []}, 503),
+        ({'valid': False, 'estado': 'no_valido', 'causa': None, 'errors': [], 'warnings': []}, 422),
+        ({'valid': False, 'estado': 'no_validado', 'causa': 'sin_dosis', 'errors': [], 'warnings': []}, 200),
+    ])
+    def test_validate_tells_an_outage_from_a_refusal(self, client, monkeypatch, result, status):
+        monkeypatch.setenv('REQUIRE_HMAC_SIGNATURE', 'false')
+        token = _make_jwt('acme')
+        with patch('app.rules.engine.validate_tratamiento', return_value=result):
+            r = client.post('/api/modules/cue/validate', json={
+                'numero_registro': 'ES-001', 'dosis': 1.5, 'cultivo': 'trigo', 'plaga': 'roya',
+                'fecha_aplicacion': '2026-05-01'}, headers={'Authorization': f'Bearer {token}', 'X-Tenant-ID': 'acme'})
+        assert r.status_code == status
+
     def test_create_tratamiento_without_operation_is_rejected(self, client, monkeypatch):
         # Records come only from field operations: the old free-form body is refused
         # before any read or write.

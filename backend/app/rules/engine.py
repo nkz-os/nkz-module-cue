@@ -288,7 +288,8 @@ def _dose_rule(req: _Request, uses: list[dict]) -> tuple[Optional[str], Optional
         maxima = _maxima(u)
         if maxima is None:
             unknown += 1
-        elif _unit(u['unidad_dosis']) != _unit(req.unidad_dosis):
+        elif not _unit(u['unidad_dosis']) or _unit(u['unidad_dosis']) != _unit(req.unidad_dosis):
+            # An empty unit on either side proves nothing about the dose.
             incomparable += 1
         else:
             pool.extend(maxima)
@@ -339,6 +340,9 @@ def _safety_rule(req: _Request, uses: list[dict]) -> tuple[Optional[str], Option
     needed = [n if k == 'dias' else 0 for k, n in kinds]
     if elapsed >= max(needed):
         return None, None, [], []
+    if elapsed == 0:
+        # ASSUMPTION: a harvest on the treatment day may have been before it (hours not compared).
+        return 'no_validado', 'cosecha_mismo_dia', [], []
     if elapsed < min(needed):
         return 'no_valido', None, [{
             'rule': 'plazo_seguridad', 'plazo_dias': min(needed), 'dias_hasta_cosecha': elapsed,
@@ -427,6 +431,9 @@ def _judge(cur, req: _Request, at: Optional[date]) -> dict:
     matched = [u for u in applicable if _fold(u['plaga']) == wanted]
     if not matched:
         return _verdict('no_validado', 'plaga_no_mapeada', version=version)
+    # Every sibling crop must hold the use for THIS pest, or the treated one may lack it.
+    if not all(any(_covers(u['codigo_cultivo'], c) for u in matched) for c in leaves):
+        return _verdict('no_validado', 'cultivo_ambiguo', version=version)
 
     results = [_dose_rule(req, matched), _safety_rule(req, matched)]
     motivos = [m for _, _, ms, _ in results for m in ms]
@@ -459,6 +466,8 @@ def assess_tratamiento(
     numero = norm_registro(numero_registro)
     if not numero:
         return _verdict('no_validado', 'sin_numero_registro')
+    if fecha_cosecha is not None and fecha_cosecha < fecha_aplicacion:
+        fecha_cosecha = None  # a harvest before the treatment belongs to an earlier crop: no harvest yet
     req = _Request(numero, _decimal(dosis), unidad_dosis, cultivo_eppo, cultivo_nombre, plaga,
                    fecha_aplicacion, fecha_cosecha)
     window = []

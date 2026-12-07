@@ -1421,7 +1421,9 @@ def validate_tratamiento_endpoint():
         unidad_dosis=data.get('unidad_dosis'),
     )
 
-    # 422 only on a refusal or when the catalogue could not be read; `no_validado` is not an error.
+    # 422 only on a refusal; 503 when the catalogue could not be read; `no_validado` is not an error.
+    if result.get('causa') == 'maestros_no_disponibles':
+        return jsonify(result), 503
     status_code = 200 if result['valid'] or result.get('estado') == 'no_validado' else 422
     return jsonify(result), status_code
 

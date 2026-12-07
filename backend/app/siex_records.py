@@ -439,7 +439,8 @@ def register(tenant: str, record_type: str, body: dict) -> tuple[int, dict]:
                     legal = _legal_copy(tenant, op, _applicator(cur, tenant, aplicador_id),
                                         version=(row['version'] + 1) if row else 1,
                                         land_situation=previous.get('situacion_tierra'))
-                    verdict = assess(legal)
+                    # Same inputs as revalidate: a treatment recorded after its harvest is judged on it.
+                    verdict = assess(legal, fecha_cosecha=_first_harvest(_harvests_by_parcel(tenant), legal))
                 attrs = BUILDERS[record_type](op, legal)
                 estado_v, detalle_v, validado_en = _verdict_columns(verdict)
 
@@ -552,8 +553,9 @@ def _harvests_by_parcel(tenant: str) -> Dict[str, List[dict]]:
     """Completed harvest operations of the tenant, by parcel (OrionReadError if the broker fails)."""
     out: Dict[str, List[dict]] = {}
     for op in query_all(OPERATION_TYPE, tenant, {'q': 'status=="completed"'}):
-        if (_unwrap(op.get('operationType')) or '') in HARVEST_TYPES:
-            out.setdefault(_operation_parcel(op), []).append(op)
+        parcel = _operation_parcel(op)
+        if parcel and (_unwrap(op.get('operationType')) or '') in HARVEST_TYPES:
+            out.setdefault(parcel, []).append(op)
     return out
 
 
@@ -563,16 +565,28 @@ def _first_harvest(harvests: Dict[str, List[dict]], legal: dict) -> Optional[dat
         zone = ZoneInfo(legal['zona_horaria']) if legal.get('zona_horaria') else None
     except (ZoneInfoNotFoundError, ValueError):
         zone = None
+    parcel = legal.get('parcela_id')
+    if not parcel:
+        return None
+    crop = legal.get('cultivo_ref')
     days = []
-    for op in harvests.get(legal.get('parcela_id') or '', []):
+    for op in harvests.get(parcel, []):
+        harvested = legal_copy.relationship(op, 'hasAgriCrop', 'refAgriCrop')
+        if crop and harvested and harvested != crop:
+            continue  # another crop of the same parcel
         day, _ = legal_copy.day_and_hour(op, zone)
         if day and day >= (legal.get('dia') or ''):
             days.append(day)
     return date.fromisoformat(min(days)) if days else None
 
 
+# A valid verdict whose safety interval waits for a harvest: in days, or written as text
+# (with a harvest, text is `plazo_no_interpretable`).
+_PENDING_INTERVAL_RULES = ('plazo_seguridad_pendiente', 'plazo_seguridad_texto')
+
+
 def _pending_safety_interval(detail: dict) -> bool:
-    return any(isinstance(a, dict) and a.get('rule') == 'plazo_seguridad_pendiente' for a in detail.get('avisos') or [])
+    return any(isinstance(a, dict) and a.get('rule') in _PENDING_INTERVAL_RULES for a in detail.get('avisos') or [])
 
 
 def revalidate(tenant: str) -> tuple[int, dict]:

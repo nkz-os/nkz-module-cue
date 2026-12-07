@@ -495,6 +495,41 @@ def test_a_harvest_inside_the_safety_interval_turns_a_valid_treatment_not_valid(
     assert body['id'] not in [c['id'] for c in out['cambiados']]
 
 
+@needs_admin
+def test_a_treatment_recorded_after_its_harvest_is_judged_on_it(monkeypatch):
+    monkeypatch.setattr(sr, 'assess_tratamiento', REAL_ASSESS)
+    _empty_catalogue()
+    _load_catalogue([uso(agente='Oidio', dmin=1.0, dmax=2.0, unidad='l/ha', plazo='60')])
+    parcel = f'urn:ngsi-ld:AgriParcel:{TENANT}:p-r{uuid.uuid4().hex[:6]}'
+    _ensure_parcel(parcel)
+    make_op('harvesting', endedAt='2026-05-20T10:00:00Z', parcel=parcel)
+    op = make_op(crop=make_crop(), treatedAreaHa=1.0, parcel=parcel)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert body['validacion_estado'] == 'no_valido'
+    # Replacing it does not drop the harvest either.
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
+    assert body['validacion_estado'] == 'no_valido'
+
+
+@needs_admin
+def test_an_interval_in_text_is_judged_again_once_the_parcel_has_a_harvest(monkeypatch):
+    monkeypatch.setattr(sr, 'assess_tratamiento', REAL_ASSESS)
+    _empty_catalogue()
+    _load_catalogue([uso(agente='Oidio', dmin=1.0, dmax=2.0, unidad='l/ha', plazo='HASTA BBCH 69')])
+    parcel = f'urn:ngsi-ld:AgriParcel:{TENANT}:p-t{uuid.uuid4().hex[:6]}'
+    _ensure_parcel(parcel)
+    op = make_op(crop=make_crop(), treatedAreaHa=1.0, parcel=parcel)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert body['validacion_estado'] == 'valido'
+    _, out = sr.revalidate(TENANT)
+    assert body['id'] not in [c['id'] for c in out['cambiados']]  # control: no harvest yet
+    make_op('harvesting', endedAt='2026-05-20T10:00:00Z', parcel=parcel)
+    _, out = sr.revalidate(TENANT)
+    assert {'id': body['id'], 'antes': 'valido', 'despues': 'no_validado'} in out['cambiados']
+    detail = db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['validacion_detalle']
+    assert detail['causa'] == 'plazo_no_interpretable'
+
+
 def test_only_valid_complete_treatments_can_be_sent():
     ok_op = make_op(crop=make_crop(), treatedAreaHa=1.0)
     _, ok = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': ok_op})

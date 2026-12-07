@@ -488,6 +488,34 @@ class TestReviewFixes:
         assert str(sr._first_harvest(harvests, legal)) == '2026-06-02'
         assert sr._first_harvest(harvests, dict(legal, dia='2026-07-02')) is None  # control
 
+    def test_harvests_without_a_parcel_or_of_another_crop_are_not_used(self):
+        def harvest(ended, crop=None):
+            op = {'operationType': 'harvesting', 'endedAt': {'@type': 'DateTime', '@value': ended}}
+            if crop:
+                op['hasAgriCrop'] = {'type': 'Relationship', 'object': crop}
+            return op
+        p1, c1, c2 = 'urn:ngsi-ld:AgriParcel:acme:p-1', 'urn:ngsi-ld:AgriCrop:acme:c-1', 'urn:ngsi-ld:AgriCrop:acme:c-2'
+        legal = {'dia': '2026-05-01', 'parcela_id': p1, 'zona_horaria': None, 'cultivo_ref': c1}
+        # A treatment without a parcel never meets a harvest without one.
+        assert sr._first_harvest({'': [harvest('2026-05-02T10:00:00Z')]}, dict(legal, parcela_id='')) is None
+        # Another crop of the same parcel is not this crop's harvest.
+        harvests = {p1: [harvest('2026-05-02T10:00:00Z', c2), harvest('2026-06-02T10:00:00Z', c1)]}
+        assert str(sr._first_harvest(harvests, legal)) == '2026-06-02'
+        # Control: a harvest that names no crop still counts.
+        harvests[p1].append(harvest('2026-05-10T10:00:00Z'))
+        assert str(sr._first_harvest(harvests, legal)) == '2026-05-10'
+
+    def test_harvests_are_grouped_only_under_a_parcel(self, monkeypatch):
+        ops = [{'operationType': 'harvesting'},
+               {'operationType': 'harvesting', 'hasAgriParcel': {'type': 'Relationship', 'object': 'urn:p'}}]
+        monkeypatch.setattr(sr, 'query_all', lambda *a, **k: ops)
+        assert list(sr._harvests_by_parcel('acme')) == ['urn:p']
+
+    def test_an_interval_in_text_is_pending_a_harvest_too(self):
+        assert sr._pending_safety_interval({'avisos': [{'rule': 'plazo_seguridad_texto'}]})
+        assert sr._pending_safety_interval({'avisos': [{'rule': 'plazo_seguridad_pendiente'}]})
+        assert not sr._pending_safety_interval({'avisos': [{'rule': 'bbch'}]})  # control
+
     def test_the_rules_get_the_dose_unit(self, monkeypatch):
         seen = []
         monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: seen.append(kw) or {

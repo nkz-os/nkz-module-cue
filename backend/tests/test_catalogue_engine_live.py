@@ -224,6 +224,14 @@ def test_an_eppo_code_on_sibling_crops_needs_a_use_on_each():
     assert judge(eppo='LUPAL', day=date(2026, 12, 12))['estado'] == 'valido'  # control: both covered
 
 
+def test_sibling_crops_need_the_use_for_the_pest_on_each():
+    # Lupin holds the pest, its forage form only another one: the treated sibling may lack it.
+    one = one_product([uso(LUPIN, 'Altramuz'), uso(LUPIN_FORAGE, 'Altramuz forrajero', agente='Pulgones')])
+    load(crops=CROPS_PLUS, **one)
+    assert state(judge(eppo='LUPAL')) == ('no_validado', 'cultivo_ambiguo')
+    assert state(judge(eppo=None, nombre='Altramuz')) == ('valido', None)  # control: the crop is named
+
+
 def test_rows_on_the_crop_and_on_its_group_share_one_dose_pool():
     rows = [uso(WHEAT, 'Trigo', dmin=1.0, dmax=2.0), uso(WINTER_CEREALS, 'Cereales', dmin=1.0, dmax=3.0)]
     load(**one_product(rows))
@@ -259,6 +267,12 @@ def test_a_dose_over_the_maximum_is_not_valid():
 def test_a_dose_in_another_unit_is_not_validated():
     load()
     assert state(judge(unidad='L/ha')) == ('no_validado', 'unidad_no_comparable')
+
+
+def test_an_empty_unit_on_both_sides_proves_nothing():
+    load(**one_product([uso(unidad='')]))
+    assert state(judge(unidad=None)) == ('no_validado', 'unidad_no_comparable')
+    assert state(judge(unidad='')) == ('no_validado', 'unidad_no_comparable')
 
 
 def test_a_missing_dose_is_not_validated():
@@ -311,6 +325,19 @@ def test_a_harvest_inside_the_interval_is_not_valid():
     v = judge(cosecha=date(2027, 2, 2))
     assert v['estado'] == 'no_valido' and rules(v['motivos']) == ['plazo_seguridad']
     assert judge(cosecha=date(2027, 2, 3))['estado'] == 'valido'  # control: on the 60th day
+
+
+def test_a_harvest_before_the_treatment_is_an_earlier_crop():
+    load()
+    v = judge(cosecha=date(2026, 12, 1))
+    assert v['estado'] == 'valido' and 'plazo_seguridad_pendiente' in rules(v['avisos'])
+
+
+def test_a_harvest_on_the_treatment_day_is_not_validated():
+    # Hours are not compared: the harvest may have come before the treatment.
+    load()
+    assert state(judge(cosecha=DAY)) == ('no_validado', 'cosecha_mismo_dia')
+    assert judge(cosecha=date(2026, 12, 6))['estado'] == 'no_valido'  # control: the next day is proof
 
 
 def test_no_interval_applies_when_the_mapa_says_no_procede():

@@ -127,6 +127,7 @@
       "dosis_maxima_desconocida": "El registro no da la dosis máxima de este uso",
       "uso_ambiguo": "El límite depende de las condiciones del uso (p. ej., aire libre o invernadero)",
       "plazo_no_interpretable": "El plazo de seguridad del registro no es un número de días",
+      "cosecha_mismo_dia": "Cosecha el mismo día del tratamiento: no se puede saber si fue antes o después",
       "other": "No se pudo validar"
     },
     "rule": {

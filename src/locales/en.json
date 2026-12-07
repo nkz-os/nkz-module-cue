@@ -127,6 +127,7 @@
       "dosis_maxima_desconocida": "The register gives no maximum dose for this use",
       "uso_ambiguo": "The limit depends on the conditions of use (e.g. open field or greenhouse)",
       "plazo_no_interpretable": "The safety interval in the register is not a number of days",
+      "cosecha_mismo_dia": "Harvest on the treatment day: whether it came before or after cannot be told",
       "other": "Could not be validated"
     },
     "rule": {
