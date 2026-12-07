@@ -1,7 +1,8 @@
-"""SIEX records against a real PostgreSQL (migrations 001-010) and a real Orion-LD.
+"""SIEX records against a real PostgreSQL (migrations 001-011) and a real Orion-LD.
 
 Skipped unless CUE_TEST_POSTGRES_URL, CUE_TEST_ORION_URL and CUE_TEST_CONTEXT_URL
-are set (local containers only; never a shared or production service).
+are set (local containers only; never a shared or production service). The tests with the real
+rules also need CUE_TEST_POSTGRES_ADMIN_URL, to empty the catalogue that the loader fills.
 """
 
 import os
@@ -15,8 +16,11 @@ import requests
 
 from app import orion_client
 from app import siex_records as sr
+from app.etl import mapa_catalog as mc
+from tests.mapa_fixtures import SMALL, cex_product, exports, registry_product, uso
 
 PG = os.getenv('CUE_TEST_POSTGRES_URL')
+ADMIN = os.getenv('CUE_TEST_POSTGRES_ADMIN_URL')
 ORION = os.getenv('CUE_TEST_ORION_URL')
 CTX = os.getenv('CUE_TEST_CONTEXT_URL')
 TENANT = 'acme'
@@ -46,9 +50,9 @@ def live_env(monkeypatch):
     _ensure_parcel()
 
 
-def _ensure_parcel():
+def _ensure_parcel(parcel=PARCEL):
     # cropType is the parcel's current crop: it must never reach the record (not the crop of the day).
-    body = {'id': PARCEL, 'type': 'AgriParcel',
+    body = {'id': parcel, 'type': 'AgriParcel',
             'cropType': {'type': 'Property', 'value': 'trigo'},
             'timeZone': {'type': 'Property', 'value': 'Atlantic/Azores'}}
     r = requests.post(f'{ORION}/ngsi-ld/v1/entities', json=body, headers=_headers(), timeout=10)
@@ -74,19 +78,20 @@ def _headers():
     return {'NGSILD-Tenant': TENANT, 'Fiware-Service': TENANT, 'Content-Type': 'application/json', 'Link': _link()}
 
 
-def make_op(op_type='spraying', status='completed', crop=None, **attrs):
+def make_op(op_type='spraying', status='completed', crop=None, parcel=PARCEL, **attrs):
     op_id = f'urn:ngsi-ld:AgriParcelOperation:{TENANT}:t-{uuid.uuid4().hex[:10]}'
     body = {
         'id': op_id, 'type': 'AgriParcelOperation',
         'operationType': {'type': 'Property', 'value': op_type},
         'status': {'type': 'Property', 'value': status},
         'endedAt': {'type': 'Property', 'value': {'@type': 'DateTime', '@value': '2026-05-01T10:00:00Z'}},
-        'hasAgriParcel': {'type': 'Relationship', 'object': f'urn:ngsi-ld:AgriParcel:{TENANT}:p-1'},
+        'hasAgriParcel': {'type': 'Relationship', 'object': parcel},
     }
     defaults = {
         'spraying': {'productName': 'Producto A', 'productRegistryRef': 'ES-00001', 'productRate': 1.5,
                      'productRateUnit': 'L/ha', 'targetPest': 'Oidio', 'notes': 'nota'},
         'fertilization': {'fertilizerType': 'NPK', 'fertilizerRegistryRef': 'F-1', 'fertilizerRate': 200},
+        'harvesting': {},
     }[op_type]
     defaults.update(attrs)
     for k, v in defaults.items():
@@ -134,7 +139,8 @@ def test_create_is_idempotent_and_writes_official_record():
     assert (rec.get('hasAgriParcel') or rec.get('refAgriParcel')) == f'urn:ngsi-ld:AgriParcel:{TENANT}:p-1'
 
     # The rules never see the parcel's current crop: without a crop on the operation there is none.
-    assert VALIDATIONS[0]['cultivo'] == '' and VALIDATIONS[0]['numero_registro'] == 'ES-00001'
+    assert (VALIDATIONS[0]['cultivo_eppo'], VALIDATIONS[0]['cultivo_nombre']) == (None, None)
+    assert VALIDATIONS[0]['numero_registro'] == 'ES-00001'
     assert body['validacion_estado'] == 'valido'
     assert body['faltan'] == ['superficie_tratada_ha', 'cultivo_o_situacion']
     row = db('SELECT validacion_estado, campos_legales FROM cue_registro_siex WHERE urn = %s', (urn,))[0]
@@ -273,14 +279,38 @@ def test_user_start_time_and_crop_of_the_day_are_fixed_in_the_legal_copy():
     legal = db('SELECT campos_legales FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['campos_legales']
     assert (legal['dia'], legal['hora_inicio'], legal['zona_horaria']) == ('2026-11-10', '23:30', 'Atlantic/Azores')
     assert (legal['cultivo_eppo'], legal['cultivo_fuente'], legal['bbch']) == ('TRZAX', 'relatedSource', '07')
-    # The rules got the EPPO code first, on the local day.
-    assert VALIDATIONS[0]['cultivo'] == 'TRZAX' and str(VALIDATIONS[0]['fecha_aplicacion']) == '2026-11-10'
+    # The rules got the EPPO code and the name, on the local day.
+    assert (VALIDATIONS[0]['cultivo_eppo'], VALIDATIONS[0]['cultivo_nombre']) == ('TRZAX', 'trigo blando')
+    assert str(VALIDATIONS[0]['fecha_aplicacion']) == '2026-11-10'
 
 
+needs_admin = pytest.mark.skipif(not ADMIN, reason='catalogue tests need CUE_TEST_POSTGRES_ADMIN_URL')
+
+
+def _empty_catalogue():
+    admin = psycopg2.connect(ADMIN)
+    admin.autocommit = True
+    with admin.cursor() as cur:
+        cur.execute('TRUNCATE cue_producto_ropo, cue_producto_ropo_uso, cue_cultivo_mapa, cue_catalogo_carga')
+    admin.close()
+
+
+def _load_catalogue(usos, fecha='2026-01-01T00:00:00'):
+    """A MAPA catalogue dated before the operations (2026-05-01), with ES-00001 and these uses."""
+    raw = exports(fecha, cex=[cex_product('ES-00001', 'PRODUCTO A', usos)],
+                  registry=[registry_product('ES-00001', 'PRODUCTO A')])
+    conn = psycopg2.connect(PG)
+    try:
+        mc.load(conn, mc.parse(raw, **SMALL))
+    finally:
+        conn.close()
+
+
+@needs_admin
 def test_empty_catalogue_records_the_treatment_as_not_validated(monkeypatch):
     # Real rules over empty masters: the treatment is recorded, the verdict says why it was not judged.
     monkeypatch.setattr(sr, 'assess_tratamiento', REAL_ASSESS)
-    assert db('SELECT count(*) AS n FROM cue_producto_ropo')[0]['n'] == 0
+    _empty_catalogue()
     status, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': make_op()})
     assert status == 201 and body['validacion_estado'] == 'no_validado'
     row = db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]
@@ -288,18 +318,17 @@ def test_empty_catalogue_records_the_treatment_as_not_validated(monkeypatch):
     assert broker_get(body['id'])[0] == 200
 
 
-def test_unknown_product_in_a_loaded_catalogue_is_recorded_as_not_valid(monkeypatch):
+@needs_admin
+def test_unknown_product_in_a_loaded_catalogue_is_recorded_as_not_validated(monkeypatch):
     monkeypatch.setattr(sr, 'assess_tratamiento', REAL_ASSESS)
-    reg = 'ES-T' + uuid.uuid4().hex[:6]
-    db("INSERT INTO cue_producto_ropo (numero_registro, nombre_comercial, fecha_inicio_validez) "
-       "VALUES (%s, 'Otro', '2000-01-01')", (reg,))
-    try:
-        status, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': make_op()})
-        assert status == 201 and body['validacion_estado'] == 'no_valido'
-        row = db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]
-        assert row['validacion_detalle']['motivos'][0]['rule'] == 'producto_autorizado'
-    finally:
-        db('DELETE FROM cue_producto_ropo WHERE numero_registro = %s', (reg,))
+    _empty_catalogue()
+    _load_catalogue([uso(agente='Oidio', dmin=1.0, dmax=2.0, unidad='l/ha', plazo='NP')])
+    status, body = sr.register(TENANT, 'AgriPhytosanitary',
+                               {'operation_id': make_op(productRegistryRef='ES-99999')})
+    assert status == 201 and body['validacion_estado'] == 'no_validado'
+    row = db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]
+    assert row['validacion_detalle']['causa'] == 'registro_no_encontrado'
+    assert row['validacion_detalle']['version_catalogo'] == '2026-01-01'
 
 
 def test_replace_keeps_the_whole_previous_version():
@@ -403,23 +432,102 @@ def test_land_situation_refused_when_a_crop_is_known_or_withdrawn():
     assert e.value.status == 410
 
 
+@needs_admin
 def test_revalidate_after_a_catalogue_load_changes_only_the_verdict(monkeypatch):
     monkeypatch.setattr(sr, 'assess_tratamiento', REAL_ASSESS)
-    reg = 'ES-R' + uuid.uuid4().hex[:6]
-    op = make_op(crop=make_crop(), productRegistryRef=reg, treatedAreaHa=1.0)
+    _empty_catalogue()
+    op = make_op(crop=make_crop(), treatedAreaHa=1.0)
     _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
     assert body['validacion_estado'] == 'no_validado'
-    db("INSERT INTO cue_producto_ropo (numero_registro, nombre_comercial, cultivos_autorizados, plagas_autorizadas, "
-       "fecha_inicio_validez) VALUES (%s, 'Producto A', ARRAY['TRZAX'], ARRAY['Oidio'], '2000-01-01')", (reg,))
-    try:
-        status, out = sr.revalidate(TENANT)
-        assert status == 200
-        assert {'id': body['id'], 'antes': 'no_validado', 'despues': 'valido'} in out['cambiados']
-        row = db('SELECT validacion_estado, version FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]
-        assert (row['validacion_estado'], row['version']) == ('valido', 1)
-        assert db('SELECT count(*) AS n FROM cue_registro_siex_version WHERE urn = %s', (body['id'],))[0]['n'] == 0
-    finally:
-        db('DELETE FROM cue_producto_ropo WHERE numero_registro = %s', (reg,))
+    _load_catalogue([uso(agente='Oidio', dmin=1.0, dmax=2.0, unidad='l/ha', plazo='NP')])
+    status, out = sr.revalidate(TENANT)
+    assert status == 200 and out['catalogo'] == '2026-01-01'
+    assert {'id': body['id'], 'antes': 'no_validado', 'despues': 'valido'} in out['cambiados']
+    row = db('SELECT validacion_estado, version FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]
+    assert (row['validacion_estado'], row['version']) == ('valido', 1)
+    assert db('SELECT count(*) AS n FROM cue_registro_siex_version WHERE urn = %s', (body['id'],))[0]['n'] == 0
+
+
+@needs_admin
+def test_a_valid_verdict_is_judged_again_when_a_load_dated_before_the_treatment_arrives(monkeypatch):
+    monkeypatch.setattr(sr, 'assess_tratamiento', REAL_ASSESS)
+    _empty_catalogue()
+    _load_catalogue([uso(agente='Oidio', dmin=1.0, dmax=2.0, unidad='l/ha', plazo='NP')])
+    op = make_op(crop=make_crop(), treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert body['validacion_estado'] == 'valido'
+    # Control: with no newer load, a valid verdict is left alone.
+    _, out = sr.revalidate(TENANT)
+    assert body['id'] not in [c['id'] for c in out['cambiados']]
+    # A later export dated before the treatment (2026-05-01) withdraws the wheat use.
+    _load_catalogue([uso('0103010201000000', 'Ajo', agente='Oidio', dmin=1.0, dmax=2.0, unidad='l/ha',
+                         plazo='NP')], fecha='2026-04-01T00:00:00')
+    _, out = sr.revalidate(TENANT)
+    assert {'id': body['id'], 'antes': 'valido', 'despues': 'no_valido'} in out['cambiados']
+    row = db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]
+    assert row['validacion_detalle']['version_catalogo'] == '2026-04-01'
+
+
+@needs_admin
+def test_a_harvest_inside_the_safety_interval_turns_a_valid_treatment_not_valid(monkeypatch):
+    monkeypatch.setattr(sr, 'assess_tratamiento', REAL_ASSESS)
+    _empty_catalogue()
+    _load_catalogue([uso(agente='Oidio', dmin=1.0, dmax=2.0, unidad='l/ha', plazo='60')])
+    parcel = f'urn:ngsi-ld:AgriParcel:{TENANT}:p-h{uuid.uuid4().hex[:6]}'
+    _ensure_parcel(parcel)
+    op = make_op(crop=make_crop(), treatedAreaHa=1.0, parcel=parcel)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert body['validacion_estado'] == 'valido'
+    detail = db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['validacion_detalle']
+    assert [a['cosecha_no_antes_de'] for a in detail['avisos'] if a['rule'] == 'plazo_seguridad_pendiente'] == ['2026-06-30']
+    # Control: a harvest on another parcel changes nothing.
+    make_op('harvesting', endedAt='2026-05-20T10:00:00Z', parcel=PARCEL)
+    _, out = sr.revalidate(TENANT)
+    assert body['id'] not in [c['id'] for c in out['cambiados']]
+    # A harvest of the treated parcel 19 days after the treatment.
+    make_op('harvesting', endedAt='2026-05-20T10:00:00Z', parcel=parcel)
+    _, out = sr.revalidate(TENANT)
+    assert {'id': body['id'], 'antes': 'valido', 'despues': 'no_valido'} in out['cambiados']
+    detail = db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['validacion_detalle']
+    assert [m['rule'] for m in detail['motivos']] == ['plazo_seguridad']
+    # The next run keeps it: the harvest is read again, the verdict does not fall back to valid.
+    _, out = sr.revalidate(TENANT)
+    assert body['id'] not in [c['id'] for c in out['cambiados']]
+
+
+@needs_admin
+def test_a_treatment_recorded_after_its_harvest_is_judged_on_it(monkeypatch):
+    monkeypatch.setattr(sr, 'assess_tratamiento', REAL_ASSESS)
+    _empty_catalogue()
+    _load_catalogue([uso(agente='Oidio', dmin=1.0, dmax=2.0, unidad='l/ha', plazo='60')])
+    parcel = f'urn:ngsi-ld:AgriParcel:{TENANT}:p-r{uuid.uuid4().hex[:6]}'
+    _ensure_parcel(parcel)
+    make_op('harvesting', endedAt='2026-05-20T10:00:00Z', parcel=parcel)
+    op = make_op(crop=make_crop(), treatedAreaHa=1.0, parcel=parcel)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert body['validacion_estado'] == 'no_valido'
+    # Replacing it does not drop the harvest either.
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
+    assert body['validacion_estado'] == 'no_valido'
+
+
+@needs_admin
+def test_an_interval_in_text_is_judged_again_once_the_parcel_has_a_harvest(monkeypatch):
+    monkeypatch.setattr(sr, 'assess_tratamiento', REAL_ASSESS)
+    _empty_catalogue()
+    _load_catalogue([uso(agente='Oidio', dmin=1.0, dmax=2.0, unidad='l/ha', plazo='HASTA BBCH 69')])
+    parcel = f'urn:ngsi-ld:AgriParcel:{TENANT}:p-t{uuid.uuid4().hex[:6]}'
+    _ensure_parcel(parcel)
+    op = make_op(crop=make_crop(), treatedAreaHa=1.0, parcel=parcel)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert body['validacion_estado'] == 'valido'
+    _, out = sr.revalidate(TENANT)
+    assert body['id'] not in [c['id'] for c in out['cambiados']]  # control: no harvest yet
+    make_op('harvesting', endedAt='2026-05-20T10:00:00Z', parcel=parcel)
+    _, out = sr.revalidate(TENANT)
+    assert {'id': body['id'], 'antes': 'valido', 'despues': 'no_validado'} in out['cambiados']
+    detail = db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['validacion_detalle']
+    assert detail['causa'] == 'plazo_no_interpretable'
 
 
 def test_only_valid_complete_treatments_can_be_sent():

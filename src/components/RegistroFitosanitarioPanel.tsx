@@ -115,6 +115,12 @@ const RegistroCard: React.FC<{ row: RegistroRow; onChanged: () => void }> = ({ r
         </div>
       )}
 
+      {row.cosecha_no_antes_de && !withdrawn && (
+        <div className="mt-1 text-xs text-gray-700">
+          {t('registro.harvestNotBefore', { date: row.cosecha_no_antes_de })}
+        </div>
+      )}
+
       {missing.length > 0 && !withdrawn && (
         <div className="mt-1 text-xs text-red-700">
           {t('registro.missingLabel')}: {missing.map((m) => t(missingKey(m))).join(', ')}

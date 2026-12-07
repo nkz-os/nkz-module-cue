@@ -1,143 +1,112 @@
-"""Three-state qualification of a recorded treatment (contract v2.2 §1): the record is kept, the verdict is stored."""
+"""Treatment verdict without a database: failures never become a verdict; the pure pieces of the rules.
+
+The verdicts themselves are tested against a real catalogue in test_catalogue_engine_live.py.
+"""
 
 from datetime import date
+from decimal import Decimal
 
 import pytest
 
 from app.rules import engine
 
-DAY = date(2026, 5, 1)
-PRODUCT = (1, 'autorizado', 'Producto A')
-
-
-class FakeCursor:
-    def __init__(self, db):
-        self.db, self.last = db, None
-
-    def execute(self, sql, args=()):
-        if self.db.get('fail'):
-            raise RuntimeError('connection lost')
-        self.last = sql
-
-    def fetchone(self):
-        sql = self.last
-        if 'count(*)' in sql:
-            return (self.db.get('catalog', 1),)
-        if 'FROM cue_producto_ropo_uso' in sql:
-            return self.db.get('uso')
-        if 'cultivos_autorizados' in sql:
-            return self.db.get('uses', (['TRZAX'], ['Oidio'], 'Producto A'))
-        if 'dosis_maxima' in sql:
-            return self.db.get('dose', (2.0, 'L/ha', 'Producto A'))
-        if 'plazo_seguridad_dias' in sql:
-            return self.db.get('safety', (0, 'Producto A'))
-        return self.db.get('product', PRODUCT)
-
-    def close(self):
-        pass
-
-
-class FakeConn:
-    def __init__(self, db):
-        self.db = db
-
-    def cursor(self):
-        return FakeCursor(self.db)
-
-    def close(self):
-        pass
-
-
-@pytest.fixture
-def db(monkeypatch):
-    state = {}
-    monkeypatch.setattr(engine, '_get_pg_conn', lambda: FakeConn(state))
-    return state
+DAY = date(2026, 12, 5)
 
 
 def assess(**kw):
-    args = {'numero_registro': 'ES-00001', 'dosis': 1.5, 'cultivo': 'TRZAX', 'plaga': 'Oidio', 'fecha_aplicacion': DAY,
-            'unidad_dosis': 'L/ha'}
+    args = {'numero_registro': 'ES-00001', 'dosis': 1.5, 'cultivo_eppo': 'TRZAX', 'cultivo_nombre': None,
+            'plaga': 'Oidio', 'fecha_aplicacion': DAY, 'unidad_dosis': 'L/ha'}
     args.update(kw)
     return engine.assess_tratamiento(**args)
 
 
-def test_valid_treatment(db):
-    r = assess()
-    assert (r['estado'], r['causa'], r['motivos']) == ('valido', None, [])
+class _Cursor:
+    def __init__(self, fail_on):
+        self.fail_on = fail_on
 
-
-def test_empty_catalogue_is_not_validated_not_refused(db):
-    db['catalog'] = 0
-    assert assess()['estado'] == 'no_validado' and assess()['causa'] == 'catalogo_vacio'
-
-
-def test_missing_registry_number_is_not_validated(db):
-    r = assess(numero_registro=' ')
-    assert (r['estado'], r['causa']) == ('no_validado', 'sin_numero_registro')
-
-
-def test_product_not_found_in_a_loaded_catalogue_is_not_valid(db):
-    db['product'] = None
-    r = assess()
-    assert r['estado'] == 'no_valido' and r['motivos'][0]['rule'] == 'producto_autorizado'
-
-
-def test_revoked_product_is_not_valid_even_without_crop(db):
-    db['product'] = (1, 'revocado', 'Producto A')
-    assert assess(cultivo='')['estado'] == 'no_valido'
-
-
-def test_no_crop_is_not_validated(db):
-    r = assess(cultivo='')
-    assert (r['estado'], r['causa']) == ('no_validado', 'sin_cultivo')
-
-
-def test_rule_failures_are_not_valid_with_reasons(db):
-    db['dose'] = (1.0, 'L/ha', 'Producto A')
-    r = assess(dosis=3.0)
-    assert r['estado'] == 'no_valido' and [m['rule'] for m in r['motivos']] == ['dosis_legal']
-
-
-def test_a_masters_read_error_is_never_a_verdict(db):
-    db['fail'] = True
-    with pytest.raises(engine.RulesUnavailable):
-        assess()
-
-
-def test_a_per_use_read_error_does_not_fall_back_to_the_product_default(db, monkeypatch):
-    real = FakeCursor.execute
-
-    def flaky(self, sql, args=()):
-        if 'cue_producto_ropo_uso' in sql:
+    def execute(self, sql, args=()):
+        if self.fail_on in sql:
             raise RuntimeError('relation missing')
-        real(self, sql, args)
-    monkeypatch.setattr(FakeCursor, 'execute', flaky)
+        self.sql = sql
+
+    def fetchone(self):
+        return (date(2026, 12, 4), date(2026, 12, 4))
+
+    def fetchall(self):
+        # Enough for the engine to reach every table: one authorised product, wheat mapped.
+        if 'FROM cue_producto_ropo WHERE' in self.sql:
+            return [('ES-00001', 'A', 'autorizado', None, None, True, date(2026, 12, 4))]
+        if 'FROM cue_cultivo_mapa' in self.sql:
+            return [('0102020100000000',)]
+        return []
+
+    def close(self):
+        pass
+
+
+class _Conn:
+    def __init__(self, fail_on):
+        self.fail_on = fail_on
+
+    def cursor(self):
+        return _Cursor(self.fail_on)
+
+    def close(self):
+        pass
+
+
+def test_no_registry_number_needs_no_database(monkeypatch):
+    monkeypatch.setattr(engine, '_get_pg_conn', lambda: pytest.fail('no read expected'))
+    assert assess(numero_registro=' ')['causa'] == 'sin_numero_registro'
+
+
+def test_a_connection_failure_is_never_a_verdict(monkeypatch):
+    def down():
+        raise RuntimeError('connection refused')
+    monkeypatch.setattr(engine, '_get_pg_conn', down)
     with pytest.raises(engine.RulesUnavailable):
         assess()
 
 
-def test_validate_endpoint_keeps_failing_closed_on_a_read_error(db):
-    db['fail'] = True
+@pytest.mark.parametrize('table', ['cue_catalogo_carga', 'cue_producto_ropo ', 'cue_producto_ropo_uso'])
+def test_a_read_failure_on_any_table_is_never_a_verdict(monkeypatch, table):
+    monkeypatch.setattr(engine, '_get_pg_conn', lambda: _Conn(table))
+    with pytest.raises(engine.RulesUnavailable):
+        assess()
+
+
+def test_the_precheck_fails_closed_when_the_catalogue_is_unreadable(monkeypatch):
+    def down():
+        raise RuntimeError('connection refused')
+    monkeypatch.setattr(engine, '_get_pg_conn', down)
     r = engine.validate_tratamiento('ES-00001', 1.5, 'TRZAX', 'Oidio', DAY)
     assert r['valid'] is False and r['errors'][0]['rule'] == 'maestros_no_disponibles'
 
 
-def test_dose_in_another_unit_is_not_judged_by_numbers(db):
-    # 2 kg/ha against a 500 g/ha maximum would pass a raw number comparison.
-    db['dose'] = (500.0, 'g/ha', 'Producto A')
-    r = assess(dosis=2.0, unidad_dosis='kg/ha')
-    assert (r['estado'], r['causa']) == ('no_validado', 'unidad_no_comparable')
+@pytest.mark.parametrize('text,expected', [
+    ('60', ('dias', 60)), (' 7 ', ('dias', 7)), ('NO PROCEDE', ('no_aplica', None)), ('np', ('no_aplica', None)),
+    ('N.P.', ('no_aplica', None)), ('NA', ('otro', None)), ('-', ('otro', None)), ('', ('otro', None)),
+    (None, ('otro', None)), ('7 DÍAS', ('otro', None)), ('10 (AIRE LIBRE) 3 (INVERNADERO)', ('otro', None)),
+    ('HASTA BBCH 69', ('otro', None)),
+])
+def test_safety_interval_texts(text, expected):
+    assert engine._plazo(text) == expected
 
 
-def test_same_unit_in_another_spelling_is_comparable(db):
-    db['dose'] = (2.0, 'l / HA', 'Producto A')
-    assert assess(dosis=1.5, unidad_dosis='L/ha')['estado'] == 'valido'
-    assert assess(dosis=3.0, unidad_dosis='L/ha')['estado'] == 'no_valido'
+@pytest.mark.parametrize('lo,hi,expected', [
+    (1.0, 2.0, [Decimal('2.0')]), (1.25, 0.0, [Decimal('1.25')]), (None, 2.0, [Decimal('2.0')]),
+    (3.0, 2.0, [Decimal('2.0'), Decimal('3.0')]), (0.0, 0.0, None), (None, None, None),
+])
+def test_candidate_maxima_of_a_use_row(lo, hi, expected):
+    assert engine._maxima({'dosis_minima': lo, 'dosis_maxima': hi}) == expected
 
 
-def test_other_rule_failures_still_count_with_an_incomparable_unit(db):
-    db['dose'] = (500.0, 'g/ha', 'Producto A')
-    db['uses'] = (['ZEAMX'], ['Oidio'], 'Producto A')
-    r = assess(dosis=2.0, unidad_dosis='kg/ha')
-    assert r['estado'] == 'no_valido' and [m['rule'] for m in r['motivos']] == ['producto_autorizado_cultivo']
+def test_crop_tree_by_code_prefix():
+    group, wheat, garlic = '0102020000000000', '0102020100000000', '0103010201000000'
+    assert engine._covers(group, wheat) and engine._covers(wheat, wheat)
+    assert not engine._covers(wheat, group) and not engine._covers(group, garlic)
+
+
+def test_add_months_keeps_the_end_of_month():
+    assert engine._add_months(date(2024, 2, 29), 12) == date(2025, 2, 28)
+    assert engine._add_months(date(2025, 12, 4), 12) == date(2026, 12, 4)

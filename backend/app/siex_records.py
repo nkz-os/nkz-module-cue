@@ -14,6 +14,7 @@ Contract (internal docs, approved 2026-12-01):
 
 import logging
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -35,6 +36,7 @@ from .orion_client import (
     create_entity,
     delete_attr,
     get_entity_by_uri,
+    query_all,
     remove_entity,
 )
 
@@ -187,31 +189,29 @@ def _legal_copy(tenant: str, op: dict, applicator: Optional[dict], version: int,
     return copy
 
 
-def assess(copy: dict) -> dict:
-    """Legal verdict of a recorded treatment, from its legal copy only (never re-reads the operation).
+def assess(copy: dict, fecha_cosecha: Optional[date] = None, fecha_registro: Optional[date] = None) -> dict:
+    """Legal verdict of a recorded treatment, from its legal copy (never re-reads the operation).
 
-    The crop may be named in the catalogue by its EPPO code or by its name (open until PND-579):
-    the first name that makes the treatment valid wins; otherwise the verdict of the first.
+    The crop goes to the catalogue as its EPPO code and its name: the engine maps the code first.
+    ``fecha_cosecha``: the first harvest of the parcel after the treatment, when one is recorded.
+    ``fecha_registro``: when the record was made (the 30-day window), today by default.
     """
     try:
         applied_on = date.fromisoformat(copy['dia'])
     except (TypeError, ValueError):
         raise RecordError(422, 'operation_date_missing')
     try:
-        verdicts = []
-        for crop in legal_copy.crop_candidates(copy) or ['']:
-            verdict = assess_tratamiento(
-                numero_registro=copy.get('numero_registro') or '',
-                dosis=copy['dosis'] if copy.get('dosis') is not None else 0.0,
-                unidad_dosis=copy.get('unidad_dosis'),
-                cultivo=crop,
-                plaga=copy.get('plaga') or '',
-                fecha_aplicacion=applied_on,
-            )
-            if verdict['estado'] == 'valido':
-                return verdict
-            verdicts.append(verdict)
-        return verdicts[0]
+        return assess_tratamiento(
+            numero_registro=copy.get('numero_registro') or '',
+            dosis=copy.get('dosis'),
+            unidad_dosis=copy.get('unidad_dosis'),
+            cultivo_eppo=copy.get('cultivo_eppo'),
+            cultivo_nombre=copy.get('cultivo_nombre'),
+            plaga=copy.get('plaga') or '',
+            fecha_aplicacion=applied_on,
+            fecha_cosecha=fecha_cosecha,
+            fecha_registro=fecha_registro,
+        )
     except RulesUnavailable:
         logger.exception('product masters unavailable: record not written')
         raise RecordError(503, 'rules_unavailable')
@@ -365,7 +365,7 @@ def _save_version(cur, row: dict, motivo: str) -> None:
 def _verdict_columns(verdict: Optional[dict]) -> tuple:
     if verdict is None:
         return None, None, None
-    detail = {k: verdict.get(k) for k in ('causa', 'motivos', 'avisos')}
+    detail = {k: verdict.get(k) for k in ('causa', 'motivos', 'avisos', 'version_catalogo')}
     return verdict['estado'], psycopg2.extras.Json(detail), datetime.now(timezone.utc)
 
 
@@ -439,7 +439,8 @@ def register(tenant: str, record_type: str, body: dict) -> tuple[int, dict]:
                     legal = _legal_copy(tenant, op, _applicator(cur, tenant, aplicador_id),
                                         version=(row['version'] + 1) if row else 1,
                                         land_situation=previous.get('situacion_tierra'))
-                    verdict = assess(legal)
+                    # Same inputs as revalidate: a treatment recorded after its harvest is judged on it.
+                    verdict = assess(legal, fecha_cosecha=_first_harvest(_harvests_by_parcel(tenant), legal))
                 attrs = BUILDERS[record_type](op, legal)
                 estado_v, detalle_v, validado_en = _verdict_columns(verdict)
 
@@ -529,38 +530,108 @@ def complete_land_situation(tenant: str, entity_id: str, body: dict) -> tuple[in
         conn.close()
 
 
-def _catalogue_version(cur) -> Optional[str]:
-    cur.execute('SELECT max(updated_at) AS v, count(*) AS n FROM cue_producto_ropo')
-    r = cur.fetchone()
-    return f"{r['n']}@{r['v'].isoformat() if r['v'] else '-'}"
+def _ok_loads(cur) -> List[date]:
+    """MAPA dates of the catalogue loads that succeeded, oldest first."""
+    cur.execute("SELECT DISTINCT fecha_mapa AS f FROM cue_catalogo_carga WHERE resultado = 'ok' ORDER BY 1")
+    return [r['f'] for r in cur.fetchall()]
+
+
+def _covering_version(loads: List[date], day: Optional[str]) -> Optional[str]:
+    """The catalogue version that holds for a treatment day (None before the first load)."""
+    try:
+        d = date.fromisoformat(day or '')
+    except ValueError:
+        return None
+    versions = [f for f in loads if f <= d]
+    return versions[-1].isoformat() if versions else None
+
+
+HARVEST_TYPES = ('harvesting', 'haymaking', 'baling')  # the notebook's harvest block
+
+
+def _harvests_by_parcel(tenant: str) -> Dict[str, List[dict]]:
+    """Completed harvest operations of the tenant, by parcel (OrionReadError if the broker fails)."""
+    out: Dict[str, List[dict]] = {}
+    for op in query_all(OPERATION_TYPE, tenant, {'q': 'status=="completed"'}):
+        parcel = _operation_parcel(op)
+        if parcel and (_unwrap(op.get('operationType')) or '') in HARVEST_TYPES:
+            out.setdefault(parcel, []).append(op)
+    return out
+
+
+def _first_harvest(harvests: Dict[str, List[dict]], legal: dict) -> Optional[date]:
+    """First harvest day of the treated parcel on or after the treatment day, in the parcel's zone."""
+    try:
+        zone = ZoneInfo(legal['zona_horaria']) if legal.get('zona_horaria') else None
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = None
+    parcel = legal.get('parcela_id')
+    if not parcel:
+        return None
+    crop = legal.get('cultivo_ref')
+    days = []
+    for op in harvests.get(parcel, []):
+        harvested = legal_copy.relationship(op, 'hasAgriCrop', 'refAgriCrop')
+        if crop and harvested and harvested != crop:
+            continue  # another crop of the same parcel
+        day, _ = legal_copy.day_and_hour(op, zone)
+        if day and day >= (legal.get('dia') or ''):
+            days.append(day)
+    return date.fromisoformat(min(days)) if days else None
+
+
+# A valid verdict whose safety interval waits for a harvest: in days, or written as text
+# (with a harvest, text is `plazo_no_interpretable`).
+_PENDING_INTERVAL_RULES = ('plazo_seguridad_pendiente', 'plazo_seguridad_texto')
+
+
+def _pending_safety_interval(detail: dict) -> bool:
+    return any(isinstance(a, dict) and a.get('rule') in _PENDING_INTERVAL_RULES for a in detail.get('avisos') or [])
 
 
 def revalidate(tenant: str) -> tuple[int, dict]:
-    """Judge again the treatments not `valido` (after a catalogue load). Changes only the verdict.
+    """Judge again the treatments whose verdict may have changed (after a catalogue load or a harvest).
 
-    Reads only the stored legal copy, so the verdict always qualifies the recorded fact.
+    * not `valido`;
+    * `valido` judged against another catalogue version than the one that now holds for its day;
+    * `valido` with a pending safety interval whose parcel now has a harvest (owner decision 2026-12-07).
+    Reads only the stored legal copy and the parcel's completed harvests; changes only the verdict.
     """
     changed, kept, skipped = [], 0, 0
+    harvests: Optional[Dict[str, List[dict]]] = None
     conn = _conn()
     try:
         with conn:
             with conn.cursor() as cur:
-                catalogue = _catalogue_version(cur)
+                loads = _ok_loads(cur)
+                catalogue = loads[-1].isoformat() if loads else None
                 cur.execute(
-                    "SELECT urn, version, validacion_estado, validacion_detalle, campos_legales FROM cue_registro_siex "
-                    "WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' AND estado = 'vigente' "
-                    "AND validacion_estado IN ('no_valido', 'no_validado') ORDER BY urn FOR UPDATE",
+                    "SELECT urn, version, validacion_estado, validacion_detalle, campos_legales, created_at "
+                    "FROM cue_registro_siex WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' "
+                    "AND estado = 'vigente' AND validacion_estado IN ('no_valido', 'no_validado', 'valido') "
+                    "ORDER BY urn FOR UPDATE",
                     (tenant,),
                 )
                 for row in cur.fetchall():
                     legal = row['campos_legales']
+                    before = row['validacion_detalle'] or {}
                     if not legal or legal.get('version') != row['version']:
                         skipped += 1
                         continue
-                    verdict = assess(legal)
-                    before = row['validacion_detalle'] or {}
-                    if (verdict['estado'], verdict.get('causa'), verdict.get('motivos')) == \
-                            (row['validacion_estado'], before.get('causa'), before.get('motivos')):
+                    if harvests is None:
+                        harvests = _harvests_by_parcel(tenant)
+                    harvest = _first_harvest(harvests, legal)
+                    current = before.get('version_catalogo') and \
+                        before['version_catalogo'] == _covering_version(loads, legal.get('dia'))
+                    if row['validacion_estado'] == 'valido' and current and \
+                            not (harvest and _pending_safety_interval(before)):
+                        kept += 1
+                        continue
+                    created = row.get('created_at')
+                    verdict = assess(legal, fecha_cosecha=harvest,
+                                     fecha_registro=created.date() if created else None)
+                    if (verdict['estado'], *(verdict.get(k) for k in ('causa', 'motivos', 'avisos', 'version_catalogo'))) \
+                            == (row['validacion_estado'], *(before.get(k) for k in ('causa', 'motivos', 'avisos', 'version_catalogo'))):
                         kept += 1
                         continue
                     estado_v, detalle_v, validado_en = _verdict_columns(verdict)
@@ -571,7 +642,8 @@ def revalidate(tenant: str) -> tuple[int, dict]:
                     )
                     logger.info('siex record revalidated', extra={
                         'tenant': tenant, 'urn': row['urn'], 'version': row['version'],
-                        'antes': row['validacion_estado'], 'despues': estado_v, 'catalogo': catalogue})
+                        'antes': row['validacion_estado'], 'despues': estado_v, 'catalogo': catalogue,
+                        'cosecha': harvest.isoformat() if harvest else None})
                     changed.append({'id': row['urn'], 'antes': row['validacion_estado'], 'despues': estado_v})
     finally:
         conn.close()
@@ -748,6 +820,9 @@ EXPORT_COLUMNS = (
     'producto', 'numero_registro', 'dosis', 'unidad_dosis', 'superficie_tratada_ha', 'plaga',
     'aplicador_nombre', 'aplicador_carne_ropo', 'aplicador_declarado', 'equipo_roma', 'eficacia',
     'observaciones', 'faltan',
+    # Appended (2026-12): what the rules did not judge, and the first harvest day the safety
+    # interval allows while no harvest is recorded.
+    'validacion_avisos', 'cosecha_no_antes_de',
 )
 
 
@@ -769,6 +844,9 @@ def _export_row(r: dict) -> dict:
         'validacion_causa': detail.get('causa'), 'parcela_id': _snap(snap, 'hasAgriParcel'),
         # Rule ids only (stable, translatable); the long messages stay in the ledger.
         'validacion_motivos': [m.get('rule') for m in detail.get('motivos') or [] if isinstance(m, dict)] or None,
+        'validacion_avisos': [a.get('rule') for a in detail.get('avisos') or [] if isinstance(a, dict)] or None,
+        'cosecha_no_antes_de': next((a.get('cosecha_no_antes_de') for a in detail.get('avisos') or []
+                                     if isinstance(a, dict) and a.get('rule') == 'plazo_seguridad_pendiente'), None),
     })
     if not legal:
         # Written by a cue without the legal copy: only what the broker record held.

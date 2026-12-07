@@ -29,10 +29,20 @@ export interface RegistroRow {
   superficie_tratada_ha: number | string | null;
   plaga: string | null;
   faltan: string[] | null;
+  /** Absent from older backends. */
+  validacion_avisos?: string[] | null;
+  /** First harvest day the safety interval allows, while no harvest is recorded. */
+  cosecha_no_antes_de?: string | null;
 }
 
 export const LAND_SITUATION_MAX = 200;
-const KNOWN_CAUSES = ['catalogo_vacio', 'sin_cultivo', 'sin_numero_registro', 'unidad_no_comparable'];
+export const KNOWN_CAUSES = [
+  'catalogo_vacio', 'sin_cultivo', 'sin_numero_registro', 'unidad_no_comparable', 'catalogo_posterior',
+  'registro_no_encontrado', 'periodo_gracia_uso', 'fecha_limite_venta_ausente', 'producto_suspendido',
+  'estado_desconocido', 'usos_no_cargados', 'cultivo_no_mapeado', 'cultivo_ambiguo', 'sin_plaga',
+  'plaga_no_mapeada', 'sin_dosis', 'dosis_maxima_desconocida', 'uso_ambiguo', 'plazo_no_interpretable',
+  'cosecha_mismo_dia',
+];
 const KNOWN_RULES = ['producto_autorizado', 'producto_autorizado_cultivo', 'dosis_legal', 'plazo_seguridad'];
 const KNOWN_MISSING = ['numero_registro', 'dosis', 'superficie_tratada_ha', 'cultivo_o_situacion'];
 const KNOWN_ERRORS = [
