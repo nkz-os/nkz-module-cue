@@ -523,16 +523,27 @@ def complete_land_situation(tenant: str, entity_id: str, body: dict) -> tuple[in
         conn.close()
 
 
-def _catalogue_version(cur) -> Optional[str]:
-    """MAPA date of the last catalogue load that succeeded (None: no catalogue)."""
-    cur.execute("SELECT max(fecha_mapa) AS v FROM cue_catalogo_carga WHERE resultado = 'ok'")
-    r = cur.fetchone()
-    return r['v'].isoformat() if r and r['v'] else None
+def _ok_loads(cur) -> List[date]:
+    """MAPA dates of the catalogue loads that succeeded, oldest first."""
+    cur.execute("SELECT DISTINCT fecha_mapa AS f FROM cue_catalogo_carga WHERE resultado = 'ok' ORDER BY 1")
+    return [r['f'] for r in cur.fetchall()]
+
+
+def _covering_version(loads: List[date], day: Optional[str]) -> Optional[str]:
+    """The catalogue version that holds for a treatment day (None before the first load)."""
+    try:
+        d = date.fromisoformat(day or '')
+    except ValueError:
+        return None
+    versions = [f for f in loads if f <= d]
+    return versions[-1].isoformat() if versions else None
 
 
 def revalidate(tenant: str) -> tuple[int, dict]:
-    """Judge again the treatments not `valido` (after a catalogue load). Changes only the verdict.
+    """Judge again, after a catalogue load, the treatments whose verdict may have changed. Changes only the verdict.
 
+    Those not `valido`, and the `valido` ones judged against another catalogue version than the one that
+    now holds for their day (a load dated on or before the treatment arrived after it was judged).
     Reads only the stored legal copy, so the verdict always qualifies the recorded fact.
     """
     changed, kept, skipped = [], 0, 0
@@ -540,22 +551,28 @@ def revalidate(tenant: str) -> tuple[int, dict]:
     try:
         with conn:
             with conn.cursor() as cur:
-                catalogue = _catalogue_version(cur)
+                loads = _ok_loads(cur)
+                catalogue = loads[-1].isoformat() if loads else None
                 cur.execute(
                     "SELECT urn, version, validacion_estado, validacion_detalle, campos_legales FROM cue_registro_siex "
                     "WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' AND estado = 'vigente' "
-                    "AND validacion_estado IN ('no_valido', 'no_validado') ORDER BY urn FOR UPDATE",
+                    "AND validacion_estado IN ('no_valido', 'no_validado', 'valido') ORDER BY urn FOR UPDATE",
                     (tenant,),
                 )
                 for row in cur.fetchall():
                     legal = row['campos_legales']
+                    before = row['validacion_detalle'] or {}
+                    if row['validacion_estado'] == 'valido' and before.get('version_catalogo') and \
+                            before['version_catalogo'] == _covering_version(loads, (legal or {}).get('dia')):
+                        kept += 1
+                        continue
                     if not legal or legal.get('version') != row['version']:
                         skipped += 1
                         continue
                     verdict = assess(legal)
-                    before = row['validacion_detalle'] or {}
                     if (verdict['estado'], verdict.get('causa'), verdict.get('motivos')) == \
-                            (row['validacion_estado'], before.get('causa'), before.get('motivos')):
+                            (row['validacion_estado'], before.get('causa'), before.get('motivos')) and \
+                            verdict.get('version_catalogo') == before.get('version_catalogo'):
                         kept += 1
                         continue
                     estado_v, detalle_v, validado_en = _verdict_columns(verdict)

@@ -464,10 +464,11 @@ class TestReviewFixes:
                 if sql.startswith('UPDATE'):
                     updates.append(args)
                 self.sql = sql
-            def fetchone(self):
-                import datetime
-                return {'v': datetime.datetime(2026, 12, 1), 'n': 10}
-            def fetchall(self): return rows
+            def fetchall(self):
+                if 'cue_catalogo_carga' in self.sql:
+                    import datetime
+                    return [{'f': datetime.date(2026, 12, 1)}]
+                return rows
 
         class Conn:
             def __enter__(self): return self

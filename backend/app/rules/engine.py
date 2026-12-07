@@ -111,7 +111,8 @@ _PLAZO_NO_APLICA = frozenset({'NO PROCEDE', 'NP', 'N.P.'})
 _PLAZO_DIAS = re.compile(r'^(\d{1,4})$')
 _EPPO = re.compile(r'^[0-9A-Z]{5,6}$')
 # Months a cancelled product may still be used after its sale limit (Reg. (CE) 1107/2009 art. 46).
-# ASSUMPTION: 12 months after FechaLimiteVenta; confirmed with the owner as part of the frozen contract.
+# ASSUMPTION: 12 months after FechaLimiteVenta (art. 46 allows at most 18 months from the withdrawal
+# for sale and use together); pending confirmation.
 GRACIA_USO_MESES = 12
 
 _PRODUCT_SQL = (
@@ -405,6 +406,11 @@ def _judge(cur, req: _Request, at: Optional[date]) -> dict:
             'rule': 'producto_autorizado_cultivo', 'codigos_cultivo': codes,
             'message': f'"{nombre}" no tiene ningún uso autorizado para ese cultivo ni para sus grupos'}],
             version=version)
+    # One EPPO code (or name) may name several MAPA crops. A group above another mapped crop adds
+    # nothing; siblings (e.g. a crop and its forage form) must all be covered, or the use is unproven.
+    leaves = [c for c in codes if not any(o != c and _covers(c, o) for o in codes)]
+    if not all(any(_covers(u['codigo_cultivo'], c) for u in uses) for c in leaves):
+        return _verdict('no_validado', 'cultivo_ambiguo', version=version)
     if not (req.plaga or '').strip():
         maxima = sorted({f"{_num(m)} {u['unidad_dosis'] or ''}".strip()
                          for u in applicable for m in (_maxima(u) or [])})

@@ -294,9 +294,9 @@ def _empty_catalogue():
     admin.close()
 
 
-def _load_catalogue(usos):
+def _load_catalogue(usos, fecha='2026-01-01T00:00:00'):
     """A MAPA catalogue dated before the operations (2026-05-01), with ES-00001 and these uses."""
-    raw = exports('2026-01-01T00:00:00', cex=[cex_product('ES-00001', 'PRODUCTO A', usos)],
+    raw = exports(fecha, cex=[cex_product('ES-00001', 'PRODUCTO A', usos)],
                   registry=[registry_product('ES-00001', 'PRODUCTO A')])
     conn = psycopg2.connect(PG)
     try:
@@ -445,6 +445,26 @@ def test_revalidate_after_a_catalogue_load_changes_only_the_verdict(monkeypatch)
     row = db('SELECT validacion_estado, version FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]
     assert (row['validacion_estado'], row['version']) == ('valido', 1)
     assert db('SELECT count(*) AS n FROM cue_registro_siex_version WHERE urn = %s', (body['id'],))[0]['n'] == 0
+
+
+@needs_admin
+def test_a_valid_verdict_is_judged_again_when_a_load_dated_before_the_treatment_arrives(monkeypatch):
+    monkeypatch.setattr(sr, 'assess_tratamiento', REAL_ASSESS)
+    _empty_catalogue()
+    _load_catalogue([uso(agente='Oidio', dmin=1.0, dmax=2.0, unidad='l/ha', plazo='NP')])
+    op = make_op(crop=make_crop(), treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert body['validacion_estado'] == 'valido'
+    # Control: with no newer load, a valid verdict is left alone.
+    _, out = sr.revalidate(TENANT)
+    assert body['id'] not in [c['id'] for c in out['cambiados']]
+    # A later export dated before the treatment (2026-05-01) withdraws the wheat use.
+    _load_catalogue([uso('0103010201000000', 'Ajo', agente='Oidio', dmin=1.0, dmax=2.0, unidad='l/ha',
+                         plazo='NP')], fecha='2026-04-01T00:00:00')
+    _, out = sr.revalidate(TENANT)
+    assert {'id': body['id'], 'antes': 'valido', 'despues': 'no_valido'} in out['cambiados']
+    row = db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]
+    assert row['validacion_detalle']['version_catalogo'] == '2026-04-01'
 
 
 def test_only_valid_complete_treatments_can_be_sent():

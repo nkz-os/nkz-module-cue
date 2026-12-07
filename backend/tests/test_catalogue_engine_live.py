@@ -13,8 +13,8 @@ import pytest
 
 from app.etl import mapa_catalog as mc
 from app.rules import engine
-from tests.mapa_fixtures import (GARLIC, SMALL, WHEAT, WINTER_CEREALS, cex_product, exports, registry_product,
-                                 uso)
+from tests.mapa_fixtures import (CROPS, GARLIC, SMALL, WHEAT, WINTER_CEREALS, cex_product, exports,
+                                 registry_product, uso)
 
 PG = os.getenv('CUE_TEST_POSTGRES_URL')
 ADMIN = os.getenv('CUE_TEST_POSTGRES_ADMIN_URL')
@@ -34,10 +34,22 @@ def catalogue(monkeypatch):
     monkeypatch.setattr(engine, '_get_pg_conn', lambda: psycopg2.connect(PG))
 
 
-def load(fecha=V1, cex=None, registry=None, **kw):
+SOFT_WHEAT = '0102020101000000'    # below wheat, same EPPO code (species + group in the MAPA list)
+LUPIN, LUPIN_FORAGE = '0102030100000000', '0102030200000000'  # siblings sharing an EPPO code
+CROPS_PLUS = CROPS + [
+    {'NombreComun': 'Trigo blando', 'NombreLatin': 'Triticum aestivum', 'TipoCultivo': 'Vegetal',
+     'CodigoEppo': 'TRZAX', 'CodigoCultivo': SOFT_WHEAT},
+    {'NombreComun': 'Altramuz', 'NombreLatin': 'Lupinus albus', 'TipoCultivo': 'Vegetal',
+     'CodigoEppo': 'LUPAL', 'CodigoCultivo': LUPIN},
+    {'NombreComun': 'Altramuz forrajero', 'NombreLatin': 'Lupinus albus', 'TipoCultivo': 'Vegetal',
+     'CodigoEppo': 'LUPAL', 'CodigoCultivo': LUPIN_FORAGE},
+]
+
+
+def load(fecha=V1, cex=None, registry=None, crops=None, **kw):
     conn = psycopg2.connect(PG)
     try:
-        return mc.load(conn, mc.parse(exports(fecha, cex=cex, registry=registry), **SMALL), **kw)
+        return mc.load(conn, mc.parse(exports(fecha, cex=cex, registry=registry, crops=crops), **SMALL), **kw)
     finally:
         conn.close()
 
@@ -184,6 +196,28 @@ def test_uses_only_on_a_more_specific_crop_are_ambiguous():
     load()
     v = judge(eppo='NNNGS')  # the cereal group; product A is authorised on wheat only
     assert state(v) == ('no_validado', 'cultivo_ambiguo')
+
+
+def test_an_eppo_code_on_a_crop_and_its_group_is_judged_on_the_crop():
+    load(crops=CROPS_PLUS)  # TRZAX names wheat and soft wheat; product A has a use on wheat
+    assert judge()['estado'] == 'valido'
+
+
+def test_an_eppo_code_on_sibling_crops_needs_a_use_on_each():
+    one = one_product([uso(LUPIN_FORAGE, 'Altramuz forrajero')])
+    load(crops=CROPS_PLUS, **one)
+    assert state(judge(eppo='LUPAL')) == ('no_validado', 'cultivo_ambiguo')
+    both = one_product([uso(LUPIN, 'Altramuz'), uso(LUPIN_FORAGE, 'Altramuz forrajero')])
+    load(V2, crops=CROPS_PLUS, max_drop=0.9, **both)
+    assert judge(eppo='LUPAL', day=date(2026, 12, 12))['estado'] == 'valido'  # control: both covered
+
+
+def test_rows_on_the_crop_and_on_its_group_share_one_dose_pool():
+    rows = [uso(WHEAT, 'Trigo', dmin=1.0, dmax=2.0), uso(WINTER_CEREALS, 'Cereales', dmin=1.0, dmax=3.0)]
+    load(**one_product(rows))
+    assert judge(dosis=2.0)['estado'] == 'valido'
+    assert state(judge(dosis=2.5)) == ('no_validado', 'uso_ambiguo')
+    assert judge(dosis=3.5)['estado'] == 'no_valido'
 
 
 # --- pest -------------------------------------------------------------------------------------
