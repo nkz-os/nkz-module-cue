@@ -36,6 +36,7 @@ def catalogue(monkeypatch):
 
 SOFT_WHEAT = '0102020101000000'    # below wheat, same EPPO code (species + group in the MAPA list)
 LUPIN, LUPIN_FORAGE = '0102030100000000', '0102030200000000'  # siblings sharing an EPPO code
+WHEAT_GRAIN = '0213010000000000'  # the harvested product, same EPPO code as the growing crop
 CROPS_PLUS = CROPS + [
     {'NombreComun': 'Trigo blando', 'NombreLatin': 'Triticum aestivum', 'TipoCultivo': 'Vegetal',
      'CodigoEppo': 'TRZAX', 'CodigoCultivo': SOFT_WHEAT},
@@ -43,6 +44,8 @@ CROPS_PLUS = CROPS + [
      'CodigoEppo': 'LUPAL', 'CodigoCultivo': LUPIN},
     {'NombreComun': 'Altramuz forrajero', 'NombreLatin': 'Lupinus albus', 'TipoCultivo': 'Vegetal',
      'CodigoEppo': 'LUPAL', 'CodigoCultivo': LUPIN_FORAGE},
+    {'NombreComun': 'Granos de trigo', 'NombreLatin': None, 'TipoCultivo': 'Producto  ',
+     'CodigoEppo': 'TRZAX', 'CodigoCultivo': WHEAT_GRAIN},
 ]
 
 
@@ -201,6 +204,15 @@ def test_uses_only_on_a_more_specific_crop_are_ambiguous():
 def test_an_eppo_code_on_a_crop_and_its_group_is_judged_on_the_crop():
     load(crops=CROPS_PLUS)  # TRZAX names wheat and soft wheat; product A has a use on wheat
     assert judge()['estado'] == 'valido'
+
+
+def test_a_treatment_is_on_the_growing_crop_not_on_the_harvested_product():
+    load(crops=CROPS_PLUS)  # TRZAX also names the stored grain, on which product A has no use
+    assert judge()['estado'] == 'valido'
+    post = one_product([uso(WHEAT_GRAIN, 'Granos de trigo')])  # a post-harvest use only
+    load(V2, crops=CROPS_PLUS, max_drop=0.9, **post)
+    v = judge(day=date(2026, 12, 12))
+    assert v['estado'] == 'no_valido' and rules(v['motivos']) == ['producto_autorizado_cultivo']
 
 
 def test_an_eppo_code_on_sibling_crops_needs_a_use_on_each():

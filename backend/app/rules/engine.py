@@ -231,18 +231,23 @@ def _uses(cur, numero: str, at: Optional[date]) -> list[dict]:
 
 
 def _crop_codes(cur, eppo: Optional[str], nombre: Optional[str]) -> list[str]:
-    """MAPA crop codes of the treated crop: by EPPO code first, by name only without an EPPO match."""
+    """MAPA crop codes of the treated crop: by EPPO code first, by name only without an EPPO match.
+
+    The MAPA lists one species as a growing crop (tipo Vegetal) and as a harvested product (Producto):
+    ASSUMPTION: a treatment recorded on a parcel is on the growing crop, so when a Vegetal crop
+    matches, only the Vegetal ones count.
+    """
+    found: list[tuple[str, str]] = []
     code = (eppo or '').strip().upper()
     if _EPPO.match(code):
-        cur.execute('SELECT codigo_cultivo FROM cue_cultivo_mapa WHERE %s = ANY(eppo) ORDER BY 1', (code,))
-        found = [r[0] for r in cur.fetchall()]
-        if found:
-            return found
-    if (nombre or '').strip():
-        cur.execute('SELECT codigo_cultivo, nombre FROM cue_cultivo_mapa ORDER BY 1')
+        cur.execute('SELECT codigo_cultivo, tipo FROM cue_cultivo_mapa WHERE %s = ANY(eppo) ORDER BY 1', (code,))
+        found = cur.fetchall()
+    if not found and (nombre or '').strip():
+        cur.execute('SELECT codigo_cultivo, tipo, nombre FROM cue_cultivo_mapa ORDER BY 1')
         wanted = _fold(nombre)
-        return [c for c, n in cur.fetchall() if _fold(n) == wanted]
-    return []
+        found = [(c, t) for c, t, n in cur.fetchall() if _fold(n) == wanted]
+    growing = [c for c, t in found if _fold(t) == 'vegetal']
+    return growing or [c for c, _ in found]
 
 
 def _maxima(use: dict) -> Optional[list[Decimal]]:
