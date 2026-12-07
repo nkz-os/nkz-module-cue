@@ -26,7 +26,7 @@ from .orion_client import (
     ACTIVE_Q, OrionReadError, SourceReadError, query_all,
 )
 from .orion_sync import process_notification
-from . import siex_records
+from . import catalogo, siex_records
 from .serializers.siex_serializer import (
     serialize_explotacion_to_xml,
     validate_against_xsd,
@@ -1243,73 +1243,101 @@ def record_state(urn):
 # =========================================================================
 
 
+def _int_arg(name: str, default: int) -> int:
+    raw = request.args.get(name)
+    if raw in (None, ''):
+        return default
+    value = int(raw)  # ValueError -> 400 in the caller
+    if value < 1:
+        raise ValueError(name)
+    return value
+
+
 @cue_bp.route('/productos-ropo', methods=['GET'])
 @require_auth
 def list_productos_ropo():
-    """List/search ROPO products with SCD Type 2 temporal validity."""
-    tenant = get_current_tenant()
+    """Phytosanitary products of the MAPA catalogue (open versions).
+
+    ?q= (or ?nombre=) name, active substance or registry number; ?cultivo= crop name and/or
+    ?cultivo_eppo= EPPO code (uses on its crop groups count); ?estado= (default autorizado);
+    ?page= and ?limit= (at most 200); ?ambiguos=true adds products the crop rules cannot judge on
+    that crop (cobertura=ambigua). Always a list.
+    """
     try:
-        conn = get_pg_conn()
-        cur = conn.cursor()
-
-        query = request.args.get('q')
-        cultivo = request.args.get('cultivo')
-        estado = request.args.get('estado', 'autorizado')
-
-        sql = """
-            SELECT numero_registro, nombre_comercial, ingrediente_activo,
-                   tipo, estado, cultivos_autorizados, plagas_autorizadas,
-                   dosis_maxima, unidad_dosis, plazo_seguridad_dias,
-                   fecha_inicio_validez, fecha_fin_validez
-            FROM cue_producto_ropo
-            WHERE estado = %s AND fecha_fin_validez IS NULL
-        """
-        params = [estado]
-
-        if query:
-            sql += (" AND (nombre_comercial ILIKE %s OR ingrediente_activo ILIKE %s "
-                    "OR numero_registro ILIKE %s)")
-            params.extend([f'%{query}%', f'%{query}%', f'%{query}%'])
-
-        if cultivo:
-            sql += (" AND EXISTS (SELECT 1 FROM unnest(cultivos_autorizados) c "
-                    "WHERE lower(unaccent(c)) = lower(unaccent(%s)))")
-            params.append(cultivo)
-
-        sql += " ORDER BY nombre_comercial LIMIT 200"
-
-        cur.execute(sql, params)
-        rows = cur.fetchall()
-        cur.close()
-        conn.close()
-        return jsonify([dict(r) for r in rows]), 200
-    except Exception as e:
-        logger.error(f"Error querying ROPO products: {e}")
-        return jsonify({'error': 'Error al consultar productos ROPO'}), 500
+        page, limit = _int_arg('page', 1), _int_arg('limit', catalogo.MAX_LIMIT)
+    except ValueError:
+        return jsonify({'error': 'page_or_limit_invalid'}), 400
+    try:
+        rows = catalogo.list_products(
+            q=request.args.get('q') or request.args.get('nombre'),
+            cultivo=request.args.get('cultivo'),
+            cultivo_eppo=request.args.get('cultivo_eppo'),
+            # Empty means the default: readers take every listed row as authorised.
+            estado=(request.args.get('estado') or '').strip() or 'autorizado',
+            page=page, limit=limit,
+            ambiguos=request.args.get('ambiguos', '').lower() in ('1', 'true'),
+        )
+    except Exception:
+        logger.exception('phytosanitary catalogue unreadable')
+        return jsonify({'error': 'catalogo_no_disponible'}), 503
+    return jsonify(rows), 200
 
 
 @cue_bp.route('/productos-ropo/<numero_registro>', methods=['GET'])
 @require_auth
 def get_producto_ropo(numero_registro):
-    """Get a specific ROPO product by registration number."""
+    """One product of the MAPA catalogue with its authorised uses (the registry number is normalised)."""
     try:
-        conn = get_pg_conn()
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT * FROM cue_producto_ropo "
-            "WHERE numero_registro = %s AND fecha_fin_validez IS NULL "
-            "ORDER BY fecha_inicio_validez DESC LIMIT 1",
-            (numero_registro,)
-        )
-        row = cur.fetchone()
-        cur.close()
-        conn.close()
-        if row:
-            return jsonify(dict(row)), 200
+        product = catalogo.product_detail(numero_registro)
+    except Exception:
+        logger.exception('phytosanitary catalogue unreadable')
+        return jsonify({'error': 'catalogo_no_disponible'}), 503
+    if product is None:
         return jsonify({'error': 'Producto ROPO no encontrado'}), 404
-    except Exception as e:
-        logger.error(f"Error getting ROPO product: {e}")
-        return jsonify({'error': 'Error al consultar producto ROPO'}), 500
+    return jsonify(product), 200
+
+
+@cue_bp.route('/catalogo/evaluar', methods=['GET'])
+@require_auth
+def evaluate_against_catalogue():
+    """Informative verdict of a planned or recorded treatment: the same engine as the record, nothing stored.
+
+    ?numero_registro= (required), ?cultivo_eppo=, ?cultivo= (name), ?plaga=, ?dosis=, ?unidad=,
+    ?fecha= (default today), ?fecha_cosecha=.
+    """
+    from .rules.engine import RulesUnavailable, assess_tratamiento
+    args = request.args
+    if not (args.get('numero_registro') or '').strip():
+        return jsonify({'error': 'numero_registro_required'}), 400
+    try:
+        fecha = date.fromisoformat(args['fecha']) if args.get('fecha') else date.today()
+        cosecha = date.fromisoformat(args['fecha_cosecha']) if args.get('fecha_cosecha') else None
+    except ValueError:
+        return jsonify({'error': 'fecha_invalid'}), 400
+    if cosecha is not None and cosecha < fecha:
+        return jsonify({'error': 'fecha_cosecha_before_fecha'}), 400
+    try:
+        verdict = assess_tratamiento(
+            numero_registro=args['numero_registro'], dosis=args.get('dosis'),
+            cultivo_eppo=args.get('cultivo_eppo'), cultivo_nombre=args.get('cultivo'),
+            plaga=args.get('plaga'), fecha_aplicacion=fecha, fecha_cosecha=cosecha,
+            fecha_registro=fecha, unidad_dosis=args.get('unidad'),
+        )
+    except RulesUnavailable:
+        logger.exception('phytosanitary catalogue unreadable')
+        return jsonify({'error': 'catalogo_no_disponible'}), 503
+    return jsonify({**verdict, 'fuente': catalogo.FUENTE}), 200
+
+
+@cue_bp.route('/catalogo/estado', methods=['GET'])
+@require_auth
+def catalogue_state():
+    """MAPA date of the loaded catalogue, last load attempt and counts (for the «Fuente: MAPA» line)."""
+    try:
+        return jsonify(catalogo.state()), 200
+    except Exception:
+        logger.exception('phytosanitary catalogue unreadable')
+        return jsonify({'error': 'catalogo_no_disponible'}), 503
 
 
 @cue_bp.route('/productos-fertilizantes', methods=['GET'])

@@ -108,7 +108,8 @@ def get_request_token():
 _TENANT_ID_RE = re.compile(r'^[A-Za-z0-9_-]{3,63}$')
 
 # Read-only GET routes the internal-service secret may call without a user JWT:
-# the national product catalogues consumed by field-operations and the agent, and
+# the national product catalogues consumed by field-operations and the agent (with the
+# informative verdict and state of the phytosanitary one), and
 # the state of one SIEX record (vigente | anulado), which field-operations reads
 # when the record its operation links to is gone. Tenant data (farms, notebooks,
 # submissions, SIEX payloads) is never reachable with the shared secret alone.
@@ -116,6 +117,8 @@ _INTERNAL_READ_PATTERNS = (
     re.compile(r'^/api/modules/cue/productos-ropo(/[^/]+)?$'),
     re.compile(r'^/api/modules/cue/productos-fertilizantes(/[^/]+)?$'),
     re.compile(r'^/api/modules/cue/registros/[^/]+/estado$'),
+    # The public MAPA catalogue: its state and the informative verdict (no tenant data).
+    re.compile(r'^/api/modules/cue/catalogo/(evaluar|estado)$'),
 )
 
 
