@@ -85,15 +85,13 @@ class TestAuthRequired:
         assert r.status_code == 401
 
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 
 class TestInternalAuth:
     def test_internal_secret_bypasses_jwt(self, client, monkeypatch):
         monkeypatch.setenv("INTERNAL_SERVICE_SECRET", "s3cr3t")
-        fake_conn = MagicMock()
-        fake_conn.cursor.return_value.fetchall.return_value = []
-        with patch("app.cue_api.get_pg_conn", return_value=fake_conn):
+        with patch("app.catalogo.list_products", return_value=[]):
             r = client.get(
                 "/api/modules/cue/productos-ropo?cultivo=trigo",
                 headers={"X-Internal-Service-Secret": "s3cr3t", "X-Tenant-ID": "acmefarm"},
@@ -125,24 +123,31 @@ class TestInternalAuth:
         assert reg.call_args[0][:2] == ("acmefarm", "AgriPhytosanitary")
 
 
-class TestCultivoMatch:
-    def test_cultivo_filter_is_accent_case_insensitive(self, client, monkeypatch):
+class TestCatalogueListArgs:
+    """The route passes the filters through; the listing itself is tested live (test_catalogue_api_live.py)."""
+
+    def test_nombre_is_an_alias_of_q_and_paging_is_passed(self, client, monkeypatch):
         monkeypatch.setenv("INTERNAL_SERVICE_SECRET", "s3cr3t")
-        captured = {}
-        fake_cur = MagicMock()
-        fake_cur.fetchall.return_value = []
-        def _exec(sql, params):
-            captured["sql"] = sql
-            captured["params"] = params
-        fake_cur.execute.side_effect = _exec
-        fake_conn = MagicMock()
-        fake_conn.cursor.return_value = fake_cur
-        with patch("app.cue_api.get_pg_conn", return_value=fake_conn):
+        with patch("app.catalogo.list_products", return_value=[]) as lp:
             r = client.get(
-                "/api/modules/cue/productos-ropo?cultivo=Ma%C3%ADz",
+                "/api/modules/cue/productos-ropo?nombre=Cobre&cultivo=Ma%C3%ADz&page=2&limit=50",
                 headers={"X-Internal-Service-Secret": "s3cr3t", "X-Tenant-ID": "acmefarm"},
             )
-        assert r.status_code == 200
-        assert "unnest(cultivos_autorizados)" in captured["sql"]
-        assert "unaccent" in captured["sql"]
-        assert "Maíz" in captured["params"]
+        assert r.status_code == 200 and r.get_json() == []
+        kw = lp.call_args.kwargs
+        assert (kw["q"], kw["cultivo"], kw["page"], kw["limit"], kw["estado"]) == ("Cobre", "Maíz", 2, 50, "autorizado")
+
+    @pytest.mark.parametrize("query", ["page=0", "limit=-1", "page=x"])
+    def test_bad_paging_is_400(self, client, monkeypatch, query):
+        monkeypatch.setenv("INTERNAL_SERVICE_SECRET", "s3cr3t")
+        with patch("app.catalogo.list_products") as lp:
+            r = client.get(f"/api/modules/cue/productos-ropo?{query}",
+                           headers={"X-Internal-Service-Secret": "s3cr3t", "X-Tenant-ID": "acmefarm"})
+        assert r.status_code == 400 and not lp.called
+
+    def test_unreadable_catalogue_is_503(self, client, monkeypatch):
+        monkeypatch.setenv("INTERNAL_SERVICE_SECRET", "s3cr3t")
+        with patch("app.catalogo.list_products", side_effect=RuntimeError("down")):
+            r = client.get("/api/modules/cue/productos-ropo",
+                           headers={"X-Internal-Service-Secret": "s3cr3t", "X-Tenant-ID": "acmefarm"})
+        assert r.status_code == 503

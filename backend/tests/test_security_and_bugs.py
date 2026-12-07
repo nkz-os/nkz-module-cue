@@ -6,7 +6,7 @@ import hmac
 import os
 import sys
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import jwt
 import pytest
@@ -372,16 +372,22 @@ class TestAuthBoundary:
 
     def test_internal_secret_reads_catalogue(self, client, monkeypatch):
         monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
-        fake_cur = MagicMock()
-        fake_cur.fetchone.return_value = None
-        fake_conn = MagicMock()
-        fake_conn.cursor.return_value = fake_cur
-        with patch('app.cue_api.get_pg_conn', return_value=fake_conn):
+        with patch('app.catalogo.product_detail', return_value=None):
             r = client.get(
                 '/api/modules/cue/productos-ropo/ES-00001',
                 headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'},
             )
         assert r.status_code == 404  # reached the route: product not found
+
+    def test_internal_secret_reads_the_catalogue_state_and_verdict(self, client, monkeypatch):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        h = {'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'}
+        with patch('app.catalogo.state', return_value={'version_catalogo': None}):
+            assert client.get('/api/modules/cue/catalogo/estado', headers=h).status_code == 200
+        with patch('app.rules.engine.assess_tratamiento', return_value={'estado': 'valido'}):
+            assert client.get('/api/modules/cue/catalogo/evaluar?numero_registro=ES-1', headers=h).status_code == 200
+        # Control: the secret never writes through these paths.
+        assert client.post('/api/modules/cue/catalogo/evaluar', headers=h).status_code in (403, 405)
 
     @pytest.mark.parametrize('tenant', ['', 'any-tenant"x', 'a"||tenantId=="b', 'ab'])
     def test_internal_secret_rejects_invalid_tenant(self, client, monkeypatch, tenant):

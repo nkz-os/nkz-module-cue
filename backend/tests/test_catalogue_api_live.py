@@ -1,0 +1,169 @@
+"""The catalogue routes against a real MAPA catalogue (migrations 001-011, loaded by the loader).
+
+Skipped unless CUE_TEST_POSTGRES_URL (module role) and CUE_TEST_POSTGRES_ADMIN_URL are set:
+local containers only, never a shared or production service.
+"""
+
+import os
+
+import psycopg2
+import pytest
+
+from app.cue_api import app
+from app.etl import mapa_catalog as mc
+from app.rules import engine
+from tests.mapa_fixtures import CROPS, GARLIC, SMALL, WHEAT, cex_product, exports, registry_product, uso
+
+PG = os.getenv('CUE_TEST_POSTGRES_URL')
+ADMIN = os.getenv('CUE_TEST_POSTGRES_ADMIN_URL')
+pytestmark = pytest.mark.skipif(not (PG and ADMIN), reason='live PostgreSQL not configured')
+
+H = {'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'}
+BASE = '/api/modules/cue'
+SOFT_WHEAT = '0102020101000000'
+
+
+@pytest.fixture(autouse=True)
+def live(monkeypatch):
+    admin = psycopg2.connect(ADMIN)
+    admin.autocommit = True
+    with admin.cursor() as cur:
+        cur.execute('TRUNCATE cue_producto_ropo, cue_producto_ropo_uso, cue_cultivo_mapa, cue_catalogo_carga')
+    admin.close()
+    monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+    monkeypatch.setattr(engine, '_get_pg_conn', lambda: psycopg2.connect(PG))
+
+
+@pytest.fixture
+def client():
+    app.config['TESTING'] = True
+    with app.test_client() as c:
+        yield c
+
+
+def load(**kw):
+    conn = psycopg2.connect(PG)
+    try:
+        mc.load(conn, mc.parse(exports(**kw), **SMALL))
+    finally:
+        conn.close()
+
+
+def get(client, path):
+    r = client.get(BASE + path, headers=H)
+    return r.status_code, r.get_json()
+
+
+def numbers(rows):
+    return [r['numero_registro'] for r in rows]
+
+
+def test_an_empty_catalogue_lists_nothing_and_says_so(client):
+    assert get(client, '/productos-ropo?cultivo=trigo') == (200, [])
+    status, body = get(client, '/catalogo/estado')
+    assert status == 200 and body['version_catalogo'] is None and body['conteos']['productos'] == 0
+
+
+def test_listing_by_crop_name_includes_uses_on_its_groups(client):
+    load()
+    status, rows = get(client, '/productos-ropo?cultivo=TRIGO')
+    assert status == 200 and numbers(rows) == ['ES-00001', '12345']  # A on wheat, B on the cereal group
+    assert {r['cobertura'] for r in rows} == {'cultivo'}
+    a = rows[0]
+    assert a['cultivos_autorizados'] == ['Ajo', 'Trigo'] and a['plagas_autorizadas'] == ['Caracoles']
+    assert a['version_catalogo'] == '2026-12-04' and a['usos_cargados'] is True
+    # Control: a crop the product has no use for.
+    assert numbers(get(client, '/productos-ropo?cultivo=Ajo')[1]) == ['ES-00001']
+
+
+def test_listing_by_eppo_and_an_unknown_crop(client):
+    load()
+    assert numbers(get(client, '/productos-ropo?cultivo_eppo=TRZAX')[1]) == ['ES-00001', '12345']
+    assert get(client, '/productos-ropo?cultivo=Maíz') == (200, [])
+
+
+def test_a_crop_more_general_than_the_uses_is_listed_as_ambiguous(client):
+    load()
+    rows = get(client, '/productos-ropo?cultivo_eppo=NNNGS&ambiguos=true')[1]  # the cereal group
+    assert {r['numero_registro']: r['cobertura'] for r in rows} == {'ES-00001': 'ambigua', '12345': 'cultivo'}
+    # By default only what the engine would judge on the crop: readers take every row as authorised.
+    assert numbers(get(client, '/productos-ropo?cultivo_eppo=NNNGS')[1]) == ['12345']
+
+
+def test_the_agent_query_shape_never_gets_an_ambiguous_product(client):
+    load()
+    # The agent asks crop + estado + q and reads any matching row as authorised.
+    assert get(client, '/productos-ropo?cultivo=cereales de invierno %2F primavera&estado=autorizado&q=producto a') == (200, [])
+    # Control: on the crop the use names, the same query finds it.
+    assert numbers(get(client, '/productos-ropo?cultivo=trigo&estado=autorizado&q=producto a')[1]) == ['ES-00001']
+
+
+def test_search_by_name_number_or_substance_with_the_old_parameter_name(client):
+    load()
+    assert numbers(get(client, '/productos-ropo?nombre=producto b')[1]) == ['12345']
+    assert numbers(get(client, '/productos-ropo?q=ES 00001')[1]) == ['ES-00001']
+    assert numbers(get(client, '/productos-ropo?q=sustancia x')[1]) == ['ES-00001', '12345']
+
+
+def test_state_filter_and_paging(client):
+    load()
+    assert numbers(get(client, '/productos-ropo?estado=cancelado')[1]) == ['11111']
+    assert '11111' not in numbers(get(client, '/productos-ropo?estado=')[1])  # empty is the default
+    assert numbers(get(client, '/productos-ropo?limit=1')[1]) == ['ES-00001']
+    assert numbers(get(client, '/productos-ropo?limit=1&page=2')[1]) == ['12345']
+    assert get(client, '/productos-ropo?limit=1&page=3') == (200, [])
+
+
+def test_rows_not_loaded_from_the_mapa_are_not_listed(client):
+    load()
+    admin = psycopg2.connect(ADMIN)
+    admin.autocommit = True
+    with admin.cursor() as cur:
+        cur.execute("INSERT INTO cue_producto_ropo (numero_registro, nombre_comercial, estado, fecha_inicio_validez) "
+                    "VALUES ('ES-77777', 'AAA manual', 'autorizado', '2000-01-01')")
+    admin.close()
+    assert 'ES-77777' not in numbers(get(client, '/productos-ropo')[1])
+    assert get(client, '/productos-ropo/ES-77777')[0] == 404
+
+
+def test_product_detail_with_its_uses_and_a_normalised_number(client):
+    load()
+    status, p = get(client, '/productos-ropo/es00001')
+    assert status == 200 and p['numero_registro'] == 'ES-00001'
+    assert [(u['codigo_cultivo'], u['plaga'], u['dosis_maxima']) for u in p['usos']] == [
+        (GARLIC, 'Caracoles', 11.5), (WHEAT, 'Caracoles', 11.5)]
+    assert get(client, '/productos-ropo/ES-99999')[0] == 404
+
+
+def test_the_informative_verdict_is_the_engine_verdict(client):
+    load()
+    status, v = get(client, '/catalogo/evaluar?numero_registro=ES-00001&cultivo_eppo=TRZAX&plaga=Caracoles'
+                            '&dosis=12&unidad=Kg/ha&fecha=2026-12-05')
+    assert status == 200 and v['estado'] == 'no_valido' and [m['rule'] for m in v['motivos']] == ['dosis_legal']
+    assert v['version_catalogo'] == '2026-12-04' and v['fuente'].startswith('MAPA')
+    v = get(client, '/catalogo/evaluar?numero_registro=ES-00001&cultivo=trigo&plaga=Caracoles'
+                    '&dosis=11.5&unidad=Kg/ha&fecha=2026-12-05')[1]
+    assert v['estado'] == 'valido'  # control
+    assert get(client, '/catalogo/evaluar?cultivo=trigo')[0] == 400
+    assert get(client, '/catalogo/evaluar?numero_registro=ES-00001&fecha=05-12-2026')[0] == 400
+    assert get(client, '/catalogo/evaluar?numero_registro=ES-00001&fecha=2026-12-05&fecha_cosecha=2026-12-01')[0] == 400
+
+
+def test_the_state_names_the_mapa_date_and_counts(client):
+    load()
+    status, body = get(client, '/catalogo/estado')
+    assert status == 200 and body['version_catalogo'] == '2026-12-04' == body['primera_version']
+    assert body['ultima_carga']['resultado'] == 'ok'
+    assert body['conteos'] == {'productos': 3, 'vigentes': 2, 'usos': 3, 'cultivos': 3}
+
+
+def test_an_eppo_on_sibling_crops_lists_a_product_with_one_of_them_as_ambiguous(client):
+    crops = CROPS + [{'NombreComun': 'Trigo blando', 'NombreLatin': None, 'TipoCultivo': 'Vegetal',
+                      'CodigoEppo': 'XXXSW', 'CodigoCultivo': SOFT_WHEAT},
+                     {'NombreComun': 'Trigo duro', 'NombreLatin': None, 'TipoCultivo': 'Vegetal',
+                      'CodigoEppo': 'XXXSW', 'CodigoCultivo': '0102020102000000'}]
+    cex = [cex_product('ES-00001', 'PRODUCTO A', [uso(SOFT_WHEAT, 'Trigo blando')])]
+    load(crops=crops, cex=cex, registry=[registry_product('ES-00001', 'PRODUCTO A')])
+    assert [r['cobertura'] for r in get(client, '/productos-ropo?cultivo_eppo=XXXSW&ambiguos=1')[1]] == ['ambigua']
+    assert get(client, '/productos-ropo?cultivo_eppo=XXXSW') == (200, [])
+    assert [r['cobertura'] for r in get(client, '/productos-ropo?cultivo=trigo blando')[1]] == ['cultivo']
