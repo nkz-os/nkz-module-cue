@@ -190,28 +190,22 @@ def _legal_copy(tenant: str, op: dict, applicator: Optional[dict], version: int,
 def assess(copy: dict) -> dict:
     """Legal verdict of a recorded treatment, from its legal copy only (never re-reads the operation).
 
-    The crop may be named in the catalogue by its EPPO code or by its name (open until PND-579):
-    the first name that makes the treatment valid wins; otherwise the verdict of the first.
+    The crop goes to the catalogue as its EPPO code and its name: the engine maps the code first.
     """
     try:
         applied_on = date.fromisoformat(copy['dia'])
     except (TypeError, ValueError):
         raise RecordError(422, 'operation_date_missing')
     try:
-        verdicts = []
-        for crop in legal_copy.crop_candidates(copy) or ['']:
-            verdict = assess_tratamiento(
-                numero_registro=copy.get('numero_registro') or '',
-                dosis=copy['dosis'] if copy.get('dosis') is not None else 0.0,
-                unidad_dosis=copy.get('unidad_dosis'),
-                cultivo=crop,
-                plaga=copy.get('plaga') or '',
-                fecha_aplicacion=applied_on,
-            )
-            if verdict['estado'] == 'valido':
-                return verdict
-            verdicts.append(verdict)
-        return verdicts[0]
+        return assess_tratamiento(
+            numero_registro=copy.get('numero_registro') or '',
+            dosis=copy.get('dosis'),
+            unidad_dosis=copy.get('unidad_dosis'),
+            cultivo_eppo=copy.get('cultivo_eppo'),
+            cultivo_nombre=copy.get('cultivo_nombre'),
+            plaga=copy.get('plaga') or '',
+            fecha_aplicacion=applied_on,
+        )
     except RulesUnavailable:
         logger.exception('product masters unavailable: record not written')
         raise RecordError(503, 'rules_unavailable')
@@ -365,7 +359,7 @@ def _save_version(cur, row: dict, motivo: str) -> None:
 def _verdict_columns(verdict: Optional[dict]) -> tuple:
     if verdict is None:
         return None, None, None
-    detail = {k: verdict.get(k) for k in ('causa', 'motivos', 'avisos')}
+    detail = {k: verdict.get(k) for k in ('causa', 'motivos', 'avisos', 'version_catalogo')}
     return verdict['estado'], psycopg2.extras.Json(detail), datetime.now(timezone.utc)
 
 
@@ -530,9 +524,10 @@ def complete_land_situation(tenant: str, entity_id: str, body: dict) -> tuple[in
 
 
 def _catalogue_version(cur) -> Optional[str]:
-    cur.execute('SELECT max(updated_at) AS v, count(*) AS n FROM cue_producto_ropo')
+    """MAPA date of the last catalogue load that succeeded (None: no catalogue)."""
+    cur.execute("SELECT max(fecha_mapa) AS v FROM cue_catalogo_carga WHERE resultado = 'ok'")
     r = cur.fetchone()
-    return f"{r['n']}@{r['v'].isoformat() if r['v'] else '-'}"
+    return r['v'].isoformat() if r and r['v'] else None
 
 
 def revalidate(tenant: str) -> tuple[int, dict]:
@@ -748,6 +743,9 @@ EXPORT_COLUMNS = (
     'producto', 'numero_registro', 'dosis', 'unidad_dosis', 'superficie_tratada_ha', 'plaga',
     'aplicador_nombre', 'aplicador_carne_ropo', 'aplicador_declarado', 'equipo_roma', 'eficacia',
     'observaciones', 'faltan',
+    # Appended (2026-12): what the rules did not judge, and the first harvest day the safety
+    # interval allows while no harvest is recorded.
+    'validacion_avisos', 'cosecha_no_antes_de',
 )
 
 
@@ -769,6 +767,9 @@ def _export_row(r: dict) -> dict:
         'validacion_causa': detail.get('causa'), 'parcela_id': _snap(snap, 'hasAgriParcel'),
         # Rule ids only (stable, translatable); the long messages stay in the ledger.
         'validacion_motivos': [m.get('rule') for m in detail.get('motivos') or [] if isinstance(m, dict)] or None,
+        'validacion_avisos': [a.get('rule') for a in detail.get('avisos') or [] if isinstance(a, dict)] or None,
+        'cosecha_no_antes_de': next((a.get('cosecha_no_antes_de') for a in detail.get('avisos') or []
+                                     if isinstance(a, dict) and a.get('rule') == 'plazo_seguridad_pendiente'), None),
     })
     if not legal:
         # Written by a cue without the legal copy: only what the broker record held.

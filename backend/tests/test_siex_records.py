@@ -249,28 +249,27 @@ class TestLegalVerdict:
     COPY = {'dia': '2026-05-01', 'numero_registro': 'ES-00001', 'dosis': 1.5, 'plaga': 'Oidio',
             'cultivo_eppo': 'TRZAX', 'cultivo_nombre': 'trigo blando'}
 
-    def test_eppo_first_then_name(self, monkeypatch):
+    def test_the_rules_get_the_eppo_code_and_the_name_in_one_call(self, monkeypatch):
         seen = []
-
-        def fake(**kw):
-            seen.append(kw['cultivo'])
-            return {'estado': 'valido' if kw['cultivo'] == 'trigo blando' else 'no_valido',
-                    'causa': None, 'motivos': [], 'avisos': []}
-        monkeypatch.setattr(sr, 'assess_tratamiento', fake)
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: seen.append(kw) or {
+            'estado': 'valido', 'causa': None, 'motivos': [], 'avisos': []})
         assert sr.assess(dict(self.COPY))['estado'] == 'valido'
-        assert seen == ['TRZAX', 'trigo blando']
-
-    def test_no_name_valid_gives_the_first_verdict(self, monkeypatch):
-        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: {
-            'estado': 'no_valido', 'causa': None, 'motivos': [{'rule': kw['cultivo']}], 'avisos': []})
-        assert sr.assess(dict(self.COPY))['motivos'] == [{'rule': 'TRZAX'}]
+        assert [(k['cultivo_eppo'], k['cultivo_nombre']) for k in seen] == [('TRZAX', 'trigo blando')]
 
     def test_without_crop_the_rules_get_no_crop(self, monkeypatch):
         seen = []
         monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: seen.append(kw) or {
             'estado': 'no_validado', 'causa': 'sin_cultivo', 'motivos': [], 'avisos': []})
         copy = dict(self.COPY, cultivo_eppo=None, cultivo_nombre=None, situacion_tierra='barbecho')
-        assert sr.assess(copy)['causa'] == 'sin_cultivo' and seen[0]['cultivo'] == ''
+        assert sr.assess(copy)['causa'] == 'sin_cultivo'
+        assert (seen[0]['cultivo_eppo'], seen[0]['cultivo_nombre']) == (None, None)
+
+    def test_a_missing_dose_reaches_the_rules_as_missing(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: seen.append(kw) or {
+            'estado': 'no_validado', 'causa': 'sin_dosis', 'motivos': [], 'avisos': []})
+        sr.assess(dict(self.COPY, dosis=None))
+        assert seen[0]['dosis'] is None  # never 0.0, which a maximum would accept
 
     def test_the_day_of_the_rules_is_the_local_day(self, monkeypatch):
         seen = []
@@ -374,6 +373,17 @@ class TestRegisterExport:
              'validacion_detalle': {'causa': None, 'motivos': [{'rule': 'dosis_legal', 'message': 'x'}], 'avisos': []}}
         assert sr._export_row(r)['validacion_motivos'] == ['dosis_legal']
         assert sr.csv_cell(sr._export_row(r)['validacion_motivos']) == 'dosis_legal'
+
+    def test_export_row_shows_the_warnings_and_the_first_harvest_day(self):
+        pending = {'rule': 'plazo_seguridad_pendiente', 'plazo_dias': 60, 'cosecha_no_antes_de': '2027-02-03'}
+        r = {'urn': 'urn:a', 'operation_urn': 'urn:op', 'version': 1, 'estado': 'vigente',
+             'validacion_estado': 'valido', 'campos_legales': None, 'snapshot': {},
+             'validacion_detalle': {'causa': None, 'motivos': [], 'avisos': [pending, {'rule': 'aplicaciones'}]}}
+        row = sr._export_row(r)
+        assert (row['validacion_avisos'], row['cosecha_no_antes_de']) == (['plazo_seguridad_pendiente', 'aplicaciones'],
+                                                                         '2027-02-03')
+        r['validacion_detalle']['avisos'] = [{'rule': 'aplicaciones'}]  # control: no interval, no day
+        assert sr._export_row(r)['cosecha_no_antes_de'] is None
 
     def test_export_row_without_legal_copy(self):
         r = {'urn': 'urn:a', 'operation_urn': 'urn:op', 'version': 1, 'estado': 'anulado',

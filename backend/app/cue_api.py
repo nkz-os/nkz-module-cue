@@ -1413,14 +1413,16 @@ def validate_tratamiento_endpoint():
 
     result = validate_tratamiento_rules(
         numero_registro=data['numero_registro'],
-        dosis=float(data['dosis']),
+        dosis=data['dosis'],
         cultivo=data['cultivo'],
         plaga=data.get('plaga', ''),
         fecha_aplicacion=fecha_aplicacion,
         fecha_cosecha=fecha_cosecha,
+        unidad_dosis=data.get('unidad_dosis'),
     )
 
-    status_code = 200 if result['valid'] else 422
+    # 422 only on a refusal or when the catalogue could not be read; `no_validado` is not an error.
+    status_code = 200 if result['valid'] or result.get('estado') == 'no_validado' else 422
     return jsonify(result), status_code
 
 

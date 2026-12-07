@@ -112,6 +112,21 @@
       "sin_cultivo": "No crop: the authorised use cannot be checked",
       "sin_numero_registro": "The product registration number is missing",
       "unidad_no_comparable": "The dose unit differs from the unit of the maximum authorised dose",
+      "catalogo_posterior": "Treatment before the first load of the MAPA catalogue",
+      "registro_no_encontrado": "The registration number is not in the Plant Protection Products Register",
+      "periodo_gracia_uso": "Cancelled product within its use period after the sale deadline",
+      "fecha_limite_venta_ausente": "Cancelled product without a sale deadline in the register",
+      "producto_suspendido": "Product suspended in the register",
+      "estado_desconocido": "Unknown product state in the register",
+      "usos_no_cargados": "The catalogue has no authorised uses for this product",
+      "cultivo_no_mapeado": "The crop matches no crop of the MAPA register",
+      "cultivo_ambiguo": "The product is authorised only on crops more specific than the one given",
+      "sin_plaga": "No pest or agent: the authorised use cannot be checked",
+      "plaga_no_mapeada": "The pest matches no agent authorised for the crop",
+      "sin_dosis": "The applied dose is missing",
+      "dosis_maxima_desconocida": "The register gives no maximum dose for this use",
+      "uso_ambiguo": "The limit depends on the conditions of use (e.g. open field or greenhouse)",
+      "plazo_no_interpretable": "The safety interval in the register is not a number of days",
       "other": "Could not be validated"
     },
     "rule": {
@@ -149,6 +164,7 @@
       "record_not_found": "The treatment was not found",
       "ledger_unavailable": "The register is not available now; try again later",
       "generic": "The land situation could not be saved"
-    }
+    },
+    "harvestNotBefore": "Safety interval: do not harvest before {{date}}"
   }
 }

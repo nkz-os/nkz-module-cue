@@ -236,11 +236,6 @@ def build(
     return copy
 
 
-def crop_candidates(copy: dict) -> List[str]:
-    """Names the crop may have in the product catalogue (its vocabulary is open until PND-579)."""
-    return [c for c in (copy.get('cultivo_eppo'), copy.get('cultivo_nombre')) if c]
-
-
 def read_sources(
     tenant: str,
     op: dict,
