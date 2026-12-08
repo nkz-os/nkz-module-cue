@@ -114,7 +114,11 @@ class TestBuilders:
         attrs = sr.build_phytosanitary_attrs(spraying_op(machine=machine))  # spraying_op also has equipmentRoma
         assert attrs['machine']['value'] == [{'idmachine': 'ROMA-9'}]
 
-    @pytest.mark.parametrize('machine', [[], {}, [{'idmachine': ''}], 'ROMA-9', [None]])
+    def test_a_bare_machine_identifier_is_read(self):
+        attrs = sr.build_phytosanitary_attrs(spraying_op(machine={'type': 'Property', 'value': ' ROMA-9 '}))
+        assert attrs['machine']['value'] == [{'idmachine': 'ROMA-9'}]
+
+    @pytest.mark.parametrize('machine', [[], {}, [{'idmachine': ''}], ' ', [None]])
     def test_a_machine_without_an_identifier_falls_back_to_the_legacy_name(self, machine):
         attrs = sr.build_phytosanitary_attrs(spraying_op(machine=machine))
         assert attrs['machine']['value'] == [{'idmachine': 'ROMA-1'}]

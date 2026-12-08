@@ -76,8 +76,10 @@ def _float_or_none(val: Any) -> Optional[float]:
 
 def machine_id(raw: Any) -> str:
     """The equipment identifier of an official ``machine`` attribute: a list of objects as written, or the
-    single object the broker returns for a one-item list (PND-617). '' when it names none."""
+    single object the broker returns for a one-item list (PND-617), or a bare identifier. '' when it names none."""
     value = _unwrap(raw)
+    if isinstance(value, str):
+        return value.strip()
     items = [value] if isinstance(value, dict) else value if isinstance(value, list) else []
     first = items[0] if items and isinstance(items[0], dict) else {}
     return str(first.get('idmachine') or first.get('id') or '').strip()

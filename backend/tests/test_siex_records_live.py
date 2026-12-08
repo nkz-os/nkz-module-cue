@@ -406,6 +406,10 @@ def test_an_explicit_applicator_wins_and_a_foreign_reference_names_nobody():
     _operator(op2, applicator_ref('tenant-b', foreign))  # another tenant's master row: never resolved
     _, body2 = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op2})
     assert _ledger_applicator(body2['id']) is None
+    op3 = make_op()
+    _operator(op3, applicator_ref(TENANT, foreign))  # this tenant's form, another tenant's row: the SQL refuses it
+    _, body3 = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op3})
+    assert _ledger_applicator(body3['id']) is None
 
 
 def test_the_notebook_masters_include_applicators_who_left():
