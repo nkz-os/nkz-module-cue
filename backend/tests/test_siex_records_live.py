@@ -408,6 +408,15 @@ def test_an_explicit_applicator_wins_and_a_foreign_reference_names_nobody():
     assert _ledger_applicator(body2['id']) is None
 
 
+def test_the_notebook_masters_include_applicators_who_left():
+    from app.notebook_aggregator import _fetch_legal_masters
+    left, current = _applicator(activo=False), _applicator()
+    _, applicators = _fetch_legal_masters(TENANT)
+    by_id = {a['id']: a for a in applicators}
+    assert by_id[left]['activo'] is False and by_id[current]['activo'] is True
+    assert all(a['tenant_id'] == TENANT for a in applicators)
+
+
 def test_on_replace_the_operation_applicator_replaces_the_stored_one():
     from app.applicator_ref import applicator_ref
     first, second = _applicator(), _applicator()
