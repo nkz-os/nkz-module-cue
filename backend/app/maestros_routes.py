@@ -12,6 +12,7 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 from flask import Blueprint, jsonify, request
 
+from .applicator_ref import applicator_ref
 from .auth_middleware import require_auth, get_current_tenant
 from .common.db import get_postgres_url
 
@@ -245,6 +246,7 @@ def list_aplicadores_ropo():
             item = _serialize_row(r)
             cad = r.get('fecha_caducidad')
             item['carne_vigente'] = (cad >= today) if cad else None
+            item['ref'] = applicator_ref(tenant, r['id'])  # what a spraying operation stores in hasOperator
             rows.append(item)
         return jsonify(rows), 200
     except Exception as e:

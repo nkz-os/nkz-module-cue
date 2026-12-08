@@ -22,6 +22,7 @@ import psycopg2
 import psycopg2.extras
 
 from . import legal_copy
+from .applicator_ref import applicator_id
 from .common.db import get_postgres_url
 from .notebook_aggregator import _unwrap, fertilization_fields, spraying_fields
 from .rules.engine import RulesUnavailable, assess_tratamiento
@@ -329,6 +330,22 @@ def _locking_submission(cur, urn: str) -> Optional[str]:
     return row['estado'] if row else None
 
 
+def _record_applicator(cur, tenant: str, body: dict, op: dict, row: Optional[dict]) -> Optional[int]:
+    """The applicator of the record: the one the request names, else the one the operation names
+    (``hasOperator``, chosen in the form), else the one already recorded."""
+    if 'aplicador_id' in body:
+        return _check_applicator(cur, tenant, body.get('aplicador_id'))
+    named = applicator_id(op.get('hasOperator'), tenant)
+    if named is not None:
+        # Active or not: who made the treatment may have left since. Unknown here (deleted row): nobody.
+        if _applicator(cur, tenant, named):
+            return named
+        logger.warning('siex record: the operation names an unknown applicator',
+                       extra={'tenant': tenant, 'operation': op.get('id'), 'aplicador_id': named})
+        return None
+    return row['aplicador_id'] if row else None
+
+
 def _check_applicator(cur, tenant: str, aplicador_id: Any) -> Optional[int]:
     if aplicador_id in (None, ''):
         return None
@@ -439,10 +456,7 @@ def register(tenant: str, record_type: str, body: dict) -> tuple[int, dict]:
 
                 op = _read_operation(tenant, operation_urn)
                 _check_operation(op, record_type)
-                if row and 'aplicador_id' not in body:
-                    aplicador_id = row['aplicador_id']
-                else:
-                    aplicador_id = _check_applicator(cur, tenant, body.get('aplicador_id'))
+                aplicador_id = _record_applicator(cur, tenant, body, op, row)
 
                 # Every read happens before the first broker write.
                 legal = verdict = None

@@ -104,6 +104,21 @@ class TestOperationChecks:
 
 
 class TestBuilders:
+    @pytest.mark.parametrize('machine', [
+        [{'idmachine': 'ROMA-9'}],                                 # as field-ops writes it
+        {'idmachine': 'ROMA-9'},                                   # as the broker returns a one-item list
+        {'type': 'Property', 'value': {'idmachine': 'ROMA-9'}},    # normalized, collapsed
+        {'type': 'Property', 'value': [{'id': 'ROMA-9'}]},
+    ])
+    def test_equipment_is_read_from_machine_before_the_legacy_names(self, machine):
+        attrs = sr.build_phytosanitary_attrs(spraying_op(machine=machine))  # spraying_op also has equipmentRoma
+        assert attrs['machine']['value'] == [{'idmachine': 'ROMA-9'}]
+
+    @pytest.mark.parametrize('machine', [[], {}, [{'idmachine': ''}], 'ROMA-9', [None]])
+    def test_a_machine_without_an_identifier_falls_back_to_the_legacy_name(self, machine):
+        attrs = sr.build_phytosanitary_attrs(spraying_op(machine=machine))
+        assert attrs['machine']['value'] == [{'idmachine': 'ROMA-1'}]
+
     def test_pest_is_read_from_target_and_targetPest_only_as_legacy(self):
         op = {k: v for k, v in spraying_op().items() if k != 'targetPest'}
         target = {**op, 'target': {'type': 'Property', 'value': 'Caracoles'}}  # what field-ops stores

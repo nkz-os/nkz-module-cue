@@ -368,6 +368,56 @@ def test_replace_keeps_applicator_when_omitted():
     assert db('SELECT aplicador_id FROM cue_registro_siex_version WHERE urn = %s', (body['id'],))[0]['aplicador_id'] == aid
 
 
+def _applicator(tenant=TENANT, activo=True):
+    return db("INSERT INTO cue_aplicador_ropo (tenant_id, nombre, numero_carne_ropo, activo) VALUES "
+              "(%s, 'A', %s, %s) RETURNING id", (tenant, uuid.uuid4().hex[:12], activo))[0]['id']
+
+
+def _operator(op, ref):
+    r = requests.post(f'{ORION}/ngsi-ld/v1/entities/{op}/attrs',
+                      json={'hasOperator': {'type': 'Relationship', 'object': ref}}, headers=_headers(), timeout=10)
+    assert r.status_code == 204, r.text
+
+
+def _ledger_applicator(urn):
+    return db('SELECT aplicador_id FROM cue_registro_siex WHERE urn = %s', (urn,))[0]['aplicador_id']
+
+
+def test_the_applicator_the_operation_names_is_recorded():
+    from app.applicator_ref import applicator_ref
+    left = _applicator(activo=False)  # made the treatment, has left since: still its applicator
+    op = make_op()
+    _operator(op, applicator_ref(TENANT, left))
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert _ledger_applicator(body['id']) == left
+    copy = db('SELECT campos_legales FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['campos_legales']
+    assert copy['aplicador']['id'] == left
+
+
+def test_an_explicit_applicator_wins_and_a_foreign_reference_names_nobody():
+    from app.applicator_ref import applicator_ref
+    mine, foreign = _applicator(), _applicator(tenant='tenant-b')
+    op = make_op()
+    _operator(op, applicator_ref(TENANT, mine))
+    other = _applicator()
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'aplicador_id': other})
+    assert _ledger_applicator(body['id']) == other
+    op2 = make_op()
+    _operator(op2, applicator_ref('tenant-b', foreign))  # another tenant's master row: never resolved
+    _, body2 = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op2})
+    assert _ledger_applicator(body2['id']) is None
+
+
+def test_on_replace_the_operation_applicator_replaces_the_stored_one():
+    from app.applicator_ref import applicator_ref
+    first, second = _applicator(), _applicator()
+    op = make_op()
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'aplicador_id': first})
+    _operator(op, applicator_ref(TENANT, second))
+    sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
+    assert _ledger_applicator(body['id']) == second
+
+
 def test_withdrawn_record_left_in_broker_blocks_documents():
     op = make_op()
     _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})

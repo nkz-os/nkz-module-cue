@@ -22,6 +22,7 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 import requests
 
+from .applicator_ref import applicator_id
 from .common.db import get_postgres_url
 from .orion_client import ACTIVE_Q, SourceReadError, query_all
 from .rules.engine import validate_fertilizacion_campanya
@@ -73,6 +74,15 @@ def _float_or_none(val: Any) -> Optional[float]:
 
 
 
+def machine_id(raw: Any) -> str:
+    """The equipment identifier of an official ``machine`` attribute: a list of objects as written, or the
+    single object the broker returns for a one-item list (PND-617). '' when it names none."""
+    value = _unwrap(raw)
+    items = [value] if isinstance(value, dict) else value if isinstance(value, list) else []
+    first = items[0] if items and isinstance(items[0], dict) else {}
+    return str(first.get('idmachine') or first.get('id') or '').strip()
+
+
 def spraying_fields(op: dict) -> dict:
     """Fields of a spraying AgriParcelOperation, as the notebook and the SIEX record read them."""
     return {
@@ -83,7 +93,8 @@ def spraying_fields(op: dict) -> dict:
         'plaga_objeto': _unwrap(op.get('target')) or _unwrap(op.get('targetPest')) or '',
         'superficie_tratada_ha': _float_or_none(op.get('treatedAreaHa')),
         'volumen_caldo_l_ha': _float_or_none(op.get('sprayVolumeLHa')),
-        'equipo_roma': _unwrap(op.get('equipmentRoma')) or _unwrap(op.get('equipmentRef')) or '',
+        # `machine` (official Agrifood term) is what field-ops writes; the other two names are legacy.
+        'equipo_roma': machine_id(op.get('machine')) or _unwrap(op.get('equipmentRoma')) or _unwrap(op.get('equipmentRef')) or '',
         'aplicador_ropo': _unwrap(op.get('applicatorRopo')) or _unwrap(op.get('operator')) or '',
         'asesor_gip': _unwrap(op.get('advisorRopo')) or '',
         'justificacion_gip': _unwrap(op.get('gipJustification')) or '',
@@ -194,7 +205,7 @@ def _mark_registration(tenant_id: str, rows: List[dict], entity_type: str, bloqu
 
 
 def _fetch_legal_masters(tenant_id: str) -> tuple[list[dict], list[dict]]:
-    """Load active ROMA equipment and ROPO applicators/advisors for tenant."""
+    """Load active ROMA equipment and every ROPO applicator/advisor (``activo`` tells the current ones)."""
     conn = cur = None
     equipos, aplicadores = [], []
     try:
@@ -207,7 +218,8 @@ def _fetch_legal_masters(tenant_id: str) -> tuple[list[dict], list[dict]]:
         )
         equipos = [dict(r) for r in cur.fetchall()]
         cur.execute(
-            "SELECT * FROM cue_aplicador_ropo WHERE tenant_id = %s AND activo = true ORDER BY nombre",
+            # Inactive rows too: a treatment names the applicator who made it, who may have left since.
+            "SELECT * FROM cue_aplicador_ropo WHERE tenant_id = %s ORDER BY nombre",
             (tenant_id,),
         )
         aplicadores = [dict(r) for r in cur.fetchall()]
@@ -288,7 +300,10 @@ def build_campaign_notebook(
         equipos.append(item)
 
     aplicadores = []
+    applicator_by_id = {ap.get('id'): ap for ap in aplicadores_raw}
     for ap in aplicadores_raw:
+        if ap.get('activo') is False:
+            continue  # not current staff; still resolvable by the treatments that name it
         cad = ap.get('fecha_caducidad')
         vigente = (cad >= today) if isinstance(cad, date) else None
         if vigente is False:
@@ -332,6 +347,11 @@ def build_campaign_notebook(
                 'cultivo': p_info.get('cultivo', ''),
                 **spraying_fields(op),
             }
+            # The applicator the operation names (hasOperator), printed from the master.
+            named = applicator_by_id.get(applicator_id(op.get('hasOperator'), tenant_id))
+            rec['aplicador_nombre'] = (named or {}).get('nombre') or ''
+            if named:
+                rec['aplicador_ropo'] = named.get('numero_carne_ropo') or rec['aplicador_ropo']
             if not rec['superficie_tratada_ha']:
                 rec['superficie_tratada_ha'] = p_info.get('superficie_ha')
             missing_legal = [
