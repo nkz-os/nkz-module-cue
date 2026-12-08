@@ -104,6 +104,14 @@ class TestOperationChecks:
 
 
 class TestBuilders:
+    def test_pest_is_read_from_target_and_targetPest_only_as_legacy(self):
+        op = {k: v for k, v in spraying_op().items() if k != 'targetPest'}
+        target = {**op, 'target': {'type': 'Property', 'value': 'Caracoles'}}  # what field-ops stores
+        assert sr.build_phytosanitary_attrs(target)['infection']['value'] == 'Caracoles'
+        assert sr.build_phytosanitary_attrs({**target, 'targetPest': 'Oidio'})['infection']['value'] == 'Caracoles'
+        assert sr.build_phytosanitary_attrs(spraying_op())['infection']['value'] == 'Oidio'
+        assert 'infection' not in sr.build_phytosanitary_attrs(op)
+
     def test_phytosanitary_uses_official_attributes_only(self):
         attrs = sr.build_phytosanitary_attrs(spraying_op())
         assert set(attrs) == {
@@ -562,3 +570,18 @@ class TestReviewFixes:
         updates.clear()
         _, out = sr.revalidate('acme')
         assert out['cambiados'] == [] and out['sin_cambio'] == 1 and not updates
+        # The pests the form may offer are not part of the judgement: listing them changes nothing stored.
+        monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: {
+            'estado': 'no_validado', 'causa': 'sin_cultivo', 'motivos': [],
+            'avisos': [{'rule': 'plagas_cultivo', 'valores': ['Caracoles'], 'message': 'x'}]})
+        _, out = sr.revalidate('acme')
+        assert out['cambiados'] == [] and out['sin_cambio'] == 1 and not updates
+
+    def test_the_stored_verdict_leaves_out_the_pests_offered_to_the_form(self):
+        verdict = {'estado': 'no_validado', 'causa': 'sin_plaga', 'motivos': [], 'version_catalogo': 'v',
+                   'avisos': [{'rule': 'dosis_maxima_cultivo', 'valores': ['2 l/ha']},
+                              {'rule': 'plagas_cultivo', 'valores': ['Caracoles']}]}
+        detail = sr._verdict_columns(verdict)[1].adapted
+        assert detail['avisos'] == [{'rule': 'dosis_maxima_cultivo', 'valores': ['2 l/ha']}]
+        assert detail['causa'] == 'sin_plaga' and detail['version_catalogo'] == 'v'
+        assert verdict['avisos'][1]['rule'] == 'plagas_cultivo'  # the caller's verdict is not mutated

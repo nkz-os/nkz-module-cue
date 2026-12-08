@@ -365,6 +365,25 @@ def _use_warnings(uses: list[dict]) -> list[dict]:
     return out
 
 
+def _accepted_pests(applicable: list[dict], leaves: list[str]) -> list[dict]:
+    """The pests the engine accepts for this product and crop, as a warning listing their MAPA names.
+
+    A pest is offered only when its uses cover every leaf crop, the same test the verdict applies, so
+    a name taken from the list never comes back ``plaga_no_mapeada`` or ``cultivo_ambiguo``. One name per
+    folded form (the first in sort order); empty list = no warning.
+    """
+    by_fold: dict[str, list[dict]] = {}
+    for u in applicable:
+        if (u['plaga'] or '').strip():
+            by_fold.setdefault(_fold(u['plaga']), []).append(u)
+    names = sorted(min(u['plaga'].strip() for u in uses) for uses in by_fold.values()
+                   if all(any(_covers(u['codigo_cultivo'], c) for u in uses) for c in leaves))
+    if not names:
+        return []
+    return [{'rule': 'plagas_cultivo', 'valores': names,
+             'message': f"Plagas o agentes autorizados en el cultivo: {', '.join(names)}"}]
+
+
 def _judge(cur, req: _Request, at: Optional[date]) -> dict:
     """Verdict against the catalogue of day ``at`` (None = the catalogue loaded now)."""
     version = _version_of(cur, at)
@@ -420,17 +439,17 @@ def _judge(cur, req: _Request, at: Optional[date]) -> dict:
     leaves = [c for c in codes if not any(o != c and _covers(c, o) for o in codes)]
     if not all(any(_covers(u['codigo_cultivo'], c) for u in uses) for c in leaves):
         return _verdict('no_validado', 'cultivo_ambiguo', version=version)
+    accepted = _accepted_pests(applicable, leaves)
     if not (req.plaga or '').strip():
         maxima = sorted({f"{_num(m)} {u['unidad_dosis'] or ''}".strip()
                          for u in applicable for m in (_maxima(u) or [])})
-        return _verdict('no_validado', 'sin_plaga', avisos=[{
-            'rule': 'dosis_maxima_cultivo', 'valores': maxima,
-            'message': f"Dosis máximas autorizadas en el cultivo: {', '.join(maxima)}"}] if maxima else [],
-            version=version)
+        avisos = [{'rule': 'dosis_maxima_cultivo', 'valores': maxima,
+                   'message': f"Dosis máximas autorizadas en el cultivo: {', '.join(maxima)}"}] if maxima else []
+        return _verdict('no_validado', 'sin_plaga', avisos=avisos + accepted, version=version)
     wanted = _fold(req.plaga)
     matched = [u for u in applicable if _fold(u['plaga']) == wanted]
     if not matched:
-        return _verdict('no_validado', 'plaga_no_mapeada', version=version)
+        return _verdict('no_validado', 'plaga_no_mapeada', avisos=accepted, version=version)
     # Every sibling crop must hold the use for THIS pest, or the treated one may lack it.
     if not all(any(_covers(u['codigo_cultivo'], c) for u in matched) for c in leaves):
         return _verdict('no_validado', 'cultivo_ambiguo', version=version)

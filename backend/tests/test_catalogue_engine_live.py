@@ -255,6 +255,41 @@ def test_a_pest_the_uses_do_not_name_is_not_validated():
     assert judge(plaga=' CARACOLES ')['estado'] == 'valido'  # control: case and spacing
 
 
+def pests(v):
+    return [a['valores'] for a in v['avisos'] if a['rule'] == 'plagas_cultivo']
+
+
+def test_without_a_pest_the_verdict_names_the_pests_the_crop_uses_accept():
+    rows = [uso(agente='Caracoles'), uso(WINTER_CEREALS, 'Cereales', agente='Pulgones'),
+            uso(agente='caracoles'), uso(GARLIC, 'Ajo', agente='Mildiu')]
+    load(**one_product(rows))
+    v = judge(plaga='')
+    assert state(v) == ('no_validado', 'sin_plaga')
+    # The crop and its group, once per folded name, in MAPA's spelling; garlic's pest is not offered.
+    assert pests(v) == [['Caracoles', 'Pulgones']]
+    for name in pests(v)[0]:  # every offered name is one the engine accepts
+        assert judge(plaga=name)['causa'] not in ('plaga_no_mapeada', 'cultivo_ambiguo', 'sin_plaga')
+    assert state(judge(plaga='Mildiu')) == ('no_validado', 'plaga_no_mapeada')  # control: garlic only
+
+
+def test_an_unmapped_pest_also_gets_the_accepted_names():
+    load()
+    v = judge(plaga='Pulgón')
+    assert state(v) == ('no_validado', 'plaga_no_mapeada')
+    assert pests(v) == [['Caracoles']]
+    assert pests(judge(plaga='Caracoles')) == []  # control: a matched pest needs no list
+
+
+def test_a_pest_held_by_only_one_sibling_crop_is_not_offered():
+    one = one_product([uso(LUPIN, 'Altramuz', agente='Caracoles'),
+                       uso(LUPIN_FORAGE, 'Altramuz forrajero', agente='Caracoles'),
+                       uso(LUPIN_FORAGE, 'Altramuz forrajero', agente='Pulgones')])
+    load(crops=CROPS_PLUS, **one)
+    v = judge(eppo='LUPAL', plaga='')
+    assert pests(v) == [['Caracoles']]  # Pulgones would come back cultivo_ambiguo
+    assert state(judge(eppo='LUPAL', plaga='Pulgones')) == ('no_validado', 'cultivo_ambiguo')
+
+
 # --- dose (adjustment 3) ----------------------------------------------------------------------
 
 def test_a_dose_over_the_maximum_is_not_valid():
