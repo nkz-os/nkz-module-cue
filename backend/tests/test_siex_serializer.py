@@ -143,3 +143,30 @@ class TestSerializerNoRegression:
         assert '<ProductoROPORef>ES-12345</ProductoROPORef>' in xml
         assert '<Dosis>2.5</Dosis>' in xml
         # Normal values unchanged
+
+
+class TestTreatmentEquipment:
+    """``machine`` is written as a one-item list; the broker hands it back as the bare object (PND-617)."""
+
+    BASE = {
+        'subtype': {'type': 'Property', 'value': {'code': 'ES-12345'}},
+        'dt': {'type': 'Property', 'value': '2026-01-15'},
+    }
+
+    @pytest.mark.parametrize('machine', [
+        {'type': 'Property', 'value': [{'idmachine': 'ROMA-1'}]},   # as written
+        {'type': 'Property', 'value': {'idmachine': 'ROMA-1'}},     # as the broker returns a one-item list
+        {'idmachine': 'ROMA-1'},                                    # keyValues, collapsed
+        {'type': 'Property', 'value': [{'id': 'ROMA-1'}]},
+    ])
+    def test_equipment_is_written_as_stored_or_as_returned(self, machine):
+        xml = build_treatment_xml({**self.BASE, 'machine': machine})
+        assert '<Equipo>ROMA-1</Equipo>' in xml
+
+    @pytest.mark.parametrize('machine', [
+        None, {'type': 'Property', 'value': []}, {'type': 'Property', 'value': {'idmachine': ''}},
+        {'type': 'Property', 'value': 'ROMA-1'},
+    ])
+    def test_no_equipment_without_an_identifier(self, machine):
+        treatment = dict(self.BASE) if machine is None else {**self.BASE, 'machine': machine}
+        assert '<Equipo>' not in build_treatment_xml(treatment)
