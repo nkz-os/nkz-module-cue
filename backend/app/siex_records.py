@@ -362,11 +362,23 @@ def _save_version(cur, row: dict, motivo: str) -> None:
     )
 
 
+# Avisos that only help the form (the pests the catalogue accepts): not part of the judgement, never stored.
+_FORM_ONLY_AVISOS = frozenset({'plagas_cultivo'})
+
+
+def _judgement(verdict: dict) -> dict:
+    """What a record keeps of a verdict."""
+    detail = {k: verdict.get(k) for k in ('causa', 'motivos', 'avisos', 'version_catalogo')}
+    if isinstance(detail['avisos'], list):
+        detail['avisos'] = [a for a in detail['avisos']
+                            if not (isinstance(a, dict) and a.get('rule') in _FORM_ONLY_AVISOS)]
+    return detail
+
+
 def _verdict_columns(verdict: Optional[dict]) -> tuple:
     if verdict is None:
         return None, None, None
-    detail = {k: verdict.get(k) for k in ('causa', 'motivos', 'avisos', 'version_catalogo')}
-    return verdict['estado'], psycopg2.extras.Json(detail), datetime.now(timezone.utc)
+    return verdict['estado'], psycopg2.extras.Json(_judgement(verdict)), datetime.now(timezone.utc)
 
 
 def _summary(row_or_copy_state: Optional[str], legal: Optional[dict]) -> dict:
@@ -630,7 +642,8 @@ def revalidate(tenant: str) -> tuple[int, dict]:
                     created = row.get('created_at')
                     verdict = assess(legal, fecha_cosecha=harvest,
                                      fecha_registro=created.date() if created else None)
-                    if (verdict['estado'], *(verdict.get(k) for k in ('causa', 'motivos', 'avisos', 'version_catalogo'))) \
+                    judged = _judgement(verdict)
+                    if (verdict['estado'], *(judged[k] for k in ('causa', 'motivos', 'avisos', 'version_catalogo'))) \
                             == (row['validacion_estado'], *(before.get(k) for k in ('causa', 'motivos', 'avisos', 'version_catalogo'))):
                         kept += 1
                         continue
