@@ -272,6 +272,8 @@ def build_treatment_xml(treatment: dict) -> str:
         children.append(_text('Plaga', str(plaga)))
 
     machines = _get_ngsi_value(treatment.get('machine', []))
+    if isinstance(machines, dict):
+        machines = [machines]  # the broker returns a one-item list as the bare object
     if isinstance(machines, list) and machines and isinstance(machines[0], dict):
         equipo = machines[0].get('idmachine') or machines[0].get('id')
         if equipo:
