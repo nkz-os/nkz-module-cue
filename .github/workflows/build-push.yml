@@ -43,6 +43,24 @@ jobs:
             echo "No test files found, skipping"
           fi
 
+  host-classes:
+    name: Check host utility classes
+    runs-on: ubuntu-latest
+    if: ${{ vars.NKZ_HOST_CSS_URL != '' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check host utility classes
+        env:
+          HOST_CSS_URL: ${{ vars.NKZ_HOST_CSS_URL }}
+        run: node scripts/check-host-classes.mjs $(find src -name '*.tsx')
+
   build:
     name: Build and Push Images
     runs-on: ubuntu-latest
