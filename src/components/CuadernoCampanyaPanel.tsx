@@ -63,20 +63,20 @@ export const CuadernoCampanyaPanel: React.FC = () => {
   return (
     <div className="space-y-4">
       {/* Single-source-of-truth info banner */}
-      <div className="bg-cyan-50 border border-cyan-200 rounded-lg p-3 text-xs text-cyan-800 flex items-start gap-2">
+      <div className="bg-nkz-accent-soft border border-nkz-accent-light rounded-lg p-3 text-xs text-nkz-accent-strong flex items-start gap-2">
         <ShieldCheck className="h-4 w-4 text-cyan-600 mt-0.5 flex-shrink-0" />
         <span>{t('notebook.singleSourceNotice')}</span>
       </div>
 
       {/* Controls: campaign selector, ZVN toggle, refresh, export */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-gray-200 rounded-lg p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-nkz-border rounded-lg p-3">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <label className="text-xs font-medium text-gray-700">{t('notebook.campaign')}</label>
             <select
               value={campaign}
               onChange={(e) => setCampaign(Number(e.target.value))}
-              className="border border-gray-300 rounded px-2.5 py-1.5 text-sm bg-white"
+              className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-white"
             >
               {years.map((y) => (
                 <option key={y} value={y}>{y}</option>
@@ -89,7 +89,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
               type="checkbox"
               checked={zvn}
               onChange={(e) => setZvn(e.target.checked)}
-              className="rounded border-gray-300"
+              className="rounded border-nkz-border-strong"
             />
             {t('notebook.zvnToggle')}
           </label>
@@ -98,7 +98,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
             type="button"
             onClick={loadNotebook}
             disabled={loading}
-            className="px-2.5 py-1.5 text-xs border border-gray-300 rounded hover:bg-gray-50 flex items-center gap-1 disabled:opacity-50"
+            className="px-2.5 py-1.5 text-xs border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             {t('notebook.refresh')}
@@ -110,7 +110,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
             type="button"
             onClick={() => handleExport('pdf')}
             disabled={loading || exporting !== null}
-            className="px-3 py-1.5 text-xs font-medium bg-cyan-700 text-white rounded hover:bg-cyan-800 flex items-center gap-1.5 disabled:opacity-50"
+            className="px-3 py-1.5 text-xs font-medium bg-nkz-accent-base text-white rounded hover:bg-nkz-accent-strong flex items-center gap-1.5 disabled:opacity-50"
           >
             {exporting === 'pdf' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
             {t('notebook.exportPdf')}
@@ -119,7 +119,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
             type="button"
             onClick={() => handleExport('xlsx')}
             disabled={loading || exporting !== null}
-            className="px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white rounded hover:bg-emerald-800 flex items-center gap-1.5 disabled:opacity-50"
+            className="px-3 py-1.5 text-xs font-medium bg-nkz-success-strong text-white rounded flex items-center gap-1.5 disabled:opacity-50"
           >
             {exporting === 'xlsx' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5" />}
             {t('notebook.exportXlsx')}
@@ -128,45 +128,45 @@ export const CuadernoCampanyaPanel: React.FC = () => {
       </div>
 
       {error && (
-        <div className="bg-red-50 border border-red-200 rounded p-3 flex items-center gap-2 text-sm text-red-700">
-          <AlertCircle className="h-4 w-4 text-red-500 flex-shrink-0" />
+        <div className="bg-red-50 border border-red-200 rounded p-3 flex items-center gap-2 text-sm text-nkz-danger-strong">
+          <AlertCircle className="h-4 w-4 text-nkz-danger flex-shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {loading && (
         <div className="flex justify-center py-8">
-          <Loader2 className="h-6 w-6 animate-spin text-cyan-700" />
+          <Loader2 className="h-6 w-6 animate-spin text-nkz-accent-base" />
         </div>
       )}
 
       {!loading && notebook && (
         <>
           {/* KPI strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-            <div className="bg-white border border-gray-200 rounded-lg p-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div className="bg-white border border-nkz-border rounded-lg p-3">
               <div className="text-[11px] text-gray-500">{t('notebook.kpiParcels')}</div>
               <div className="text-base font-bold text-gray-900">
-                {res.total_parcelas ?? 0} <span className="text-xs font-normal text-gray-500">({res.superficie_total_ha ?? 0} ha)</span>
+                {res.total_parcelas ?? 0} <span className="text-xs text-gray-500">({res.superficie_total_ha ?? 0} ha)</span>
               </div>
             </div>
-            <div className="bg-white border border-gray-200 rounded-lg p-2.5">
+            <div className="bg-white border border-nkz-border rounded-lg p-3">
               <div className="text-[11px] text-gray-500">{t('notebook.kpiSpraying')}</div>
               <div className="text-base font-bold text-gray-900">{res.tratamientos ?? 0}</div>
             </div>
-            <div className="bg-white border border-gray-200 rounded-lg p-2.5">
+            <div className="bg-white border border-nkz-border rounded-lg p-3">
               <div className="text-[11px] text-gray-500">{t('notebook.kpiFertilization')}</div>
               <div className="text-base font-bold text-gray-900">{res.fertilizaciones ?? 0}</div>
             </div>
-            <div className="bg-white border border-gray-200 rounded-lg p-2.5">
+            <div className="bg-white border border-nkz-border rounded-lg p-3">
               <div className="text-[11px] text-gray-500">{t('notebook.kpiIrrigation')}</div>
               <div className="text-base font-bold text-gray-900">{res.riegos ?? 0}</div>
             </div>
-            <div className="bg-white border border-gray-200 rounded-lg p-2.5">
+            <div className="bg-white border border-nkz-border rounded-lg p-3">
               <div className="text-[11px] text-gray-500">{t('notebook.kpiFastPlans')}</div>
-              <div className="text-base font-bold text-cyan-700">{res.planes_fast_firmados ?? 0}</div>
+              <div className="text-base font-bold text-nkz-accent-base">{res.planes_fast_firmados ?? 0}</div>
             </div>
-            <div className="bg-white border border-gray-200 rounded-lg p-2.5">
+            <div className="bg-white border border-nkz-border rounded-lg p-3">
               <div className="text-[11px] text-gray-500">{t('notebook.kpiIssues')}</div>
               <div className="text-base font-bold flex items-center gap-2">
                 <span className={(res.errores_inspeccion ?? 0) > 0 ? 'text-red-600' : 'text-emerald-600'}>
@@ -196,8 +196,8 @@ export const CuadernoCampanyaPanel: React.FC = () => {
                 className={
                   'px-3 py-1.5 rounded-full text-xs font-medium transition-colors ' +
                   (section === id
-                    ? 'bg-cyan-700 text-white'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200')
+                    ? 'bg-nkz-accent-base text-white'
+                    : 'bg-nkz-bg-muted text-gray-700 hover:bg-gray-200')
                 }
               >
                 {label} ({count})
@@ -206,10 +206,10 @@ export const CuadernoCampanyaPanel: React.FC = () => {
           </div>
 
           {/* Section tables */}
-          <div className="bg-white border border-gray-200 rounded-lg overflow-x-auto">
+          <div className="bg-white border border-nkz-border rounded-lg overflow-x-auto">
             {section === 'fitosanitarios' && (
               <table className="w-full text-xs">
-                <thead className="bg-gray-50 border-b">
+                <thead className="bg-nkz-surface-sunken border-b">
                   <tr>
                     <th className="text-left p-2">{t('notebook.colDate')}</th>
                     <th className="text-left p-2">{t('notebook.colParcel')}</th>
@@ -225,7 +225,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
                     <tr><td colSpan={7} className="p-4 text-center text-gray-400">{t('common.noData')}</td></tr>
                   ) : (
                     (notebook.tratamientos_fitosanitarios || []).map((row: any, i: number) => (
-                      <tr key={row.operation_id || i} className="border-b hover:bg-gray-50">
+                      <tr key={row.operation_id || i} className="border-b hover:bg-nkz-surface-sunken">
                         <td className="p-2 whitespace-nowrap">{row.fecha}</td>
                         <td className="p-2">{row.parcela_nombre}</td>
                         <td className="p-2 font-medium">{row.producto}</td>
@@ -243,7 +243,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
             {section === 'fertilizacion' && (
               <div className="space-y-3 p-2">
                 <table className="w-full text-xs">
-                  <thead className="bg-gray-50 border-b">
+                  <thead className="bg-nkz-surface-sunken border-b">
                     <tr>
                       <th className="text-left p-2">{t('notebook.colDate')}</th>
                       <th className="text-left p-2">{t('notebook.colParcel')}</th>
@@ -258,7 +258,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
                       <tr><td colSpan={6} className="p-4 text-center text-gray-400">{t('common.noData')}</td></tr>
                     ) : (
                       (notebook.fertilizaciones || []).map((row: any, i: number) => (
-                        <tr key={row.operation_id || i} className="border-b hover:bg-gray-50">
+                        <tr key={row.operation_id || i} className="border-b hover:bg-nkz-surface-sunken">
                           <td className="p-2 whitespace-nowrap">{row.fecha}</td>
                           <td className="p-2">{row.parcela_nombre}</td>
                           <td className="p-2 font-medium">
@@ -277,7 +277,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
                 </table>
 
                 {Object.keys(planesFast).length > 0 && (
-                  <div className="bg-emerald-50 border border-emerald-200 rounded p-2.5 text-xs space-y-1">
+                  <div className="bg-emerald-50 border border-emerald-200 rounded p-3 text-xs space-y-1">
                     <div className="font-semibold text-emerald-900">{t('notebook.fastPlansTitle')}</div>
                     {Object.entries(planesFast).map(([pid, plan]: [string, any]) => (
                       <div key={pid} className="text-emerald-800 flex flex-wrap gap-2">
@@ -294,7 +294,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
 
             {section === 'riegos' && (
               <table className="w-full text-xs">
-                <thead className="bg-gray-50 border-b">
+                <thead className="bg-nkz-surface-sunken border-b">
                   <tr>
                     <th className="text-left p-2">{t('notebook.colDate')}</th>
                     <th className="text-left p-2">{t('notebook.colParcel')}</th>
@@ -308,7 +308,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
                     <tr><td colSpan={5} className="p-4 text-center text-gray-400">{t('common.noData')}</td></tr>
                   ) : (
                     (notebook.riegos || []).map((row: any, i: number) => (
-                      <tr key={row.operation_id || i} className="border-b hover:bg-gray-50">
+                      <tr key={row.operation_id || i} className="border-b hover:bg-nkz-surface-sunken">
                         <td className="p-2 whitespace-nowrap">{row.fecha}</td>
                         <td className="p-2">{row.parcela_nombre}</td>
                         <td className="p-2">{row.volumen_m3_ha} m³/ha</td>
@@ -323,7 +323,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
 
             {section === 'labores' && (
               <table className="w-full text-xs">
-                <thead className="bg-gray-50 border-b">
+                <thead className="bg-nkz-surface-sunken border-b">
                   <tr>
                     <th className="text-left p-2">{t('notebook.colDate')}</th>
                     <th className="text-left p-2">{t('notebook.colParcel')}</th>
@@ -337,7 +337,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
                     <tr><td colSpan={5} className="p-4 text-center text-gray-400">{t('common.noData')}</td></tr>
                   ) : (
                     [...(notebook.siembras_y_labores || []), ...(notebook.cosechas || [])].map((row: any, i: number) => (
-                      <tr key={row.operation_id || i} className="border-b hover:bg-gray-50">
+                      <tr key={row.operation_id || i} className="border-b hover:bg-nkz-surface-sunken">
                         <td className="p-2 whitespace-nowrap">{row.fecha}</td>
                         <td className="p-2">{row.parcela_nombre}</td>
                         <td className="p-2">{row.tipo}</td>
@@ -360,7 +360,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
 
             {section === 'parcelas' && (
               <table className="w-full text-xs">
-                <thead className="bg-gray-50 border-b">
+                <thead className="bg-nkz-surface-sunken border-b">
                   <tr>
                     <th className="text-left p-2">{t('notebook.colParcel')}</th>
                     <th className="text-left p-2">SIGPAC</th>
@@ -374,7 +374,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
                     <tr><td colSpan={5} className="p-4 text-center text-gray-400">{t('common.noData')}</td></tr>
                   ) : (
                     (notebook.parcelas || []).map((row: any, i: number) => (
-                      <tr key={row.id || i} className="border-b hover:bg-gray-50">
+                      <tr key={row.id || i} className="border-b hover:bg-nkz-surface-sunken">
                         <td className="p-2 font-medium">{row.nombre}</td>
                         <td className="p-2 font-mono">{row.sigpac || '—'}</td>
                         <td className="p-2">{row.cultivo || '—'}</td>
@@ -401,14 +401,14 @@ export const CuadernoCampanyaPanel: React.FC = () => {
                       <div
                         key={i}
                         className={
-                          'rounded p-2.5 text-xs flex items-start gap-2 border ' +
+                          'rounded p-3 text-xs flex items-start gap-2 border ' +
                           (isErr
                             ? 'bg-red-50 border-red-200 text-red-800'
                             : 'bg-amber-50 border-amber-200 text-amber-800')
                         }
                       >
                         {isErr ? (
-                          <AlertCircle className="h-4 w-4 text-red-500 mt-0.5 flex-shrink-0" />
+                          <AlertCircle className="h-4 w-4 text-nkz-danger mt-0.5 flex-shrink-0" />
                         ) : (
                           <AlertTriangle className="h-4 w-4 text-amber-500 mt-0.5 flex-shrink-0" />
                         )}
