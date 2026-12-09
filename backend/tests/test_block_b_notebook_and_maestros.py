@@ -184,14 +184,15 @@ class TestCampaignNotebookAggregator:
         t = nb['tratamientos_fitosanitarios'][0]
         assert (t['aplicador_ropo'], t['aplicador_nombre'], t['equipo_roma']) == ('NA-2', 'Bea', 'ROMA-77')
         assert [a['numero_carne_ropo'] for a in nb['personal_ropo']] == ['NA-1']
-        # Control: a reference to another tenant's applicator resolves to nobody; the old fallback stays (step iii).
+        # Control: a reference to another tenant's applicator resolves to nobody, and the user who recorded
+        # the operation is never printed as its applicator.
         spray['hasOperator'] = {'type': 'Relationship', 'object': 'urn:nkz:cue:tenant-b:aplicador:2'}
         with patch('app.orion_client.query_entities', side_effect=_fake_query), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], aplicadores)), \
              patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
             t = build_campaign_notebook('acme', 2026)['tratamientos_fitosanitarios'][0]
-        assert t['aplicador_ropo'] == spray['operator'] and t['aplicador_nombre'] == ''
+        assert t['aplicador_ropo'] == '' and t['aplicador_nombre'] == ''
 
     def test_record_ledger_failure_aborts_notebook(self):
         from app.orion_client import SourceReadError

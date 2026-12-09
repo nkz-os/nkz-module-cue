@@ -171,6 +171,12 @@ def missing(copy: dict) -> List[str]:
         out.append('superficie_tratada_ha')
     if not (copy.get('cultivo_eppo') or copy.get('cultivo_nombre') or copy.get('situacion_tierra')):
         out.append('cultivo_o_situacion')
+    # Orden APA/204/2023 annex II §II.3: who applied it (a row of the applicator master, which holds the
+    # ROPO card) and with which equipment. A declared free-text applicator is not enough to send.
+    if not copy.get('aplicador'):
+        out.append('aplicador')
+    if not copy.get('equipo_roma'):
+        out.append('equipo')
     return out
 
 

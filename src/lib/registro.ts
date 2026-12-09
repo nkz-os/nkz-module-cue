@@ -44,7 +44,7 @@ export const KNOWN_CAUSES = [
   'cosecha_mismo_dia',
 ];
 const KNOWN_RULES = ['producto_autorizado', 'producto_autorizado_cultivo', 'dosis_legal', 'plazo_seguridad'];
-const KNOWN_MISSING = ['numero_registro', 'dosis', 'superficie_tratada_ha', 'cultivo_o_situacion'];
+const KNOWN_MISSING = ['numero_registro', 'dosis', 'superficie_tratada_ha', 'cultivo_o_situacion', 'aplicador', 'equipo'];
 const KNOWN_ERRORS = [
   'situacion_tierra_invalid', 'land_situation_not_needed', 'record_withdrawn', 'record_in_submission',
   'legal_copy_missing', 'legal_copy_stale', 'record_not_found', 'ledger_unavailable',

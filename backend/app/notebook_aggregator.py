@@ -97,7 +97,8 @@ def spraying_fields(op: dict) -> dict:
         'volumen_caldo_l_ha': _float_or_none(op.get('sprayVolumeLHa')),
         # `machine` (official Agrifood term) is what field-ops writes; the other two names are legacy.
         'equipo_roma': machine_id(op.get('machine')) or _unwrap(op.get('equipmentRoma')) or _unwrap(op.get('equipmentRef')) or '',
-        'aplicador_ropo': _unwrap(op.get('applicatorRopo')) or _unwrap(op.get('operator')) or '',
+        # `operator` is the user who recorded the operation, not the applicator: never read as one.
+        'aplicador_ropo': _unwrap(op.get('applicatorRopo')) or '',
         'asesor_gip': _unwrap(op.get('advisorRopo')) or '',
         'justificacion_gip': _unwrap(op.get('gipJustification')) or '',
         'lote': _unwrap(op.get('batchNumber')) or '',

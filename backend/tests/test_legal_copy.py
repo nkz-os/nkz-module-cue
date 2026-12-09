@@ -7,6 +7,7 @@ from app import legal_copy as lc
 OP = 'urn:ngsi-ld:AgriParcelOperation:acme:op-1'
 PARCEL = 'urn:ngsi-ld:AgriParcel:acme:p-1'
 CROP = 'urn:ngsi-ld:AgriCrop:acme:p-1:declared-2026'
+APPLICATOR = {'id': 1, 'nombre': 'Ana', 'numero_carne_ropo': 'NA-1', 'nivel_capacitacion': 'cualificado'}
 
 
 def D(v):
@@ -24,6 +25,7 @@ def op(**over):
         'refAgriParcel': {'type': 'Relationship', 'object': PARCEL},
         'productName': P('Producto A'), 'productRegistryRef': P('ES-00001'),
         'productRate': P(1.5), 'productRateUnit': P('L/ha'), 'treatedAreaHa': P(2.5), 'targetPest': P('Oidio'),
+        'machine': P([{'idmachine': 'ROMA-1'}]),
     }
     base.update(over)
     return {k: v for k, v in base.items() if v is not None}
@@ -44,7 +46,8 @@ def crop(**over):
 
 
 def build(o=None, **kw):
-    args = {'parcel': parcel(), 'crop': crop(), 'crop_ref': CROP, 'enclosures': None, 'applicator': None, 'version': 1}
+    args = {'parcel': parcel(), 'crop': crop(), 'crop_ref': CROP, 'enclosures': None, 'applicator': APPLICATOR,
+            'version': 1}
     args.update(kw)
     return lc.build(o or op(), **args)
 
@@ -212,3 +215,27 @@ class TestReadSources:
         with pytest.raises(lc.LegalCopyError) as e:
             lc.read_sources('acme', op(), get, lambda t, ps: [])
         assert (e.value.code, e.value.status) == ('parcel_not_found', 422)
+
+
+class TestApplicatorAndEquipment:
+    """Orden APA/204/2023 annex II §II.3: the applicator and the equipment are part of the record."""
+
+    def test_complete_copy_lacks_nothing(self):
+        assert build()['faltan'] == []
+
+    def test_without_an_applicator_of_the_master(self):
+        assert build(applicator=None)['faltan'] == ['aplicador']
+
+    def test_a_declared_free_text_applicator_is_not_enough(self):
+        c = build(op(applicatorRopo=P('NA-9')), applicator=None)
+        assert c['aplicador_declarado'] == 'NA-9' and c['faltan'] == ['aplicador']
+
+    def test_the_user_who_recorded_it_is_not_the_applicator(self):
+        c = build(op(operator=P('6f1c2a9e-0000-4000-8000-000000000001')), applicator=None)
+        assert c['aplicador_declarado'] is None and 'aplicador' in c['faltan']
+
+    def test_without_equipment(self):
+        assert build(op(machine=None))['faltan'] == ['equipo']
+
+    def test_legacy_equipment_name_still_counts(self):
+        assert build(op(machine=None, equipmentRoma=P('ROMA-2')))['faltan'] == []

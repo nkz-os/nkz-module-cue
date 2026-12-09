@@ -59,6 +59,8 @@ describe('registro', () => {
     expect(ruleKey('dosis_legal')).toBe('registro.rule.dosis_legal');
     expect(ruleKey('zzz')).toBe('registro.rule.other');
     expect(missingKey('cultivo_o_situacion')).toBe('registro.missing.cultivo_o_situacion');
+    expect(missingKey('aplicador')).toBe('registro.missing.aplicador');
+    expect(missingKey('equipo')).toBe('registro.missing.equipo');
     expect(missingKey('zzz')).toBe('registro.missing.other');
     expect(completionErrorKey({ error: 'land_situation_not_needed' })).toBe('registro.error.land_situation_not_needed');
     expect(completionErrorKey({ error: 'HTTP 500' })).toBe('registro.error.generic');
