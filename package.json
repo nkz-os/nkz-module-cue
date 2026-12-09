@@ -15,7 +15,8 @@
     "build:module": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:host-classes": "node scripts/check-host-classes.mjs $(find src -name '*.tsx')"
   },
   "dependencies": {
     "@nekazari/design-tokens": "^0.1.0-alpha.0",

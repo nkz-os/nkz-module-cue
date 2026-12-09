@@ -9,9 +9,9 @@ import {
 
 const BADGE: Record<string, string> = {
   valido: 'bg-green-100 text-green-800',
-  no_valido: 'bg-red-100 text-red-700',
+  no_valido: 'bg-nkz-danger-soft text-nkz-danger-strong',
   no_validado: 'bg-amber-100 text-amber-800',
-  none: 'bg-gray-100 text-gray-600',
+  none: 'bg-nkz-bg-muted text-gray-600',
 };
 
 const LandSituationForm: React.FC<{ row: RegistroRow; onSaved: () => void }> = ({ row, onSaved }) => {
@@ -50,18 +50,18 @@ const LandSituationForm: React.FC<{ row: RegistroRow; onSaved: () => void }> = (
         maxLength={LAND_SITUATION_MAX}
         placeholder={t('registro.landSituation.placeholder')}
         onChange={(e) => setText(e.target.value)}
-        className="border border-gray-300 rounded px-2.5 py-1.5 text-sm bg-white flex-1"
+        className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-white flex-1"
       />
       <button
         type="button"
         onClick={save}
         disabled={saving}
-        className="px-2.5 py-1.5 text-xs border border-gray-300 rounded hover:bg-gray-50 flex items-center gap-1 disabled:opacity-50"
+        className="px-2.5 py-1.5 text-xs border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50"
       >
         {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
         {t('registro.landSituation.save')}
       </button>
-      {error && <span className="text-xs text-red-700">{error}</span>}
+      {error && <span className="text-xs text-nkz-danger-strong">{error}</span>}
     </div>
   );
 };
@@ -76,7 +76,7 @@ const RegistroCard: React.FC<{ row: RegistroRow; onChanged: () => void }> = ({ r
   const withdrawn = row.estado_registro === 'anulado';
 
   return (
-    <div className={`border rounded-lg p-3 ${withdrawn ? 'bg-gray-50 border-gray-200' : 'bg-white border-gray-200'}`}>
+    <div className={`border rounded-lg p-3 ${withdrawn ? 'bg-nkz-surface-sunken border-nkz-border' : 'bg-white border-nkz-border'}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="font-semibold text-gray-900 text-sm">{row.producto || t('registro.noProduct')}</div>
@@ -90,7 +90,7 @@ const RegistroCard: React.FC<{ row: RegistroRow; onChanged: () => void }> = ({ r
           )}
           <span className={`text-xs font-medium px-2 py-0.5 rounded ${BADGE[state] || BADGE.none}`}>{t(validationKey(row))}</span>
           {isSendable(row) && (
-            <span className="text-xs text-green-700 flex items-center gap-1">
+            <span className="text-xs text-nkz-success-strong flex items-center gap-1">
               <CheckCircle className="h-3.5 w-3.5" />
               {t('registro.sendable')}
             </span>
@@ -122,7 +122,7 @@ const RegistroCard: React.FC<{ row: RegistroRow; onChanged: () => void }> = ({ r
       )}
 
       {missing.length > 0 && !withdrawn && (
-        <div className="mt-1 text-xs text-red-700">
+        <div className="mt-1 text-xs text-nkz-danger-strong">
           {t('registro.missingLabel')}: {missing.map((m) => t(missingKey(m))).join(', ')}
         </div>
       )}
@@ -178,19 +178,19 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="bg-cyan-50 border border-cyan-200 rounded-lg p-3 text-xs text-cyan-800 flex items-start gap-2">
+      <div className="bg-nkz-accent-soft border border-nkz-accent-light rounded-lg p-3 text-xs text-nkz-accent-strong flex items-start gap-2">
         <ShieldCheck className="h-4 w-4 text-cyan-600 mt-0.5 flex-shrink-0" />
         <span>{t('registro.notice')}</span>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-gray-200 rounded-lg p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-nkz-border rounded-lg p-3">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <label className="text-xs font-medium text-gray-700">{t('notebook.campaign')}</label>
             <select
               value={campaign}
               onChange={(e) => setCampaign(Number(e.target.value))}
-              className="border border-gray-300 rounded px-2.5 py-1.5 text-sm bg-white"
+              className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-white"
             >
               {years.map((y) => (
                 <option key={y} value={y}>{y}</option>
@@ -201,7 +201,7 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
             type="button"
             onClick={load}
             disabled={loading}
-            className="px-2.5 py-1.5 text-xs border border-gray-300 rounded hover:bg-gray-50 flex items-center gap-1 disabled:opacity-50"
+            className="px-2.5 py-1.5 text-xs border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             {t('notebook.refresh')}
@@ -212,7 +212,7 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
             type="button"
             onClick={() => download('csv')}
             disabled={loading || exporting !== null}
-            className="px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white rounded hover:bg-emerald-800 flex items-center gap-1.5 disabled:opacity-50"
+            className="px-3 py-1.5 text-xs font-medium bg-nkz-success-strong text-white rounded flex items-center gap-1.5 disabled:opacity-50"
           >
             {exporting === 'csv' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5" />}
             {t('registro.exportCsv')}
@@ -221,7 +221,7 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
             type="button"
             onClick={() => download('json')}
             disabled={loading || exporting !== null}
-            className="px-3 py-1.5 text-xs font-medium bg-cyan-700 text-white rounded hover:bg-cyan-800 flex items-center gap-1.5 disabled:opacity-50"
+            className="px-3 py-1.5 text-xs font-medium bg-nkz-accent-base text-white rounded hover:bg-nkz-accent-strong flex items-center gap-1.5 disabled:opacity-50"
           >
             {exporting === 'json' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
             {t('registro.exportJson')}
@@ -230,15 +230,15 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
       </div>
 
       {error && (
-        <div className="bg-red-50 border border-red-200 rounded p-3 flex items-center gap-2 text-sm text-red-700">
-          <AlertCircle className="h-4 w-4 text-red-500 flex-shrink-0" />
+        <div className="bg-red-50 border border-red-200 rounded p-3 flex items-center gap-2 text-sm text-nkz-danger-strong">
+          <AlertCircle className="h-4 w-4 text-nkz-danger flex-shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {loading ? (
         <div className="flex justify-center py-8">
-          <Loader2 className="h-6 w-6 animate-spin text-cyan-700" />
+          <Loader2 className="h-6 w-6 animate-spin text-nkz-accent-base" />
         </div>
       ) : !error && rows.length === 0 ? (
         <div className="text-center py-12 text-gray-400 text-sm">{t('registro.empty')}</div>
