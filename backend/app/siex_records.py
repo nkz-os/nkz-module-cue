@@ -732,12 +732,14 @@ def restore(tenant: str, record_type: str, entity_id: str) -> tuple[int, dict]:
         conn.close()
 
 
-def state(tenant: str, urn: str) -> tuple[int, dict]:
+def state(tenant: str, urn: str, proposed_applicator: Optional[str] = None) -> tuple[int, dict]:
     """State of a record by URN, for readers that find a dangling workRecord or correct an operation.
 
     Besides the state: whether a submission holds it (``bloqueo_envio``, the submission state or None),
     the verdict, and the applicator and equipment its legal copy carries. The applicator comes as the
     reference the operation would name (never its personal data), so a reader compares it as text.
+    With ``proposed_applicator`` (a reference), also whether it names an applicator of this tenant's
+    master (active or not), as a registration would resolve it: ``aplicador_propuesto_valido``.
     """
     operation_urn_for_record(urn)  # rejects anything that is not a record URN
     conn = _conn()
@@ -750,12 +752,16 @@ def state(tenant: str, urn: str) -> tuple[int, dict]:
             )
             row = cur.fetchone()
             locked = _locking_submission(cur, urn) if row else None
+            proposed = {}
+            if proposed_applicator is not None:
+                named = applicator_id(proposed_applicator, tenant)
+                proposed['aplicador_propuesto_valido'] = bool(named is not None and _applicator(cur, tenant, named))
     finally:
         conn.close()
     if not row:
-        return 404, {'id': urn, 'estado': 'desconocido'}
+        return 404, {'id': urn, 'estado': 'desconocido', **proposed}
     legal = row.get('campos_legales') or {}
-    return 200, {'id': urn, 'estado': row['estado'], 'version': row['version'],
+    return 200, {'id': urn, 'estado': row['estado'], 'version': row['version'], **proposed,
                  'operation_id': row['operation_urn'],
                  'bloqueo_envio': locked,
                  'validacion_estado': row.get('validacion_estado'),

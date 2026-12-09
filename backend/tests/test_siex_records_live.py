@@ -661,3 +661,23 @@ def test_state_of_a_record_without_applicator_or_equipment():
     st = sr.state(TENANT, body['id'])[1]
     assert (st['aplicador_ref'], st['equipo_roma']) == (None, None)
     assert sr.state('tenant-b', body['id'])[0] == 404  # another tenant never reads it
+
+
+def test_state_says_whether_a_proposed_applicator_is_in_the_master():
+    from app.applicator_ref import applicator_ref
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': make_op()})
+    left = db("INSERT INTO cue_aplicador_ropo (tenant_id, nombre, numero_carne_ropo, activo) VALUES "
+              "(%s, 'A', %s, false) RETURNING id", (TENANT, uuid.uuid4().hex[:12]))[0]['id']
+    other = db("INSERT INTO cue_aplicador_ropo (tenant_id, nombre, numero_carne_ropo, activo) VALUES "
+               "('tenant-b', 'B', %s, true) RETURNING id", (uuid.uuid4().hex[:12],))[0]['id']
+    valid = lambda ref: sr.state(TENANT, body['id'], ref)[1]['aplicador_propuesto_valido']  # noqa: E731
+    assert valid(applicator_ref(TENANT, left)) is True             # left since: still who applied it
+    assert valid(applicator_ref(TENANT, 999999999)) is False       # no such row
+    assert valid(applicator_ref('tenant-b', other)) is False       # another tenant's reference
+    assert valid(f'urn:nkz:cue:{TENANT}:aplicador:{other}') is False  # this tenant's form, another tenant's row
+    assert valid('Ana') is False
+    assert 'aplicador_propuesto_valido' not in sr.state(TENANT, body['id'])[1]
+    # Without a record the answer still says it (a correction checks it before registering).
+    missing = body['id'] + 'x'
+    status, st = sr.state(TENANT, missing, applicator_ref(TENANT, left))
+    assert status == 404 and st['aplicador_propuesto_valido'] is True
