@@ -1234,8 +1234,9 @@ def restore_fertilizacion(fertilizacion_id):
 @cue_bp.route('/registros/<urn>/estado', methods=['GET'])
 @require_auth
 def record_state(urn):
-    """State of a record by URN (vigente | anulado | desconocido)."""
-    return _record_response(siex_records.state, get_current_tenant(), urn)
+    """State of a record by URN (vigente | anulado | desconocido); ``?aplicador=<ref>`` also says whether
+    that reference names an applicator of this tenant's master."""
+    return _record_response(siex_records.state, get_current_tenant(), urn, request.args.get('aplicador'))
 
 
 # =========================================================================

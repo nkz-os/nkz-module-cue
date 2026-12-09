@@ -215,6 +215,16 @@ class TestRoutes:
         assert r.status_code == 200
         assert st.call_args[0][0] == 'acme'
 
+    def test_state_route_passes_the_proposed_applicator(self, client, monkeypatch):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        ref = 'urn:nkz:cue:acme:aplicador:4'
+        with patch('app.siex_records.state', return_value=(200, {'estado': 'vigente'})) as st:
+            r = client.get('/api/modules/cue/registros/urn:ngsi-ld:AgriPhytosanitary:acme:op-1/estado',
+                           query_string={'aplicador': ref},
+                           headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
+        assert r.status_code == 200
+        assert st.call_args[0] == ('acme', 'urn:ngsi-ld:AgriPhytosanitary:acme:op-1', ref)
+
     def test_ledger_down_is_503(self, client, monkeypatch):
         import psycopg2
         with patch('app.siex_records._conn', side_effect=psycopg2.OperationalError('down')):
