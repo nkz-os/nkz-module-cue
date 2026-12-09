@@ -22,7 +22,7 @@ import psycopg2
 import psycopg2.extras
 
 from . import legal_copy
-from .applicator_ref import applicator_id
+from .applicator_ref import applicator_id, applicator_ref
 from .common.db import get_postgres_url
 from .notebook_aggregator import _unwrap, fertilization_fields, spraying_fields
 from .rules.engine import RulesUnavailable, assess_tratamiento
@@ -733,22 +733,34 @@ def restore(tenant: str, record_type: str, entity_id: str) -> tuple[int, dict]:
 
 
 def state(tenant: str, urn: str) -> tuple[int, dict]:
-    """State of a record by URN, for readers that find a dangling workRecord."""
+    """State of a record by URN, for readers that find a dangling workRecord or correct an operation.
+
+    Besides the state: whether a submission holds it (``bloqueo_envio``, the submission state or None),
+    the verdict, and the applicator and equipment its legal copy carries. The applicator comes as the
+    reference the operation would name (never its personal data), so a reader compares it as text.
+    """
     operation_urn_for_record(urn)  # rejects anything that is not a record URN
     conn = _conn()
     try:
         with conn.cursor() as cur:
             cur.execute(
-                'SELECT estado, version, operation_urn FROM cue_registro_siex WHERE urn = %s AND tenant_id = %s',
+                'SELECT estado, version, operation_urn, aplicador_id, validacion_estado, campos_legales '
+                'FROM cue_registro_siex WHERE urn = %s AND tenant_id = %s',
                 (urn, tenant),
             )
             row = cur.fetchone()
+            locked = _locking_submission(cur, urn) if row else None
     finally:
         conn.close()
     if not row:
         return 404, {'id': urn, 'estado': 'desconocido'}
+    legal = row.get('campos_legales') or {}
     return 200, {'id': urn, 'estado': row['estado'], 'version': row['version'],
-                 'operation_id': row['operation_urn']}
+                 'operation_id': row['operation_urn'],
+                 'bloqueo_envio': locked,
+                 'validacion_estado': row.get('validacion_estado'),
+                 'aplicador_ref': applicator_ref(tenant, row['aplicador_id']) if row.get('aplicador_id') else None,
+                 'equipo_roma': legal.get('equipo_roma')}
 
 
 def split_current(tenant: str, records: List[dict]) -> Tuple[List[dict], List[str]]:

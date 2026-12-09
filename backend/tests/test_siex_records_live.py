@@ -627,3 +627,37 @@ def test_export_reads_the_ledger_with_withdrawn_and_legacy_rows():
     assert (rows[legacy['id']]['copia_legal'], rows[legacy['id']]['fecha']) == ('ausente', day)
     # Other tenants never appear.
     assert all(r['registro_id'].startswith(f'urn:ngsi-ld:AgriPhytosanitary:{TENANT}:') for r in rows.values())
+
+
+def test_state_tells_a_corrector_what_the_record_holds():
+    from app.applicator_ref import applicator_ref
+    op = make_op(machine=[{'idmachine': 'ROMA-5'}])
+    mine = db("INSERT INTO cue_aplicador_ropo (tenant_id, nombre, numero_carne_ropo, activo) VALUES "
+              "(%s, 'A', %s, true) RETURNING id", (TENANT, uuid.uuid4().hex[:12]))[0]['id']
+    r = requests.post(f'{ORION}/ngsi-ld/v1/entities/{op}/attrs',
+                      json={'hasOperator': {'type': 'Relationship', 'object': applicator_ref(TENANT, mine)}},
+                      headers=_headers(), timeout=10)
+    assert r.status_code == 204, r.text
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    status, st = sr.state(TENANT, body['id'])
+    assert status == 200
+    assert (st['estado'], st['bloqueo_envio'], st['validacion_estado']) == ('vigente', None, 'valido')
+    assert (st['aplicador_ref'], st['equipo_roma']) == (applicator_ref(TENANT, mine), 'ROMA-5')
+    assert 'nombre' not in st and 'nif' not in st  # never the applicator's personal data
+
+    # A submission the administration holds locks it; a draft one does not.
+    draft = db("INSERT INTO cue_estado_envio (tenant_id, farm_id, estado) VALUES (%s, 'f', 'validado') RETURNING id",
+               (TENANT,))[0]['id']
+    sr.link_submission(draft, [{'id': body['id']}])
+    assert sr.state(TENANT, body['id'])[1]['bloqueo_envio'] is None
+    signed = db("INSERT INTO cue_estado_envio (tenant_id, farm_id, estado) VALUES (%s, 'f', 'firmado') RETURNING id",
+                (TENANT,))[0]['id']
+    sr.link_submission(signed, [{'id': body['id']}])
+    assert sr.state(TENANT, body['id'])[1]['bloqueo_envio'] == 'firmado'
+
+
+def test_state_of_a_record_without_applicator_or_equipment():
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': make_op()})
+    st = sr.state(TENANT, body['id'])[1]
+    assert (st['aplicador_ref'], st['equipo_roma']) == (None, None)
+    assert sr.state('tenant-b', body['id'])[0] == 404  # another tenant never reads it
