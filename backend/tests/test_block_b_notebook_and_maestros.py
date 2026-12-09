@@ -159,6 +159,40 @@ class TestCampaignNotebookAggregator:
         pending = [i for i in nb['incidencias'] if i.get('codigo') == 'PENDIENTE_REGISTRAR']
         assert [i['bloque'] for i in pending] == ['fertilizacion']
 
+    def test_the_applicator_the_operation_names_is_printed_from_the_master(self):
+        farms, parcels, ops = _sample_orion_data()
+        spray = dict(ops[0])
+        spray.pop('applicatorRopo')
+        spray['operator'] = '6f1c2a9e-0000-4000-8000-000000000001'  # the user who recorded it, not the applicator
+        spray['hasOperator'] = {'type': 'Relationship', 'object': 'urn:nkz:cue:acme:aplicador:2'}
+        spray['machine'] = {'type': 'Property', 'value': {'idmachine': 'ROMA-77'}}  # one-item list, collapsed
+
+        def _fake_query(etype, tenant, params=None):
+            return 200, {'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': [spray]}.get(etype, [])
+
+        later = date.today() + timedelta(days=365)
+        aplicadores = [
+            {'id': 1, 'nombre': 'Ana', 'numero_carne_ropo': 'NA-1', 'activo': True, 'fecha_caducidad': later},
+            # No longer active: still the one who made this treatment, not listed as current staff.
+            {'id': 2, 'nombre': 'Bea', 'numero_carne_ropo': 'NA-2', 'activo': False, 'fecha_caducidad': later},
+        ]
+        with patch('app.orion_client.query_entities', side_effect=_fake_query), \
+             patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], aplicadores)), \
+             patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
+             patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
+            nb = build_campaign_notebook('acme', 2026)
+        t = nb['tratamientos_fitosanitarios'][0]
+        assert (t['aplicador_ropo'], t['aplicador_nombre'], t['equipo_roma']) == ('NA-2', 'Bea', 'ROMA-77')
+        assert [a['numero_carne_ropo'] for a in nb['personal_ropo']] == ['NA-1']
+        # Control: a reference to another tenant's applicator resolves to nobody; the old fallback stays (step iii).
+        spray['hasOperator'] = {'type': 'Relationship', 'object': 'urn:nkz:cue:tenant-b:aplicador:2'}
+        with patch('app.orion_client.query_entities', side_effect=_fake_query), \
+             patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], aplicadores)), \
+             patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
+             patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
+            t = build_campaign_notebook('acme', 2026)['tratamientos_fitosanitarios'][0]
+        assert t['aplicador_ropo'] == spray['operator'] and t['aplicador_nombre'] == ''
+
     def test_record_ledger_failure_aborts_notebook(self):
         from app.orion_client import SourceReadError
         farms, parcels, ops = _sample_orion_data()
@@ -231,6 +265,17 @@ class TestMaestrosAndExportEndpoints:
         data = r.get_json()
         assert data[0]['numero_roma'] == '31/100'
         assert data[0]['iteaf_vigente'] is True
+
+    def test_maestros_applicators_carry_the_reference_the_operation_stores(self, client, monkeypatch):
+        fake_cur = MagicMock()
+        fake_cur.fetchall.return_value = [
+            {'id': 4, 'nombre': 'Ana', 'nif': '00000000T', 'numero_carne_ropo': 'NA-1', 'fecha_caducidad': None}]
+        fake_conn = MagicMock()
+        fake_conn.cursor.return_value = fake_cur
+        with patch('app.maestros_routes._get_pg_conn', return_value=fake_conn):
+            r = client.get('/api/modules/cue/aplicadores-ropo', headers=user_headers(monkeypatch, 'acme'))
+        assert r.status_code == 200
+        assert r.get_json()[0]['ref'] == 'urn:nkz:cue:acme:aplicador:4'
 
     def test_cuaderno_export_endpoint_xlsx(self, client, monkeypatch):
         monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
