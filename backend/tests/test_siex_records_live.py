@@ -644,6 +644,9 @@ def test_state_tells_a_corrector_what_the_record_holds():
     assert (st['estado'], st['bloqueo_envio'], st['validacion_estado']) == ('vigente', None, 'valido')
     assert (st['aplicador_ref'], st['equipo_roma']) == (applicator_ref(TENANT, mine), 'ROMA-5')
     assert 'nombre' not in st and 'nif' not in st  # never the applicator's personal data
+    # A corrector finds the record from the operation id alone (the link may be missing): same id, record type.
+    assert st['operation_id'] == op
+    assert body['id'] == op.replace('urn:ngsi-ld:AgriParcelOperation:', 'urn:ngsi-ld:AgriPhytosanitary:', 1)
 
     # A submission the administration holds locks it; a draft one does not.
     draft = db("INSERT INTO cue_estado_envio (tenant_id, farm_id, estado) VALUES (%s, 'f', 'validado') RETURNING id",
@@ -681,3 +684,27 @@ def test_state_says_whether_a_proposed_applicator_is_in_the_master():
     missing = body['id'] + 'x'
     status, st = sr.state(TENANT, missing, applicator_ref(TENANT, left))
     assert status == 404 and st['aplicador_propuesto_valido'] is True
+
+
+def _set_operator(op, ref):
+    r = requests.post(f'{ORION}/ngsi-ld/v1/entities/{op}/attrs',
+                      json={'hasOperator': {'type': 'Relationship', 'object': ref}}, headers=_headers(), timeout=10)
+    assert r.status_code == 204, r.text
+
+
+def test_state_after_a_rebuild_is_what_a_corrector_predicts():
+    """field-ops decides whether a record lags from state(): a rebuild must give what it predicts."""
+    from app.applicator_ref import applicator_ref
+    row_applicator = db("INSERT INTO cue_aplicador_ropo (tenant_id, nombre, numero_carne_ropo, activo) VALUES "
+                        "(%s, 'A', %s, true) RETURNING id", (TENANT, uuid.uuid4().hex[:12]))[0]['id']
+    # The operation names nobody and the row holds one: a rebuild keeps the row's.
+    op = make_op(equipmentRoma='ROMA-L')
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'aplicador_id': row_applicator})
+    sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
+    st = sr.state(TENANT, body['id'])[1]
+    assert st['aplicador_ref'] == applicator_ref(TENANT, row_applicator)
+    assert st['equipo_roma'] == 'ROMA-L'  # only the legacy name: read as the equipment
+    # The operation names an id this tenant's master does not have: a rebuild records nobody.
+    _set_operator(op, applicator_ref(TENANT, 999999999))
+    sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
+    assert sr.state(TENANT, body['id'])[1]['aplicador_ref'] is None
