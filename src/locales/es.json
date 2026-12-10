@@ -142,6 +142,8 @@
       "dosis": "dosis",
       "superficie_tratada_ha": "superficie tratada",
       "cultivo_o_situacion": "cultivo o situación de la tierra",
+      "aplicador": "aplicador (corrígelo en la operación, en Operaciones de campo)",
+      "equipo": "equipo de aplicación (corrígelo en la operación, en Operaciones de campo)",
       "other": "otro dato obligatorio"
     },
     "legalCopy": {

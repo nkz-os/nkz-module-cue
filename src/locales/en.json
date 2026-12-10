@@ -142,6 +142,8 @@
       "dosis": "dose",
       "superficie_tratada_ha": "treated area",
       "cultivo_o_situacion": "crop or land situation",
+      "aplicador": "applicator (correct it on the operation, in Field operations)",
+      "equipo": "application equipment (correct it on the operation, in Field operations)",
       "other": "another required field"
     },
     "legalCopy": {

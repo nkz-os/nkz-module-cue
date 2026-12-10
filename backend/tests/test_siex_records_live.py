@@ -15,6 +15,7 @@ import pytest
 import requests
 
 from app import orion_client
+from app.applicator_ref import applicator_ref
 from app import siex_records as sr
 from app.etl import mapa_catalog as mc
 from tests.mapa_fixtures import SMALL, cex_product, exports, registry_product, uso
@@ -142,7 +143,7 @@ def test_create_is_idempotent_and_writes_official_record():
     assert (VALIDATIONS[0]['cultivo_eppo'], VALIDATIONS[0]['cultivo_nombre']) == (None, None)
     assert VALIDATIONS[0]['numero_registro'] == 'ES-00001'
     assert body['validacion_estado'] == 'valido'
-    assert body['faltan'] == ['superficie_tratada_ha', 'cultivo_o_situacion']
+    assert body['faltan'] == ['superficie_tratada_ha', 'cultivo_o_situacion', 'aplicador', 'equipo']
     row = db('SELECT validacion_estado, campos_legales FROM cue_registro_siex WHERE urn = %s', (urn,))[0]
     assert row['validacion_estado'] == 'valido' and row['campos_legales']['version'] == 1
 
@@ -269,8 +270,8 @@ def test_broker_conflict_without_ledger_row_is_recovered():
 def test_user_start_time_and_crop_of_the_day_are_fixed_in_the_legal_copy():
     crop = make_crop()
     # 10-11 at 23:30 in the Azores: the next UTC date.
-    op = make_op(crop=crop, timeSource='user', startedAt='2026-11-11T00:30:00Z', endedAt='2026-11-11T00:30:00Z',
-                 phenologicalStage='07', treatedAreaHa=2.5)
+    op = complete_op(crop=crop, timeSource='user', startedAt='2026-11-11T00:30:00Z', endedAt='2026-11-11T00:30:00Z',
+                     phenologicalStage='07', treatedAreaHa=2.5)
     status, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
     assert status == 201 and body['faltan'] == []
     rec = broker_get(body['id'])[1]
@@ -379,6 +380,13 @@ def _operator(op, ref):
     assert r.status_code == 204, r.text
 
 
+def complete_op(**attrs):
+    """A spraying with the equipment and an applicator of the master (Orden APA/204/2023 annex II §II.3)."""
+    op = make_op(machine=[{'idmachine': 'ROMA-1'}], **attrs)
+    _operator(op, applicator_ref(TENANT, _applicator()))
+    return op
+
+
 def _ledger_applicator(urn):
     return db('SELECT aplicador_id FROM cue_registro_siex WHERE urn = %s', (urn,))[0]['aplicador_id']
 
@@ -459,7 +467,7 @@ def test_notebook_reads_record_states_from_the_ledger():
 
 
 def test_land_situation_completes_a_treatment_without_crop():
-    op = make_op(treatedAreaHa=1.0)
+    op = complete_op(treatedAreaHa=1.0)
     _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
     assert body['faltan'] == ['cultivo_o_situacion']
     entity_id = body['id'].rsplit(':', 1)[1]
@@ -594,14 +602,14 @@ def test_an_interval_in_text_is_judged_again_once_the_parcel_has_a_harvest(monke
 
 
 def test_only_valid_complete_treatments_can_be_sent():
-    ok_op = make_op(crop=make_crop(), treatedAreaHa=1.0)
+    ok_op = complete_op(crop=make_crop(), treatedAreaHa=1.0)
     _, ok = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': ok_op})
     _, incomplete = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': make_op()})
     sr.require_submittable(TENANT, [{'id': ok['id']}])
     with pytest.raises(sr.RecordError) as e:
         sr.require_submittable(TENANT, [{'id': ok['id']}, {'id': incomplete['id']}])
     assert e.value.extra['registros'] == [{'id': incomplete['id'], 'motivos': [
-        'falta_superficie_tratada_ha', 'falta_cultivo_o_situacion']}]
+        'falta_superficie_tratada_ha', 'falta_cultivo_o_situacion', 'falta_aplicador', 'falta_equipo']}]
     # A row written by an older cue (no legal copy) waits for a new registration.
     db('UPDATE cue_registro_siex SET campos_legales = NULL, validacion_estado = NULL WHERE urn = %s', (ok['id'],))
     with pytest.raises(sr.RecordError) as e:
@@ -708,3 +716,48 @@ def test_state_after_a_rebuild_is_what_a_corrector_predicts():
     _set_operator(op, applicator_ref(TENANT, 999999999))
     sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
     assert sr.state(TENANT, body['id'])[1]['aplicador_ref'] is None
+
+
+def test_applicator_and_equipment_are_required_to_send():
+    op = make_op(crop=make_crop(), treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert body['faltan'] == ['aplicador', 'equipo']
+    with pytest.raises(sr.RecordError) as e:
+        sr.require_submittable(TENANT, [{'id': body['id']}])
+    assert e.value.extra['registros'][0]['motivos'] == ['falta_aplicador', 'falta_equipo']
+    # Corrected on the operation and registered again: now it can be sent.
+    _operator(op, applicator_ref(TENANT, _applicator()))
+    r = requests.post(f'{ORION}/ngsi-ld/v1/entities/{op}/attrs',
+                      json={'machine': {'type': 'Property', 'value': [{'idmachine': 'ROMA-1'}]}},
+                      headers=_headers(), timeout=10)
+    assert r.status_code == 204, r.text
+    _, again = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
+    assert again['faltan'] == []
+    sr.require_submittable(TENANT, [{'id': body['id']}])
+
+
+def test_a_stored_copy_keeps_what_it_lacked_when_it_was_built():
+    """Owner decision (9-12): stored copies stay as they are; the new fields apply to new or re-registered ones."""
+    op = complete_op(crop=make_crop(), treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    # A copy built before the rule: no applicator, nothing missing.
+    db("UPDATE cue_registro_siex SET campos_legales = campos_legales - 'aplicador' - 'equipo_roma' "
+       "WHERE urn = %s", (body['id'],))
+    sr.require_submittable(TENANT, [{'id': body['id']}])
+    # Control: the same copy with the rule applied cannot be sent.
+    db("UPDATE cue_registro_siex SET campos_legales = jsonb_set(campos_legales, '{faltan}', '[\"aplicador\"]') "
+       "WHERE urn = %s", (body['id'],))
+    with pytest.raises(sr.RecordError):
+        sr.require_submittable(TENANT, [{'id': body['id']}])
+
+
+def test_completing_the_land_situation_applies_the_new_fields():
+    """Owner decision (9-12): completing the land situation is a new version, judged by the current rules."""
+    op = make_op(treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert body['faltan'] == ['cultivo_o_situacion', 'aplicador', 'equipo']
+    # Built under the old rules: only the land situation was missing.
+    db("UPDATE cue_registro_siex SET campos_legales = jsonb_set(campos_legales, '{faltan}', '[\"cultivo_o_situacion\"]') "
+       "WHERE urn = %s", (body['id'],))
+    _, done = sr.complete_land_situation(TENANT, body['id'].rsplit(':', 1)[1], {'situacion_tierra': 'barbecho'})
+    assert done['faltan'] == ['aplicador', 'equipo']
