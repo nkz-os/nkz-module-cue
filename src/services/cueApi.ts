@@ -240,6 +240,9 @@ export const registroApi = {
   },
   completeLandSituation: (entityId: string, situation: string) =>
     cuePost(`/tratamientos/${encodeURIComponent(entityId)}/campos-legales`, { situacion_tierra: situation.trim() }),
+  completeEnclosures: (entityId: string, refs: string[]) =>
+    cuePost(`/tratamientos/${encodeURIComponent(entityId)}/campos-legales`, { recintos: refs }),
+  lastEnclosures: (parcelUrn: string) => cueGet('/registro-fitosanitario/recintos', { parcela: parcelUrn }),
 };
 
 // Legal masters (ROMA equipment + ROPO applicators/advisors)

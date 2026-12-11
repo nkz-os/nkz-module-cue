@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  RegistroRow, completionErrorKey, cropOrSituation, entityIdOf, causeKey, isSendable, landSituationError,
+  RegistroRow, canChooseEnclosures, completionErrorKey, confirmedEnclosures, cropOrSituation, entityIdOf,
+  exceedsEnclosures, causeKey, isSendable, landSituationError,
   missingKey, needsLandSituation, ruleKey, rowsOf, validationKey,
 } from './registro';
 
@@ -65,6 +66,31 @@ describe('registro', () => {
     expect(completionErrorKey({ error: 'land_situation_not_needed' })).toBe('registro.error.land_situation_not_needed');
     expect(completionErrorKey({ error: 'HTTP 500' })).toBe('registro.error.generic');
     expect(completionErrorKey(new Error('x'))).toBe('registro.error.generic');
+  });
+
+  it('asks for the treated enclosures only where the parcel has several', () => {
+    const two = { recintos_parcela_detalle: [{ referencia: 'a' }, { referencia: 'b' }] };
+    expect(canChooseEnclosures(row(two))).toBe(true);
+    expect(canChooseEnclosures(row())).toBe(false);
+    expect(canChooseEnclosures(row({ recintos_parcela_detalle: [{ referencia: 'a' }] }))).toBe(false);
+    expect(canChooseEnclosures(row({ ...two, estado_registro: 'anulado' }))).toBe(false);
+    expect(canChooseEnclosures(row({ ...two, copia_legal: 'desfasada' }))).toBe(false);
+  });
+
+  it('takes as confirmed only what the user confirmed', () => {
+    expect(confirmedEnclosures(row({ recintos_sigpac: ['a'], recintos_confirmado_en: 'T' }))).toEqual(['a']);
+    expect(confirmedEnclosures(row({ recintos_sigpac: ['a'] }))).toEqual([]);
+    expect(confirmedEnclosures(row({ recintos_sigpac: 'sin_indicar', recintos_confirmado_en: 'T' }))).toEqual([]);
+  });
+
+  it('warns when the treated area is larger than the chosen enclosures', () => {
+    const r = row({ superficie_tratada_ha: 2.5,
+      recintos_parcela_detalle: [{ referencia: 'a', solape_ha: 1 }, { referencia: 'b', solape_ha: 2 }, { referencia: 'c' }] });
+    expect(exceedsEnclosures(r, ['a'])).toBe(true);
+    expect(exceedsEnclosures(r, ['a', 'b'])).toBe(false);
+    expect(exceedsEnclosures(r, ['a', 'c'])).toBe(false);
+    expect(exceedsEnclosures(r, [])).toBe(false);
+    expect(exceedsEnclosures({ ...r, superficie_tratada_ha: null }, ['a'])).toBe(false);
   });
 
   it('shows the crop of the day before the land situation', () => {

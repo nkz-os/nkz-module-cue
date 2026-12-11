@@ -9,11 +9,14 @@ const keys = [
   ...['valido', 'no_valido', 'no_validado', 'none'].map((s) => `registro.validation.${s}`),
   ...[...KNOWN_CAUSES, 'zzz'].map((c) => causeKey(c)!),
   ...['producto_autorizado', 'producto_autorizado_cultivo', 'dosis_legal', 'plazo_seguridad', 'zzz'].map(ruleKey),
-  ...['numero_registro', 'dosis', 'superficie_tratada_ha', 'cultivo_o_situacion', 'aplicador', 'equipo', 'zzz'].map(missingKey),
+  ...['numero_registro', 'dosis', 'superficie_tratada_ha', 'unidad_dosis', 'cultivo_o_situacion', 'recintos_tratados', 'aplicador', 'equipo', 'zzz'].map(missingKey),
   ...['situacion_tierra_invalid', 'land_situation_not_needed', 'record_withdrawn', 'record_in_submission',
-    'legal_copy_missing', 'legal_copy_stale', 'record_not_found', 'ledger_unavailable', 'zzz']
+    'legal_copy_missing', 'legal_copy_stale', 'record_not_found', 'ledger_unavailable', 'recintos_invalid',
+    'enclosures_not_needed', 'zzz']
     .map((code) => completionErrorKey({ error: code })),
   'registro.legalCopy.ausente', 'registro.legalCopy.desfasada',
+  ...['label', 'overlap', 'save', 'copyLast', 'noLast', 'lastError', 'empty', 'confirmed', 'change', 'exceeds']
+    .map((k) => `registro.enclosures.${k}`),
   'registro.landSituation.empty', 'registro.landSituation.tooLong', 'nav.registro', 'registro.harvestNotBefore',
 ];
 

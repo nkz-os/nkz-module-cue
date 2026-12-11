@@ -3,7 +3,8 @@ import { useTranslation } from '@nekazari/sdk';
 import { AlertCircle, AlertTriangle, CheckCircle, Download, FileSpreadsheet, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { registroApi } from '../services/cueApi';
 import {
-  LAND_SITUATION_MAX, RegistroRow, causeKey, completionErrorKey, cropOrSituation, entityIdOf, isSendable,
+  LAND_SITUATION_MAX, RegistroRow, canChooseEnclosures, causeKey, completionErrorKey, confirmedEnclosures,
+  cropOrSituation, enclosuresOf, entityIdOf, exceedsEnclosures, isSendable,
   landSituationError, missingKey, missingOf, needsLandSituation, ruleKey, rowsOf, validationKey,
 } from '../lib/registro';
 
@@ -62,6 +63,106 @@ const LandSituationForm: React.FC<{ row: RegistroRow; onSaved: () => void }> = (
         {t('registro.landSituation.save')}
       </button>
       {error && <span className="text-xs text-nkz-danger-strong">{error}</span>}
+    </div>
+  );
+};
+
+export const EnclosuresForm: React.FC<{ row: RegistroRow; onSaved: () => void }> = ({ row, onSaved }) => {
+  const { t } = useTranslation('cue');
+  const confirmed = confirmedEnclosures(row);
+  const all = enclosuresOf(row);
+  const [open, setOpen] = useState(confirmed.length === 0);
+  const [chosen, setChosen] = useState<string[]>(confirmed);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const toggle = (ref: string) => {
+    setMessage(null);
+    setChosen((now) => (now.includes(ref) ? now.filter((r) => r !== ref) : [...now, ref]));
+  };
+
+  // Only ticks the boxes: the user still has to save.
+  const copyLast = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const body = await registroApi.lastEnclosures(row.parcela_id as string);
+      const last: string[] = Array.isArray(body?.recintos) ? body.recintos : [];
+      const usable = last.filter((ref) => all.some((e) => e.referencia === ref));
+      if (usable.length > 0) setChosen(usable);
+      else setMessage(t('registro.enclosures.noLast'));
+    } catch {
+      setMessage(t('registro.enclosures.lastError'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async () => {
+    if (chosen.length === 0) {
+      setMessage(t('registro.enclosures.empty'));
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      await registroApi.completeEnclosures(entityIdOf(row.registro_id), chosen);
+      onSaved();
+    } catch (err) {
+      setMessage(t(completionErrorKey(err)));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const button = 'px-2.5 py-1.5 text-xs border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50';
+
+  if (!open) {
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-700">
+        <span>{t('registro.enclosures.confirmed')}: {confirmed.join(', ')}</span>
+        {exceedsEnclosures(row, confirmed) && <span className="text-amber-800">{t('registro.enclosures.exceeds')}</span>}
+        <button type="button" onClick={() => setOpen(true)} className={button}>{t('registro.enclosures.change')}</button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-2 space-y-2">
+      <div className="text-xs font-medium text-gray-700">{t('registro.enclosures.label')}</div>
+      {all.map((e) => (
+        <label key={e.referencia} className="flex items-center gap-1.5 text-xs text-gray-700 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={chosen.includes(e.referencia)}
+            onChange={() => toggle(e.referencia)}
+            className="rounded border-nkz-border-strong"
+          />
+          {[
+            e.referencia,
+            e.uso,
+            typeof e.solape_ha === 'number' ? t('registro.enclosures.overlap', { ha: e.solape_ha.toFixed(2) }) : null,
+          ].filter(Boolean).join(' · ')}
+        </label>
+      ))}
+      {exceedsEnclosures(row, chosen) && (
+        <div className="text-xs text-amber-800 flex items-start gap-1">
+          <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
+          <span>{t('registro.enclosures.exceeds')}</span>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={save} disabled={busy} className={button}>
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+          {t('registro.enclosures.save')}
+        </button>
+        {row.parcela_id && (
+          <button type="button" onClick={copyLast} disabled={busy} className={button}>
+            {t('registro.enclosures.copyLast')}
+          </button>
+        )}
+        {message && <span className="text-xs text-nkz-danger-strong">{message}</span>}
+      </div>
     </div>
   );
 };
@@ -130,6 +231,8 @@ const RegistroCard: React.FC<{ row: RegistroRow; onChanged: () => void }> = ({ r
       {row.copia_legal !== 'presente' && !withdrawn && (
         <div className="mt-1 text-xs text-gray-600">{t(`registro.legalCopy.${row.copia_legal}`)}</div>
       )}
+
+      {canChooseEnclosures(row) && <EnclosuresForm row={row} onSaved={onChanged} />}
 
       {needsLandSituation(row) && <LandSituationForm row={row} onSaved={onChanged} />}
     </div>

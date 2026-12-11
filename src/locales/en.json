@@ -145,6 +145,7 @@
       "cultivo_o_situacion": "crop or land situation",
       "aplicador": "applicator (correct it on the operation, in Field operations)",
       "equipo": "application equipment (correct it on the operation, in Field operations)",
+      "recintos_tratados": "treated SIGPAC enclosures",
       "other": "another required field"
     },
     "legalCopy": {
@@ -167,8 +168,22 @@
       "legal_copy_stale": "The legal copy is out of date: record it again from the operation",
       "record_not_found": "The treatment was not found",
       "ledger_unavailable": "The register is not available now; try again later",
-      "generic": "The land situation could not be saved"
+      "generic": "It could not be saved",
+      "recintos_invalid": "The ticked enclosures do not belong to this parcel",
+      "enclosures_not_needed": "This parcel does not have several SIGPAC enclosures"
     },
-    "harvestNotBefore": "Safety interval: do not harvest before {{date}}"
+    "harvestNotBefore": "Safety interval: do not harvest before {{date}}",
+    "enclosures": {
+      "label": "Which SIGPAC enclosures of the parcel were treated?",
+      "overlap": "{{ha}} ha of the parcel",
+      "save": "Save enclosures",
+      "copyLast": "Copy the last selection for this parcel",
+      "noLast": "There is no earlier selection for this parcel",
+      "lastError": "The last selection could not be read",
+      "empty": "Tick at least one enclosure",
+      "confirmed": "Treated enclosures",
+      "change": "Change",
+      "exceeds": "The treated area is larger than the ticked enclosures"
+    }
   }
 }

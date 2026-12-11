@@ -3,6 +3,14 @@
 
 export type ValidationState = 'valido' | 'no_valido' | 'no_validado';
 
+/** A SIGPAC enclosure the parcel touches: never said to be treated by itself. */
+export interface ParcelEnclosure {
+  referencia: string;
+  solape_ha?: number | null;
+  uso?: string | null;
+  consultado?: string | null;
+}
+
 export interface RegistroRow {
   registro_id: string;
   operacion_id: string | null;
@@ -33,6 +41,11 @@ export interface RegistroRow {
   validacion_avisos?: string[] | null;
   /** First harvest day the safety interval allows, while no harvest is recorded. */
   cosecha_no_antes_de?: string | null;
+  /** When the user confirmed which enclosures were treated. */
+  recintos_confirmado_en?: string | null;
+  recintos_avisos?: string[] | null;
+  /** Every enclosure of the parcel; absent from older backends. */
+  recintos_parcela_detalle?: ParcelEnclosure[] | null;
 }
 
 export const LAND_SITUATION_MAX = 200;
@@ -44,10 +57,11 @@ export const KNOWN_CAUSES = [
   'cosecha_mismo_dia',
 ];
 const KNOWN_RULES = ['producto_autorizado', 'producto_autorizado_cultivo', 'dosis_legal', 'plazo_seguridad'];
-const KNOWN_MISSING = ['numero_registro', 'dosis', 'unidad_dosis', 'superficie_tratada_ha', 'cultivo_o_situacion', 'aplicador', 'equipo'];
+const KNOWN_MISSING = ['numero_registro', 'dosis', 'unidad_dosis', 'superficie_tratada_ha', 'cultivo_o_situacion', 'recintos_tratados',
+  'aplicador', 'equipo'];
 const KNOWN_ERRORS = [
   'situacion_tierra_invalid', 'land_situation_not_needed', 'record_withdrawn', 'record_in_submission',
-  'legal_copy_missing', 'legal_copy_stale', 'record_not_found', 'ledger_unavailable',
+  'legal_copy_missing', 'legal_copy_stale', 'record_not_found', 'ledger_unavailable', 'recintos_invalid', 'enclosures_not_needed',
 ];
 
 /** Entity id the record routes take: the last segment of the record URN. */
@@ -70,6 +84,29 @@ export function missingOf(row: RegistroRow): string[] {
 export function needsLandSituation(row: RegistroRow): boolean {
   return row.estado_registro === 'vigente' && row.copia_legal === 'presente'
     && missingOf(row).includes('cultivo_o_situacion');
+}
+
+export function enclosuresOf(row: RegistroRow): ParcelEnclosure[] {
+  return Array.isArray(row.recintos_parcela_detalle) ? row.recintos_parcela_detalle : [];
+}
+
+/** The user says which enclosures were treated only where the parcel has several. */
+export function canChooseEnclosures(row: RegistroRow): boolean {
+  return row.estado_registro === 'vigente' && row.copia_legal === 'presente' && enclosuresOf(row).length > 1;
+}
+
+/** The selection confirmed on this record (empty when there is none). */
+export function confirmedEnclosures(row: RegistroRow): string[] {
+  return row.recintos_confirmado_en && Array.isArray(row.recintos_sigpac) ? row.recintos_sigpac : [];
+}
+
+/** More hectares treated than the chosen enclosures cover (same rule as the backend). */
+export function exceedsEnclosures(row: RegistroRow, chosen: string[]): boolean {
+  const area = row.superficie_tratada_ha;
+  if (typeof area !== 'number' || chosen.length === 0) return false;
+  const areas = chosen.map((ref) => enclosuresOf(row).find((e) => e.referencia === ref)?.solape_ha);
+  if (!areas.every((a): a is number => typeof a === 'number')) return false;
+  return area > areas.reduce((sum, a) => sum + a, 0) + 0.01;
 }
 
 /** Same rule as the backend send gate: valid, complete and with a current legal copy. */
@@ -102,7 +139,7 @@ export function missingKey(field: string): string {
   return KNOWN_MISSING.includes(field) ? `registro.missing.${field}` : 'registro.missing.other';
 }
 
-/** i18n key of a backend refusal of the land situation; a generic one for anything unknown. */
+/** i18n key of a backend refusal of a completed field; a generic one for anything unknown. */
 export function completionErrorKey(err: unknown): string {
   const code = (err as { error?: unknown } | null)?.error;
   return typeof code === 'string' && KNOWN_ERRORS.includes(code) ? `registro.error.${code}` : 'registro.error.generic';

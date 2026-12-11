@@ -433,6 +433,20 @@ class TestRegisterExport:
                ('ausente', '2026-05-01', 'ES-1', 'anulado', 'urn:p')
         assert list(row) == list(sr.EXPORT_COLUMNS)
 
+    def test_export_row_shows_the_enclosures(self):
+        legal = {'version': 1, 'recintos_sigpac': ['a'], 'superficie_tratada_ha': 5.0, 'recintos_confirmado_en': 'T',
+                 'recintos_parcela': [{'referencia': 'a', 'solape_ha': 1.0}, {'referencia': 'b', 'solape_ha': 2.0}]}
+        r = {'urn': 'urn:a', 'operation_urn': 'urn:op', 'version': 1, 'estado': 'vigente',
+             'validacion_estado': 'valido', 'validacion_detalle': None, 'campos_legales': legal, 'snapshot': {}}
+        row = sr._export_row(r)
+        assert (row['recintos_sigpac'], row['recintos_parcela'], row['recintos_confirmado_en']) == (['a'], ['a', 'b'], 'T')
+        assert row['recintos_avisos'] == ['superficie_mayor_que_recintos']
+        assert row['recintos_parcela_detalle'] == legal['recintos_parcela']
+        assert 'recintos_parcela_detalle' not in sr.EXPORT_COLUMNS
+        # A copy made before the enclosures were kept apart.
+        old = sr._export_row({**r, 'campos_legales': {'version': 1, 'recintos_sigpac': 'no_disponible'}})
+        assert (old['recintos_sigpac'], old['recintos_parcela'], old['recintos_avisos']) == ('no_disponible', None, None)
+
     def test_csv_route(self, client, monkeypatch):
         with patch('app.siex_records.export_register', return_value=[dict(self.ROW)]) as fn:
             r = client.get('/api/modules/cue/registro-fitosanitario/export?formato=csv&campana=2026',
@@ -614,3 +628,110 @@ class TestReviewFixes:
         assert detail['avisos'] == [{'rule': 'dosis_maxima_cultivo', 'valores': ['2 l/ha']}]
         assert detail['causa'] == 'sin_plaga' and detail['version_catalogo'] == 'v'
         assert verdict['avisos'][1]['rule'] == 'plagas_cultivo'  # the caller's verdict is not mutated
+
+
+class _LedgerCur:
+    def __init__(self, row):
+        self.row, self.sql = row, []
+
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+    def execute(self, sql, args=()):
+        self.sql.append((sql, args))
+
+    def fetchone(self):
+        return {'version': self.row['version'] + 1} if 'RETURNING' in self.sql[-1][0] else self.row
+
+    def updates(self):
+        return [a for s, a in self.sql if s.startswith('UPDATE')]
+
+
+class TestTreatedEnclosures:
+    @pytest.fixture
+    def ledger(self, monkeypatch):
+        def make(**legal):
+            row = {'urn': 'urn:ngsi-ld:AgriPhytosanitary:acme:op-1', 'estado': 'vigente', 'version': 3,
+                   'aplicador_id': 1, 'snapshot': {}, 'validacion_estado': 'valido', 'campos_legales': {
+                       'version': 3, 'numero_registro': 'ES-1', 'dosis': 1.0, 'unidad_dosis': 'L/ha',
+                       'superficie_tratada_ha': 1.0, 'cultivo_eppo': 'TRZAX', 'aplicador': {'id': 1}, 'equipo_roma': 'R',
+                       'recintos_parcela': [{'referencia': 'a'}, {'referencia': 'b'}],
+                       'recintos_sigpac': 'sin_indicar', 'recintos_confirmado_en': None,
+                       'faltan': ['recintos_tratados'], **legal}}
+            cur = _LedgerCur(row)
+
+            class Conn:
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+                def cursor(self): return cur
+                def close(self): pass
+            monkeypatch.setattr(sr, '_conn', Conn)
+            monkeypatch.setattr(sr, '_locking_submission', lambda c, urn: None)
+            return cur
+        return make
+
+    def test_confirming_them_makes_a_new_version(self, ledger):
+        cur = ledger()
+        status, body = sr.complete_enclosures('acme', 'op-1', {'recintos': ['b', 'a', 'b']})
+        assert status == 200 and body['version'] == 4 and body['faltan'] == []
+        saved = cur.updates()[0][0].adapted
+        assert saved['recintos_sigpac'] == ['a', 'b'] and saved['recintos_confirmado_en'] and saved['version'] == 4
+        assert any('cue_registro_siex_version' in s and 'complecion' in a for s, a in cur.sql)
+
+    def test_the_other_missing_field_stays(self, ledger):
+        ledger(cultivo_eppo=None)
+        _, body = sr.complete_enclosures('acme', 'op-1', {'recintos': ['a']})
+        assert body['faltan'] == ['cultivo_o_situacion']
+        ledger(cultivo_eppo=None, faltan=['cultivo_o_situacion', 'recintos_tratados'])
+        _, body = sr.complete_land_situation('acme', 'op-1', {'situacion_tierra': 'barbecho'})
+        assert body['faltan'] == ['recintos_tratados']
+
+    def test_the_same_selection_again_changes_nothing(self, ledger):
+        cur = ledger(recintos_sigpac=['a'], recintos_confirmado_en='T', faltan=[])
+        status, body = sr.complete_enclosures('acme', 'op-1', {'recintos': ['a']})
+        assert status == 200 and body['version'] == 3 and cur.updates() == []
+
+    def test_another_selection_replaces_it(self, ledger):
+        cur = ledger(recintos_sigpac=['a'], recintos_confirmado_en='T', faltan=[])
+        sr.complete_enclosures('acme', 'op-1', {'recintos': ['b']})
+        assert cur.updates()[0][0].adapted['recintos_sigpac'] == ['b']
+
+    @pytest.mark.parametrize('raw', [None, [], 'a', [1], {}])
+    def test_refuses_what_is_not_a_selection(self, ledger, raw):
+        cur = ledger()
+        with pytest.raises(sr.RecordError) as e:
+            sr.complete_enclosures('acme', 'op-1', {'recintos': raw})
+        assert (e.value.status, e.value.code) == (400, 'recintos_invalid') and cur.sql == []
+
+    @pytest.mark.parametrize('legal,refs,code', [
+        ({}, ['z'], (422, 'recintos_invalid')),
+        ({'recintos_parcela': [{'referencia': 'a'}]}, ['a'], (409, 'enclosures_not_needed')),
+        ({'recintos_parcela': None}, ['a'], (409, 'enclosures_not_needed')),
+        ({'version': 2}, ['a'], (409, 'legal_copy_stale')),
+    ])
+    def test_refusals(self, ledger, legal, refs, code):
+        cur = ledger(**legal)
+        with pytest.raises(sr.RecordError) as e:
+            sr.complete_enclosures('acme', 'op-1', {'recintos': refs})
+        assert (e.value.status, e.value.code) == code and cur.updates() == []
+
+    def test_a_record_held_by_a_submission_is_frozen(self, ledger, monkeypatch):
+        cur = ledger()
+        monkeypatch.setattr(sr, '_locking_submission', lambda c, urn: 'firmado')
+        with pytest.raises(sr.RecordError) as e:
+            sr.complete_enclosures('acme', 'op-1', {'recintos': ['a']})
+        assert e.value.code == 'record_in_submission' and cur.updates() == []
+
+    def test_routes(self, client, monkeypatch):
+        h = user_headers(monkeypatch, tenant='acme')
+        url = '/api/modules/cue/tratamientos/op-1/campos-legales'
+        with patch('app.siex_records.complete_enclosures', return_value=(200, {'id': 'x'})) as fn:
+            assert client.post(url, json={'recintos': ['a']}, headers=h).status_code == 200
+            fn.assert_called_once_with('acme', 'op-1', {'recintos': ['a']})
+            assert client.post(url, json={'recintos': ['a'], 'situacion_tierra': 'x'}, headers=h).status_code == 400
+        with patch('app.siex_records.last_enclosures', return_value=['a']) as fn:
+            r = client.get('/api/modules/cue/registro-fitosanitario/recintos?parcela=urn:p', headers=h)
+            assert r.get_json()['recintos'] == ['a']
+            fn.assert_called_once_with('acme', 'urn:p')
+        assert client.get('/api/modules/cue/registro-fitosanitario/recintos', headers=h).status_code == 400
+        assert client.get('/api/modules/cue/registro-fitosanitario/recintos?parcela=urn:p').status_code == 401

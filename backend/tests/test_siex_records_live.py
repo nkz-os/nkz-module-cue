@@ -761,3 +761,27 @@ def test_completing_the_land_situation_applies_the_new_fields():
        "WHERE urn = %s", (body['id'],))
     _, done = sr.complete_land_situation(TENANT, body['id'].rsplit(':', 1)[1], {'situacion_tierra': 'barbecho'})
     assert done['faltan'] == ['aplicador', 'equipo']
+
+
+def test_treated_enclosures_are_confirmed_kept_and_offered_again():
+    parcel = f'urn:ngsi-ld:AgriParcel:{TENANT}:p-{uuid.uuid4().hex[:8]}'
+    _ensure_parcel(parcel)
+    value = [{'reference': r, 'overlapAreaHa': 1.0, 'sigpacUse': 'TA'} for r in ('31:1:0:0:1:1:1', '31:1:0:0:1:1:2')]
+    r = requests.post(f'{ORION}/ngsi-ld/v1/entities/{parcel}/attrs', headers=_headers(), timeout=10,
+                      json={'sigpacEnclosures': {'type': 'Property', 'value': value}})
+    assert r.status_code in (200, 204), r.text
+    op = complete_op(parcel=parcel, treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert body['faltan'] == ['cultivo_o_situacion', 'recintos_tratados']
+    assert sr.last_enclosures(TENANT, parcel) == []
+    entity_id = body['id'].rsplit(':', 1)[1]
+    status, done = sr.complete_enclosures(TENANT, entity_id, {'recintos': ['31:1:0:0:1:1:2']})
+    assert status == 200 and done['version'] == 2 and done['faltan'] == ['cultivo_o_situacion']
+    old = db('SELECT motivo, campos_legales FROM cue_registro_siex_version WHERE urn = %s', (body['id'],))
+    assert [(o['motivo'], o['campos_legales']['recintos_sigpac']) for o in old] == [('complecion', 'sin_indicar')]
+    assert sr.last_enclosures(TENANT, parcel) == ['31:1:0:0:1:1:2']
+    assert sr.last_enclosures('other-tenant', parcel) == []
+    _, again = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
+    assert again['faltan'] == ['cultivo_o_situacion']
+    sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id)
+    assert sr.last_enclosures(TENANT, parcel) == []
