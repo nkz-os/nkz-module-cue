@@ -167,6 +167,8 @@ def missing(copy: dict) -> List[str]:
         out.append('numero_registro')
     if copy.get('dosis') in (None, 0, 0.0):
         out.append('dosis')
+    elif not copy.get('unidad_dosis'):
+        out.append('unidad_dosis')  # a dose without its unit is not the annex's kg or l per hectare
     if copy.get('superficie_tratada_ha') in (None, 0, 0.0):
         out.append('superficie_tratada_ha')
     if not (copy.get('cultivo_eppo') or copy.get('cultivo_nombre') or copy.get('situacion_tierra')):

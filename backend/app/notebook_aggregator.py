@@ -91,7 +91,8 @@ def spraying_fields(op: dict) -> dict:
         'producto': _unwrap(op.get('productName')) or '',
         'numero_registro': _unwrap(op.get('productRegistryRef')) or '',
         'dosis': _float_or_none(op.get('productRate')),
-        'unidad_dosis': _unwrap(op.get('productRateUnit')) or 'L/ha',
+        # Never a default: an operation without a unit has none in the register either.
+        'unidad_dosis': _unwrap(op.get('productRateUnit')) or None,
         'plaga_objeto': _unwrap(op.get('target')) or _unwrap(op.get('targetPest')) or '',
         'superficie_tratada_ha': _float_or_none(op.get('treatedAreaHa')),
         'volumen_caldo_l_ha': _float_or_none(op.get('sprayVolumeLHa')),

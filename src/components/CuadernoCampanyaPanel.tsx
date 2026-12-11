@@ -230,7 +230,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
                         <td className="p-2">{row.parcela_nombre}</td>
                         <td className="p-2 font-medium">{row.producto}</td>
                         <td className="p-2 font-mono">{row.numero_registro || '—'}</td>
-                        <td className="p-2">{row.dosis != null ? `${row.dosis} ${row.unidad_dosis}` : '—'}</td>
+                        <td className="p-2">{row.dosis != null ? `${row.dosis} ${row.unidad_dosis ?? ''}`.trim() : '—'}</td>
                         <td className="p-2">{row.plaga_objeto || '—'}</td>
                         <td className="p-2 font-mono">{[row.equipo_roma, row.aplicador_ropo].filter(Boolean).join(' · ') || '—'}</td>
                       </tr>

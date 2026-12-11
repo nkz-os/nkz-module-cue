@@ -177,6 +177,14 @@ class TestFields:
     def test_zero_dose_is_missing(self):
         assert 'dosis' in build(op(productRate=P(0)))['faltan']
 
+    def test_a_dose_without_unit_is_missing_its_unit_and_gets_none(self):
+        c = build(op(productRateUnit=None))
+        assert c['dosis'] == 1.5 and c['unidad_dosis'] is None
+        assert c['faltan'] == ['unidad_dosis']
+
+    def test_without_a_dose_only_the_dose_is_missing(self):
+        assert build(op(productRate=None, productRateUnit=None))['faltan'] == ['dosis']
+
 
 class TestReadSources:
     def fake(self, answers):
