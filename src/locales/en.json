@@ -204,7 +204,7 @@
       "unregistered": "Not registered ({{n}}): completed treatments missing from the register",
       "unfinished": "Finished without completing ({{n}}): not in the register either",
       "unknown": "Whether any treatment is missing from the register could not be checked",
-      "askAdviser": "A technical adviser or an administrator registers them",
+      "askAdviser": "Who completed them registers them, from Field operations, or a technical adviser or an administrator",
       "register": "Register",
       "noDate": "no date",
       "exportWarning": "{{n}} treatments are not in the register and will not be in the file",

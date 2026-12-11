@@ -204,7 +204,7 @@
       "unregistered": "Sin registrar ({{n}}): tratamientos completados que no están en el registro",
       "unfinished": "Terminados sin completar ({{n}}): tampoco están en el registro",
       "unknown": "No se ha podido comprobar si hay tratamientos sin registrar",
-      "askAdviser": "Los registra un asesor técnico o un administrador",
+      "askAdviser": "Los registra quien los completó, desde Operaciones de campo, o un asesor técnico o un administrador",
       "register": "Registrar",
       "noDate": "sin fecha",
       "exportWarning": "{{n}} tratamientos no están en el registro y no saldrán en el fichero",
