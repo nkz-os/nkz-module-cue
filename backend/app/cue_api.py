@@ -1123,8 +1123,17 @@ def list_tratamientos():
 @require_auth
 def create_tratamiento():
     """Register the AgriPhytosanitary record of a completed spraying operation."""
-    return _record_response(siex_records.register, get_current_tenant(), 'AgriPhytosanitary',
-                            request.get_json(silent=True) or {})
+    body = request.get_json(silent=True) or {}
+    # Field operations names the user it acts for; a user's own call is theirs, whatever it says.
+    user = body.get('usuario') if g.user_id == 'internal-service' else g.user_id
+    return _record_response(siex_records.register, get_current_tenant(), 'AgriPhytosanitary', body, user)
+
+
+@cue_bp.route('/tratamientos/<tratamiento_id>/versiones', methods=['GET'])
+@require_auth
+def list_tratamiento_versiones(tratamiento_id):
+    """Earlier versions of a treatment record (what each held and why it was replaced)."""
+    return _record_response(siex_records.versions, get_current_tenant(), 'AgriPhytosanitary', tratamiento_id)
 
 
 @cue_bp.route('/tratamientos/<tratamiento_id>', methods=['GET'])

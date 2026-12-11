@@ -5,6 +5,7 @@ are set (local containers only; never a shared or production service). The tests
 rules also need CUE_TEST_POSTGRES_ADMIN_URL, to empty the catalogue that the loader fills.
 """
 
+import json
 import os
 import uuid
 from unittest.mock import patch
@@ -335,6 +336,7 @@ def test_unknown_product_in_a_loaded_catalogue_is_recorded_as_not_validated(monk
 def test_replace_keeps_the_whole_previous_version():
     op = make_op(treatedAreaHa=1.0)
     _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    _set_op(op, treatedAreaHa=2.0)
     _, again = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
     assert again['version'] == 2
     old = db('SELECT version, validacion_estado, campos_legales FROM cue_registro_siex_version WHERE urn = %s',
@@ -364,6 +366,7 @@ def test_replace_keeps_applicator_when_omitted():
              "(%s, 'A', %s) RETURNING id", (TENANT, uuid.uuid4().hex[:12]))[0]['id']
     op = make_op()
     _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'aplicador_id': aid})
+    _set_op(op, treatedAreaHa=2.0)
     sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
     assert db('SELECT aplicador_id FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['aplicador_id'] == aid
     assert db('SELECT aplicador_id FROM cue_registro_siex_version WHERE urn = %s', (body['id'],))[0]['aplicador_id'] == aid
@@ -484,6 +487,7 @@ def test_land_situation_completes_a_treatment_without_crop():
         sr.complete_land_situation(TENANT, entity_id, {'situacion_tierra': 'otra'})
     assert (e.value.status, e.value.code) == (409, 'land_situation_not_needed')
     # A replacement while the operation still has no crop keeps it.
+    _set_op(op, treatedAreaHa=2.0)
     _, again = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
     assert again['faltan'] == []
     legal = db('SELECT campos_legales FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['campos_legales']
@@ -817,3 +821,67 @@ def test_unregistered_lists_a_completed_spraying_until_it_is_recorded():
     assert op not in ids()
     sr.withdraw(TENANT, 'AgriPhytosanitary', body['id'].rsplit(':', 1)[1], 'prueba', 'user-1')
     assert op not in ids()
+
+
+def _set_op(op, **values):
+    requests.patch(f'{ORION}/ngsi-ld/v1/entities/{op}',
+                   json={k: {'type': 'Property', 'value': v} for k, v in values.items()},
+                   headers={**_headers(), 'Content-Type': 'application/merge-patch+json'}, timeout=10).raise_for_status()
+
+
+def test_a_correction_is_a_new_version_and_the_old_one_is_kept_whole():
+    op = complete_op(treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    entity_id = body['id'].rsplit(':', 1)[1]
+    before = db('SELECT campos_legales, snapshot, validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]
+    _set_op(op, productRate=1.25)
+    status, again = sr.register(TENANT, 'AgriPhytosanitary',
+                                {'operation_id': op, 'reemplazar': True, 'motivo': 'dosis mal escrita'}, 'user-1')
+    assert (status, again['id'], again['version']) == (200, body['id'], 2)
+    old = db('SELECT * FROM cue_registro_siex_version WHERE urn = %s', (body['id'],))[0]
+    assert old['campos_legales'] == before['campos_legales'] and old['snapshot'] == before['snapshot']
+    why = old['validacion_detalle'].pop('sustituida_por')
+    assert (why['motivo'], why['por']) == ('dosis mal escrita', 'user-1') and old['validacion_detalle'] == before['validacion_detalle']
+    now = db('SELECT campos_legales, validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]
+    assert now['campos_legales']['dosis'] == 1.25 and 'sustituida_por' not in (now['validacion_detalle'] or {})
+    _, listed = sr.versions(TENANT, 'AgriPhytosanitary', entity_id)
+    [v] = listed['versiones']
+    assert (v['version'], v['cambio'], v['motivo'], v['dosis']) == (1, 'reemplazo', 'dosis mal escrita', before['campos_legales']['dosis'])
+    assert 'user-1' not in json.dumps(listed)
+
+
+def test_a_rebuild_that_changes_nothing_keeps_the_version():
+    op = complete_op(treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    _, again = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True, 'motivo': 'x'}, 'user-1')
+    assert again['sin_cambios'] is True and again['version'] == 1
+    assert db('SELECT 1 FROM cue_registro_siex_version WHERE urn = %s', (body['id'],)) == []
+    _set_op(op, productRate=3.0)
+    _, changed = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True, 'motivo': 'x'}, 'user-1')
+    assert 'sin_cambios' not in changed and changed['version'] == 2
+
+
+def test_versions_tell_each_change_with_its_own_reason():
+    op = complete_op(treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    entity_id = body['id'].rsplit(':', 1)[1]
+    sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, 'duplicado', 'user-1')
+    sr.restore(TENANT, 'AgriPhytosanitary', entity_id, 'era bueno', 'user-1')
+    sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, 'segunda baja', 'user-1')
+    _, listed = sr.versions(TENANT, 'AgriPhytosanitary', entity_id)
+    assert [(v['cambio'], v['motivo']) for v in listed['versiones']] == [
+        ('baja', 'segunda baja'), ('restauracion', 'era bueno'), ('baja', 'duplicado')]
+    with pytest.raises(sr.RecordError) as e:
+        sr.versions('tenant-b', 'AgriPhytosanitary', entity_id)
+    assert e.value.status == 404
+
+
+def test_the_land_situation_and_the_confirmed_enclosures_survive_a_correction():
+    op = complete_op(treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    entity_id = body['id'].rsplit(':', 1)[1]
+    sr.complete_land_situation(TENANT, entity_id, {'situacion_tierra': 'barbecho'})
+    _set_op(op, endedAt={'@type': 'DateTime', '@value': '2026-05-09T12:00:00Z'})
+    sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True, 'motivo': 'x'}, 'user-1')
+    legal = db('SELECT campos_legales FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['campos_legales']
+    assert (legal['dia'], legal['situacion_tierra']) == ('2026-05-09', 'barbecho')

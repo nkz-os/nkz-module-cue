@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import es from '../locales/es.json';
 import en from '../locales/en.json';
-import { KNOWN_CAUSES, causeKey, completionErrorKey, missingKey, registerErrorKey, ruleKey } from './registro';
+import { KNOWN_CAUSES, causeKey, completionErrorKey, missingKey, registerErrorKey, ruleKey, versionChangeKey } from './registro';
 
 const lookup = (dict: any, key: string) => key.split('.').reduce((node, part) => node?.[part], dict);
 
@@ -24,6 +24,8 @@ const keys = [
   ...['record_withdrawn', 'one_product_per_operation', 'rate_not_a_number', 'operation_date_missing', 'parcel_not_found', 'zzz']
     .map((error) => registerErrorKey({ status: 409, body: { detail: { error } } })),
   registerErrorKey({ status: 403 }),
+  ...['show', 'hide', 'none', 'error', 'version'].map((k) => `registro.versions.${k}`),
+  ...['reemplazo', 'baja', 'restauracion', 'complecion', 'zzz'].map(versionChangeKey),
   'registro.landSituation.empty', 'registro.landSituation.tooLong', 'nav.registro', 'registro.harvestNotBefore',
 ];
 

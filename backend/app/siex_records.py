@@ -12,6 +12,7 @@ Contract (internal docs, approved 2026-12-01):
   only a `valido` and complete record can be sent to SIEX.
 """
 
+import json
 import logging
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -431,14 +432,32 @@ def _broker_overwrite(record_type: str, tenant: str, entity_id: str, attrs: dict
 
 # --- service -----------------------------------------------------------------------
 
-def register(tenant: str, record_type: str, body: dict) -> tuple[int, dict]:
-    """Create (or, with ``reemplazar``, replace) the record of one operation."""
+def _unchanged(row: dict, attrs: dict, legal: Optional[dict], aplicador_id: Optional[int]) -> bool:
+    """The record already holds what a rebuild would give (its verdict apart: ``revalidate`` judges again)."""
+    held = row.get('campos_legales')
+    if legal is not None:
+        if not held or held.get('version') != row['version']:
+            return False
+        # As stored: the copy goes to a JSON column.
+        if json.loads(json.dumps(dict(legal, version=None))) != dict(held, version=None):
+            return False
+    return row['aplicador_id'] == aplicador_id and row['snapshot'] == json.loads(json.dumps(attrs))
+
+
+def register(tenant: str, record_type: str, body: dict, usuario: Optional[str] = None) -> tuple[int, dict]:
+    """Create (or, with ``reemplazar``, replace) the record of one operation.
+
+    A replacement that would change nothing keeps the current version (``sin_cambios``). Its reason
+    (``motivo``), who (``usuario``) and when are kept on the version it replaces, as ``sustituida_por``:
+    why that version was replaced, never why it was made.
+    """
     operation_urn = body.get('operation_id')
     if not operation_urn:
         raise RecordError(400, 'operation_id_required')
     entity_id = record_id_for_operation(operation_urn, tenant)
     urn = record_urn(record_type, tenant, entity_id)
     replace = body.get('reemplazar') is True
+    correction = _movement(body['motivo'], usuario) if replace and 'motivo' in body else None
 
     conn = _conn()
     try:
@@ -471,10 +490,18 @@ def register(tenant: str, record_type: str, body: dict) -> tuple[int, dict]:
                 attrs = BUILDERS[record_type](op, legal)
                 estado_v, detalle_v, validado_en = _verdict_columns(verdict)
 
+                if row and _unchanged(row, attrs, legal, aplicador_id):
+                    return 200, {'id': urn, 'estado': 'vigente', 'version': row['version'], 'created': False,
+                                 'sin_cambios': True,
+                                 **_summary(row.get('validacion_estado'), row.get('campos_legales'))}
                 if row:
                     stale = set(row['snapshot'] or {}) - set(attrs)
                     _broker_overwrite(record_type, tenant, entity_id, attrs, stale)
-                    _save_version(cur, row, 'reemplazo')
+                    replaced = row
+                    if correction:
+                        replaced = dict(row, validacion_detalle=dict(row.get('validacion_detalle') or {},
+                                                                     sustituida_por=correction))
+                    _save_version(cur, replaced, 'reemplazo')
                     cur.execute(
                         'UPDATE cue_registro_siex SET snapshot = %s, aplicador_id = %s, version = version + 1, '
                         'validacion_estado = %s, validacion_detalle = %s, validado_en = %s, campos_legales = %s '
@@ -851,6 +878,46 @@ def state(tenant: str, urn: str, proposed_applicator: Optional[str] = None) -> t
                  'validacion_estado': row.get('validacion_estado'),
                  'aplicador_ref': applicator_ref(tenant, row['aplicador_id']) if row.get('aplicador_id') else None,
                  'equipo_roma': legal.get('equipo_roma')}
+
+
+# What the screen shows of an earlier version: the legal copy it carried, without who moved it.
+_VERSION_FIELDS = ('dia', 'hora_inicio', 'producto', 'numero_registro', 'dosis', 'unidad_dosis',
+                   'superficie_tratada_ha', 'plaga', 'bbch', 'cultivo_nombre', 'cultivo_eppo', 'situacion_tierra',
+                   'recintos_sigpac', 'equipo_roma')
+# Per kind of change, where the reason of the change that ended the version is kept.
+_VERSION_REASON = {'reemplazo': 'sustituida_por', 'restauracion': 'restauracion'}
+
+
+def versions(tenant: str, record_type: str, entity_id: str) -> tuple[int, dict]:
+    """Earlier versions of a record, the latest first; ``motivo`` is why that version stopped being the current one."""
+    urn = record_urn(record_type, tenant, entity_id)
+    conn = _conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s AND tenant_id = %s', (urn, tenant))
+            current = cur.fetchone()
+            if not current:
+                raise RecordError(404, 'record_not_found')
+            cur.execute(
+                'SELECT version, estado, motivo, created_at, validacion_estado, validacion_detalle, campos_legales '
+                'FROM cue_registro_siex_version WHERE urn = %s ORDER BY id DESC', (urn,))
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+    out, withdrawal = [], (current.get('validacion_detalle') or {}).get('baja')
+    for row in rows:
+        detail, legal = row.get('validacion_detalle') or {}, row.get('campos_legales') or {}
+        # A withdrawal ends a version, but its reason is written after the version is saved: it is on
+        # the next one kept (the restoration's), or on the record while it is withdrawn.
+        why = withdrawal if row['motivo'] == 'baja' else detail.get(_VERSION_REASON.get(row['motivo'], ''))
+        withdrawal = detail.get('baja', withdrawal if row['motivo'] != 'baja' else None)
+        item = {'version': row['version'], 'cambio': row['motivo'], 'hasta': row['created_at'].isoformat(timespec='seconds'),
+                'motivo': why.get('motivo') if isinstance(why, dict) else None,
+                'validacion_estado': row.get('validacion_estado'),
+                'aplicador_nombre': (legal.get('aplicador') or {}).get('nombre')}
+        item.update({k: legal.get(k) for k in _VERSION_FIELDS})
+        out.append(item)
+    return 200, {'id': urn, 'versiones': out}
 
 
 def split_current(tenant: str, records: List[dict]) -> Tuple[List[dict], List[str]]:

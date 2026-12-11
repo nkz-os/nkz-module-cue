@@ -3,10 +3,10 @@ import { useAuth, useTranslation } from '@nekazari/sdk';
 import { AlertCircle, AlertTriangle, CheckCircle, Download, FileSpreadsheet, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { getGestorTargetTenant, registroApi } from '../services/cueApi';
 import {
-  LAND_SITUATION_MAX, Pending, PendingTreatment, REASON_MAX, RECORD_MANAGER_ROLES, RegistroRow, canChooseEnclosures, causeKey, completionErrorKey, confirmedEnclosures,
+  LAND_SITUATION_MAX, Pending, PendingTreatment, REASON_MAX, RECORD_MANAGER_ROLES, RecordVersion, RegistroRow, canChooseEnclosures, causeKey, completionErrorKey, confirmedEnclosures,
   cropOrSituation, enclosuresOf, entityIdOf, exceedsEnclosures, isSendable,
   landSituationError, missingKey, missingOf, needsLandSituation, pendingOf, reasonError, registerErrorKey, ruleKey,
-  rowsOf, validationKey, warnBeforeExport,
+  rowsOf, validationKey, versionChangeKey, versionText, warnBeforeExport,
 } from '../lib/registro';
 
 const BADGE: Record<string, string> = {
@@ -82,6 +82,55 @@ export const MoveRecordForm: React.FC<{ row: RegistroRow; onSaved: () => void }>
         </button>
         {error && <span className="text-xs text-nkz-danger-strong">{error}</span>}
       </div>
+    </div>
+  );
+};
+
+/** Earlier versions of a record, read when asked for. */
+export const VersionList: React.FC<{ versions: RecordVersion[] }> = ({ versions }) => {
+  const { t } = useTranslation('cue');
+  if (versions.length === 0) return <div className="text-xs text-gray-700">{t('registro.versions.none')}</div>;
+  return (
+    <div className="space-y-2">
+      {versions.map((v, i) => (
+        <div key={i} className="text-xs text-gray-700">
+          <div className="font-medium">
+            {t('registro.versions.version', { n: v.version })} · {t(versionChangeKey(v.cambio))} ({v.hasta.slice(0, 10)})
+            {v.motivo ? `: ${v.motivo}` : ''}
+          </div>
+          <div>{versionText(v)}</div>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const VersionHistory: React.FC<{ row: RegistroRow }> = ({ row }) => {
+  const { t } = useTranslation('cue');
+  const [versions, setVersions] = useState<RecordVersion[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+
+  const show = async () => {
+    setLoading(true);
+    setError(false);
+    try {
+      setVersions((await registroApi.versions(entityIdOf(row.registro_id))).versiones);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="mt-2 space-y-2">
+      <button type="button" onClick={versions ? () => setVersions(null) : show} disabled={loading} className={BUTTON}>
+        {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+        {t(versions ? 'registro.versions.hide' : 'registro.versions.show')}
+      </button>
+      {error && <span className="text-xs text-nkz-danger-strong">{t('registro.versions.error')}</span>}
+      {versions && <VersionList versions={versions} />}
     </div>
   );
 };
@@ -389,6 +438,8 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
           {t('registro.move.withdrawnBecause')}: {row.baja_motivo}{row.baja_fecha ? ` (${row.baja_fecha.slice(0, 10)})` : ''}
         </div>
       )}
+
+      <VersionHistory key={`${row.version}-${row.estado_registro}`} row={row} />
 
       {canManage && <MoveRecordForm key={row.estado_registro} row={row} onSaved={onChanged} />}
     </div>
