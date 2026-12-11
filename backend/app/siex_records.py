@@ -176,12 +176,13 @@ def _fetch_enclosures(tenant: str, parcels: list) -> list:
 
 
 def _legal_copy(tenant: str, op: dict, applicator: Optional[dict], version: int,
-                land_situation: Optional[str]) -> dict:
+                land_situation: Optional[str], previous: Optional[dict] = None) -> dict:
     try:
         sources = legal_copy.read_sources(tenant, op, get_entity_by_uri, _fetch_enclosures)
     except legal_copy.LegalCopyError as e:
         raise RecordError(e.status, e.code, **e.extra)
-    copy = legal_copy.build(op, applicator=applicator, version=version, land_situation=land_situation, **sources)
+    copy = legal_copy.build(op, applicator=applicator, version=version, land_situation=land_situation,
+                             previous=previous, **sources)
     if not copy['dia']:
         raise RecordError(422, 'operation_date_missing')
     if copy['hora_inicio'] is None and legal_copy.is_user_time(op):
@@ -464,7 +465,7 @@ def register(tenant: str, record_type: str, body: dict) -> tuple[int, dict]:
                     previous = (row or {}).get('campos_legales') or {}
                     legal = _legal_copy(tenant, op, _applicator(cur, tenant, aplicador_id),
                                         version=(row['version'] + 1) if row else 1,
-                                        land_situation=previous.get('situacion_tierra'))
+                                        land_situation=previous.get('situacion_tierra'), previous=previous)
                     # Same inputs as revalidate: a treatment recorded after its harvest is judged on it.
                     verdict = assess(legal, fecha_cosecha=_first_harvest(_harvests_by_parcel(tenant), legal))
                 attrs = BUILDERS[record_type](op, legal)
@@ -519,6 +520,62 @@ def complete_land_situation(tenant: str, entity_id: str, body: dict) -> tuple[in
     if not isinstance(situation, str) or not situation.strip() or len(situation.strip()) > LAND_SITUATION_MAX:
         raise RecordError(400, 'situacion_tierra_invalid', max_length=LAND_SITUATION_MAX)
     situation = situation.strip()
+
+    def change(legal: dict, urn: str) -> dict:
+        if 'cultivo_o_situacion' not in (legal.get('faltan') or []):
+            raise RecordError(409, 'land_situation_not_needed', id=urn)
+        return {'situacion_tierra': situation}
+
+    return _complete(tenant, entity_id, change, 'land situation')
+
+
+def complete_enclosures(tenant: str, entity_id: str, body: dict) -> tuple[int, dict]:
+    """Record which SIGPAC enclosures of the parcel a treatment covered, as the user confirms them.
+
+    Only for a parcel with several; a later confirmation replaces the earlier one (kept as a version).
+    """
+    raw = body.get('recintos')
+    if not isinstance(raw, list) or not raw or not all(isinstance(r, str) for r in raw):
+        raise RecordError(400, 'recintos_invalid')
+    chosen = sorted(set(raw))
+
+    def change(legal: dict, urn: str) -> Optional[dict]:
+        refs = {c.get('referencia') for c in legal.get('recintos_parcela') or []}
+        if len(refs) < 2:
+            raise RecordError(409, 'enclosures_not_needed', id=urn)
+        if not set(chosen) <= refs:
+            raise RecordError(422, 'recintos_invalid', id=urn)
+        if legal.get('recintos_sigpac') == chosen and legal.get('recintos_confirmado_en'):
+            return None
+        return {'recintos_sigpac': chosen,
+                'recintos_confirmado_en': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+
+    return _complete(tenant, entity_id, change, 'treated enclosures')
+
+
+def last_enclosures(tenant: str, parcel_urn: str) -> List[str]:
+    """The last selection of treated enclosures confirmed for a parcel (empty when there is none)."""
+    conn = _conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT campos_legales->'recintos_sigpac' AS recintos FROM cue_registro_siex "
+                "WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' AND estado = 'vigente' "
+                "AND campos_legales->>'parcela_id' = %s AND campos_legales->>'recintos_confirmado_en' IS NOT NULL "
+                "ORDER BY campos_legales->>'recintos_confirmado_en' DESC, urn LIMIT 1",
+                (tenant, parcel_urn),
+            )
+            row = cur.fetchone()
+    finally:
+        conn.close()
+    return row['recintos'] if row and isinstance(row['recintos'], list) else []
+
+
+def _complete(tenant: str, entity_id: str, change, what: str) -> tuple[int, dict]:
+    """Complete the legal copy of a record with what ``change`` returns (None = nothing to change).
+
+    A new version, the previous one kept; the missing fields are worked out again from the whole copy.
+    """
     urn = record_urn('AgriPhytosanitary', tenant, entity_id)
     conn = _conn()
     try:
@@ -537,9 +594,11 @@ def complete_land_situation(tenant: str, entity_id: str, body: dict) -> tuple[in
                     raise RecordError(409, 'legal_copy_missing', id=urn)
                 if legal.get('version') != row['version']:
                     raise RecordError(409, 'legal_copy_stale', id=urn)
-                if 'cultivo_o_situacion' not in (legal.get('faltan') or []):
-                    raise RecordError(409, 'land_situation_not_needed', id=urn)
-                updated = dict(legal, situacion_tierra=situation, version=row['version'] + 1)
+                changes = change(legal, urn)
+                if changes is None:
+                    return 200, {'id': urn, 'estado': 'vigente', 'version': row['version'],
+                                 **_summary(row.get('validacion_estado'), legal)}
+                updated = dict(legal, **changes, version=row['version'] + 1)
                 updated['faltan'] = legal_copy.missing(updated)
                 _save_version(cur, row, 'complecion')
                 cur.execute(
@@ -548,8 +607,8 @@ def complete_land_situation(tenant: str, entity_id: str, body: dict) -> tuple[in
                     (psycopg2.extras.Json(updated), urn),
                 )
                 version = cur.fetchone()['version']
-                logger.info('siex record land situation completed',
-                            extra={'tenant': tenant, 'urn': urn, 'version': version})
+                logger.info('siex record completed',
+                            extra={'tenant': tenant, 'urn': urn, 'version': version, 'campo': what})
                 return 200, {'id': urn, 'estado': 'vigente', 'version': version,
                              **_summary(row.get('validacion_estado'), updated)}
     finally:
@@ -868,6 +927,9 @@ EXPORT_COLUMNS = (
     # Appended (2026-12): what the rules did not judge, and the first harvest day the safety
     # interval allows while no harvest is recorded.
     'validacion_avisos', 'cosecha_no_antes_de',
+    # Appended (2026-12): every SIGPAC enclosure of the parcel (`recintos_sigpac` holds the treated ones,
+    # or `sin_indicar`), when the user confirmed them, and whether the treated area exceeds them.
+    'recintos_parcela', 'recintos_confirmado_en', 'recintos_avisos',
 )
 
 
@@ -908,6 +970,14 @@ def _export_row(r: dict) -> dict:
         'situacion_tierra', 'bbch', 'producto', 'numero_registro', 'dosis', 'unidad_dosis',
         'superficie_tratada_ha', 'plaga', 'aplicador_declarado', 'equipo_roma', 'eficacia', 'observaciones',
         'faltan')})
+    candidates = legal.get('recintos_parcela') or []
+    row.update({
+        'recintos_parcela': [c.get('referencia') for c in candidates] or None,
+        'recintos_confirmado_en': legal.get('recintos_confirmado_en'),
+        'recintos_avisos': ['superficie_mayor_que_recintos'] if legal_copy.exceeds_enclosures(legal) else None,
+        # JSON only (not a column): what the screen shows to choose the treated ones.
+        'recintos_parcela_detalle': candidates,
+    })
     row.update({'copia_legal': 'presente' if legal.get('version') == r['version'] else 'desfasada',
                 'fecha': legal.get('dia'), 'aplicador_nombre': applicator.get('nombre'),
                 'aplicador_carne_ropo': applicator.get('numero_carne_ropo')})

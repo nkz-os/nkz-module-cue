@@ -145,6 +145,7 @@
       "cultivo_o_situacion": "cultivo o situación de la tierra",
       "aplicador": "aplicador (corrígelo en la operación, en Operaciones de campo)",
       "equipo": "equipo de aplicación (corrígelo en la operación, en Operaciones de campo)",
+      "recintos_tratados": "recintos SIGPAC tratados",
       "other": "otro dato obligatorio"
     },
     "legalCopy": {
@@ -167,8 +168,22 @@
       "legal_copy_stale": "La copia legal está desfasada: regístralo de nuevo desde la operación",
       "record_not_found": "No se encontró el tratamiento",
       "ledger_unavailable": "El registro no está disponible ahora; inténtalo más tarde",
-      "generic": "No se pudo guardar la situación de la tierra"
+      "generic": "No se pudo guardar",
+      "recintos_invalid": "Los recintos marcados no son de esta parcela",
+      "enclosures_not_needed": "Esta parcela no tiene varios recintos SIGPAC"
     },
-    "harvestNotBefore": "Plazo de seguridad: no cosechar antes del {{date}}"
+    "harvestNotBefore": "Plazo de seguridad: no cosechar antes del {{date}}",
+    "enclosures": {
+      "label": "¿Qué recintos SIGPAC de la parcela se trataron?",
+      "overlap": "{{ha}} ha de la parcela",
+      "save": "Guardar recintos",
+      "copyLast": "Copiar la última selección de esta parcela",
+      "noLast": "No hay una selección anterior para esta parcela",
+      "lastError": "No se pudo leer la última selección",
+      "empty": "Marca al menos un recinto",
+      "confirmed": "Recintos tratados",
+      "change": "Cambiar",
+      "exceeds": "La superficie tratada es mayor que la de los recintos marcados"
+    }
   }
 }

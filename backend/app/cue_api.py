@@ -1135,9 +1135,29 @@ def restore_tratamiento(tratamiento_id):
 @cue_bp.route('/tratamientos/<tratamiento_id>/campos-legales', methods=['POST'])
 @require_auth
 def complete_tratamiento(tratamiento_id):
-    """Record the land situation of a treatment made where no crop stood that day."""
-    return _record_response(siex_records.complete_land_situation, get_current_tenant(), tratamiento_id,
-                            request.get_json(silent=True) or {})
+    """Complete the legal copy of a treatment: ``situacion_tierra`` (no crop stood that day) or
+    ``recintos`` (the SIGPAC enclosures treated), one at a time."""
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    if 'recintos' in body and 'situacion_tierra' in body:
+        return jsonify({'error': 'one_field_at_a_time'}), 400
+    complete = siex_records.complete_enclosures if 'recintos' in body else siex_records.complete_land_situation
+    return _record_response(complete, get_current_tenant(), tratamiento_id, body)
+
+
+@cue_bp.route('/registro-fitosanitario/recintos', methods=['GET'])
+@require_auth
+def last_treated_enclosures():
+    """The last treated SIGPAC enclosures confirmed for a parcel (?parcela=URN), to offer them again."""
+    parcel = (request.args.get('parcela') or '').strip()
+    if not parcel:
+        return jsonify({'error': 'parcela_required'}), 400
+    try:
+        refs = siex_records.last_enclosures(get_current_tenant(), parcel)
+    except psycopg2.Error:
+        logger.exception('SIEX record ledger unavailable')
+        return jsonify({'error': 'ledger_unavailable'}), 503
+    return jsonify({'parcela': parcel, 'recintos': refs}), 200
 
 
 @cue_bp.route('/registros/revalidar', methods=['POST'])

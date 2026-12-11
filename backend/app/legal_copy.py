@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 USER_TIME = 'user'
 NOT_AVAILABLE = 'no_disponible'
+# The parcel touches several SIGPAC enclosures and nobody has said which ones were treated.
+NOT_STATED = 'sin_indicar'
 # TRANSITION: same rule as nkz-platform-sdk ``crops.eppo_of`` (cue does not depend on the SDK yet).
 _EPPO_APP_SUFFIX = ':eppo-gd'
 _EPPO_CODE = re.compile(r'^[A-Z0-9]{5,6}$')
@@ -159,6 +161,68 @@ def day_and_hour(op: dict, zone: Optional[ZoneInfo]) -> tuple[Optional[str], Opt
     return None, None
 
 
+# --- SIGPAC enclosures -----------------------------------------------------------------
+
+def parcel_enclosures(enclosures: Optional[Iterable[dict]], parcel: Optional[dict]) -> List[dict]:
+    """The SIGPAC enclosures of the parcel, one per reference: never a statement of which were treated.
+
+    Sources, first one that gives any: the declared ``SigpacEnclosure`` entities, the parcel's
+    ``sigpacReference``, the parcel's ``sigpacEnclosures`` (computed from its geometry).
+    """
+    refs = [_text(_attr(e, 'sigpacReference')) for e in (enclosures or [])]
+    if not any(refs) and parcel:
+        raw = _plain(_attr(parcel, 'sigpacReference'))
+        refs = [_text(v) for v in (raw if isinstance(raw, list) else [raw])]
+    if any(refs):
+        return [{'referencia': r} for r in sorted({r for r in refs if r})]
+    raw = _plain(_attr(parcel, 'sigpacEnclosures')) if parcel else None
+    found = {}
+    for item in raw if isinstance(raw, list) else [raw]:
+        if not isinstance(item, dict):
+            continue
+        ref = _text(_attr(item, 'reference'))
+        if ref:
+            found.setdefault(ref, {
+                'referencia': ref,
+                'solape_ha': _plain(_attr(item, 'overlapAreaHa')),
+                'uso': _text(_attr(item, 'sigpacUse')),
+                'consultado': _text(_attr(item, 'retrievedAt')),
+            })
+    return [found[r] for r in sorted(found)]
+
+
+def treated_enclosures(candidates: List[dict], confirmed: Optional[Iterable[str]] = None) -> Any:
+    """The treated enclosures: the only one, the confirmed ones, or why they are not known."""
+    refs = [c['referencia'] for c in candidates]
+    if not refs:
+        return NOT_AVAILABLE
+    if len(refs) == 1:
+        return refs
+    chosen = sorted(set(confirmed or ()))
+    # A confirmation that names an enclosure the parcel no longer has says nothing about this parcel.
+    return chosen if chosen and set(chosen) <= set(refs) else NOT_STATED
+
+
+def confirmed_enclosures(copy: dict, parcel_id: Optional[str]) -> Optional[List[str]]:
+    """The selection the user confirmed on an earlier version of this record, for the same parcel."""
+    refs = copy.get('recintos_sigpac')
+    if copy.get('recintos_confirmado_en') and copy.get('parcela_id') == parcel_id and isinstance(refs, list):
+        return refs
+    return None
+
+
+def exceeds_enclosures(copy: dict) -> bool:
+    """More hectares treated than the treated enclosures cover of the parcel (when all are known)."""
+    refs, area = copy.get('recintos_sigpac'), copy.get('superficie_tratada_ha')
+    if not isinstance(refs, list) or not isinstance(area, (int, float)):
+        return False
+    overlap = {c['referencia']: c.get('solape_ha') for c in copy.get('recintos_parcela') or []}
+    areas = [overlap.get(r) for r in refs]
+    if not areas or not all(isinstance(a, (int, float)) for a in areas):
+        return False
+    return area > sum(areas) + 0.01  # hectares are shown with two decimals
+
+
 # --- the copy ----------------------------------------------------------------------------
 
 def missing(copy: dict) -> List[str]:
@@ -173,6 +237,8 @@ def missing(copy: dict) -> List[str]:
         out.append('superficie_tratada_ha')
     if not (copy.get('cultivo_eppo') or copy.get('cultivo_nombre') or copy.get('situacion_tierra')):
         out.append('cultivo_o_situacion')
+    if copy.get('recintos_sigpac') == NOT_STATED:
+        out.append('recintos_tratados')
     # Orden APA/204/2023 annex II §II.3: who applied it (a row of the applicator master, which holds the
     # ROPO card) and with which equipment. A declared free-text applicator is not enough to send.
     if not copy.get('aplicador'):
@@ -192,11 +258,13 @@ def build(
     applicator: Optional[dict],
     version: int,
     land_situation: Optional[str] = None,
+    previous: Optional[dict] = None,
 ) -> dict:
     """The legal copy of one spraying operation. Inputs are already read (no I/O here).
 
     ``enclosures`` None = SIGPAC not available for the parcel. ``land_situation`` is kept only
-    while the operation has no crop: once it has one, the crop rules.
+    while the operation has no crop: once it has one, the crop rules. ``previous`` is the copy this one
+    replaces: the enclosures confirmed on it stay confirmed while the parcel still has them.
     """
     f = spraying_fields(op)
     zone = parcel_zone(parcel)
@@ -208,11 +276,10 @@ def build(
         eppo, crop_source = species, 'species'
     else:
         crop_source = 'relatedSource' if eppo else None
-    refs = sorted({r for r in (_text(_attr(e, 'sigpacReference')) for e in (enclosures or [])) if r})
-    if not refs and parcel:
-        # No enclosure: the parcel's own SIGPAC reference (contract §2.2).
-        raw = _plain(_attr(parcel, 'sigpacReference'))
-        refs = sorted({r for r in (_text(v) for v in (raw if isinstance(raw, list) else [raw])) if r})
+    parcel_id = (parcel or {}).get('id') or relationship(op, 'hasAgriParcel', 'refAgriParcel')
+    candidates = parcel_enclosures(enclosures, parcel)
+    kept = confirmed_enclosures(previous or {}, parcel_id)
+    treated = treated_enclosures(candidates, kept)
     copy = {
         'version': version,
         'dia': day,
@@ -224,9 +291,11 @@ def build(
         'unidad_dosis': f['unidad_dosis'] if f['dosis'] is not None else None,
         'superficie_tratada_ha': f['superficie_tratada_ha'],
         # Without SIGPAC, art. 1.2 allows the parcel's id and name instead.
-        'parcela_id': (parcel or {}).get('id') or relationship(op, 'hasAgriParcel', 'refAgriParcel'),
+        'parcela_id': parcel_id,
         'parcela_nombre': _text(_attr(parcel, 'name')) if parcel else None,
-        'recintos_sigpac': refs if refs else NOT_AVAILABLE,
+        'recintos_sigpac': treated,
+        'recintos_parcela': candidates,
+        'recintos_confirmado_en': previous['recintos_confirmado_en'] if kept and treated == kept else None,
         'cultivo_ref': crop_ref if crop else None,
         'cultivo_eppo': eppo,
         'cultivo_nombre': (_text(_attr(crop, 'name')) if crop else None),

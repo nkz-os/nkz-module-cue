@@ -146,12 +146,12 @@ class TestCrop:
 class TestFields:
     def test_complete_copy(self):
         o = op(timeSource=P('user'), startedAt=D('2026-05-01T06:30:00Z'), phenologicalStage=P('07'))
-        c = build(o, enclosures=[{'sigpacReference': P('31:201:0:0:5:12:1')}, {'sigpacReference': P('31:201:0:0:5:11:1')}],
+        c = build(o, enclosures=[{'sigpacReference': P('31:201:0:0:5:12:1')}],
                   applicator={'id': 3, 'nombre': 'Ana', 'numero_carne_ropo': 'R-1'}, version=4)
         assert c['faltan'] == []
         assert c['version'] == 4 and c['bbch'] == '07' and c['hora_inicio'] == '08:30'
         assert c['zona_horaria'] == 'Europe/Madrid'
-        assert c['recintos_sigpac'] == ['31:201:0:0:5:11:1', '31:201:0:0:5:12:1']
+        assert c['recintos_sigpac'] == ['31:201:0:0:5:12:1']
         assert (c['dosis'], c['unidad_dosis'], c['superficie_tratada_ha']) == (1.5, 'L/ha', 2.5)
 
     def test_parcel_sigpac_reference_when_there_are_no_enclosures(self):
@@ -247,3 +247,84 @@ class TestApplicatorAndEquipment:
 
     def test_legacy_equipment_name_still_counts(self):
         assert build(op(machine=None, equipmentRoma=P('ROMA-2')))['faltan'] == []
+
+
+A, B = '31:201:0:0:5:11:1', '31:201:0:0:5:12:1'
+
+
+def zone(ref, ha=1.0, use='TA'):
+    return {'reference': ref, 'overlapAreaHa': ha, 'enclosureAreaHa': ha, 'sigpacUse': use,
+            'retrievedAt': '2026-12-01T00:00:00Z'}
+
+
+def source(kind, refs):
+    """Build arguments giving these references through one of the sources."""
+    if kind == 'entities':
+        return {'enclosures': [{'sigpacReference': P(r)} for r in refs]}
+    if kind == 'parcel reference':
+        return {'parcel': dict(parcel(), sigpacReference=P(refs))}
+    name = {'computed': 'sigpacEnclosures', 'computed, full IRI': 'https://nkz-os.org/ns/sigpacEnclosures'}[kind]
+    return {'parcel': {**parcel(), name: [zone(r) for r in refs]}}
+
+
+SOURCES = ['entities', 'parcel reference', 'computed', 'computed, full IRI']
+
+
+class TestEnclosures:
+    @pytest.mark.parametrize('kind', SOURCES)
+    def test_several_are_never_said_to_be_treated(self, kind):
+        c = build(**source(kind, [B, A]))
+        assert c['recintos_sigpac'] == lc.NOT_STATED and c['faltan'] == ['recintos_tratados']
+        assert [r['referencia'] for r in c['recintos_parcela']] == [A, B]
+        assert c['parcela_id'] == PARCEL and c['recintos_confirmado_en'] is None
+
+    @pytest.mark.parametrize('kind', SOURCES)
+    def test_the_only_one_is_the_treated_one(self, kind):
+        c = build(**source(kind, [A]))
+        assert c['recintos_sigpac'] == [A] and c['faltan'] == []
+
+    def test_a_single_computed_one_comes_as_an_object(self):
+        # The broker returns a one-item list as the bare object.
+        c = build(parcel=dict(parcel(), sigpacEnclosures=zone(A)))
+        assert c['recintos_sigpac'] == [A]
+        assert c['recintos_parcela'] == [{'referencia': A, 'solape_ha': 1.0, 'uso': 'TA',
+                                          'consultado': '2026-12-01T00:00:00Z'}]
+
+    def test_repeated_references_count_once(self):
+        assert build(**source('entities', [A, A]))['recintos_sigpac'] == [A]
+
+    def test_declared_ones_win_over_the_computed_ones(self):
+        p = dict(parcel(), sigpacEnclosures=[zone(A), zone(B)])
+        assert [r['referencia'] for r in build(parcel=p, enclosures=[{'sigpacReference': 'E'}])['recintos_parcela']] == ['E']
+
+    @pytest.mark.parametrize('value', [[], None, 'x', [{}], [None], [{'reference': ''}]])
+    def test_none_usable_is_not_available(self, value):
+        c = build(parcel=dict(parcel(), sigpacEnclosures=P(value)))
+        assert c['recintos_sigpac'] == lc.NOT_AVAILABLE and c['faltan'] == []
+
+    PREVIOUS = {'parcela_id': PARCEL, 'recintos_sigpac': [A], 'recintos_confirmado_en': 'T'}
+
+    def test_a_confirmed_selection_survives_a_replacement(self):
+        c = build(previous=self.PREVIOUS, **source('computed', [A, B]))
+        assert (c['recintos_sigpac'], c['recintos_confirmado_en'], c['faltan']) == ([A], 'T', [])
+
+    @pytest.mark.parametrize('over', [{'recintos_confirmado_en': None}, {'parcela_id': 'urn:other'},
+                                      {'recintos_sigpac': ['gone']}, {'recintos_sigpac': lc.NOT_STATED}])
+    def test_any_other_earlier_value_is_not_a_confirmation(self, over):
+        c = build(previous={**self.PREVIOUS, **over}, **source('computed', [A, B]))
+        assert (c['recintos_sigpac'], c['recintos_confirmado_en']) == (lc.NOT_STATED, None)
+
+    def test_completing_one_field_does_not_clear_the_other(self):
+        c = build(crop=None, crop_ref=None, **source('computed', [A, B]))
+        assert c['faltan'] == ['cultivo_o_situacion', 'recintos_tratados']
+        assert lc.missing(dict(c, situacion_tierra='barbecho')) == ['recintos_tratados']
+        assert lc.missing(dict(c, recintos_sigpac=[A])) == ['cultivo_o_situacion']
+
+    @pytest.mark.parametrize('area,refs,solape,exceeds', [
+        (2.0, [A], 1.0, True), (2.0, [A, B], 1.0, False), (1.01, [A], 1.0, False),
+        (9.0, lc.NOT_STATED, 1.0, False), (9.0, [A], None, False), (None, [A], 1.0, False),
+    ])
+    def test_more_area_than_the_enclosures(self, area, refs, solape, exceeds):
+        copy = {'superficie_tratada_ha': area, 'recintos_sigpac': refs,
+                'recintos_parcela': [{'referencia': r, 'solape_ha': solape} for r in (A, B)]}
+        assert lc.exceeds_enclosures(copy) is exceeds
