@@ -140,6 +140,7 @@
     "missing": {
       "numero_registro": "número de registro",
       "dosis": "dosis",
+      "unidad_dosis": "unidad de la dosis",
       "superficie_tratada_ha": "superficie tratada",
       "cultivo_o_situacion": "cultivo o situación de la tierra",
       "aplicador": "aplicador (corrígelo en la operación, en Operaciones de campo)",

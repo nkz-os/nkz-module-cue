@@ -140,6 +140,7 @@
     "missing": {
       "numero_registro": "registration number",
       "dosis": "dose",
+      "unidad_dosis": "dose unit",
       "superficie_tratada_ha": "treated area",
       "cultivo_o_situacion": "crop or land situation",
       "aplicador": "applicator (correct it on the operation, in Field operations)",
