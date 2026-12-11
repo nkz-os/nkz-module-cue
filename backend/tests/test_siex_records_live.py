@@ -885,3 +885,12 @@ def test_the_land_situation_and_the_confirmed_enclosures_survive_a_correction():
     sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True, 'motivo': 'x'}, 'user-1')
     legal = db('SELECT campos_legales FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['campos_legales']
     assert (legal['dia'], legal['situacion_tierra']) == ('2026-05-09', 'barbecho')
+
+
+def test_a_corrected_operation_without_a_record_is_still_unregistered():
+    from datetime import date
+    op = complete_op(treatedAreaHa=1.0)
+    _set_op(op, productRate=3.0, endedAt={'@type': 'DateTime', '@value': '2026-05-09T12:00:00Z'},
+            modificationLog=[{'field': 'productRate', 'old': 1, 'new': 3.0, 'method': 'manual_correction'}])
+    rows = sr.unregistered(TENANT, date(2026, 1, 1), date(2026, 12, 31))['sin_registrar']
+    assert [r['fecha'] for r in rows if r['operacion_id'] == op] == ['2026-05-09']
