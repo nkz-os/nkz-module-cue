@@ -14,7 +14,7 @@ Contract (internal docs, approved 2026-12-01):
 
 import json
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Tuple
@@ -162,7 +162,7 @@ def _applicator(cur, tenant: str, aplicador_id: Optional[int]) -> Optional[dict]
     if aplicador_id is None:
         return None
     cur.execute(
-        'SELECT id, nombre, numero_carne_ropo, nivel_capacitacion FROM cue_aplicador_ropo '
+        'SELECT id, nombre, nif, numero_carne_ropo, nivel_capacitacion FROM cue_aplicador_ropo '
         'WHERE id = %s AND tenant_id = %s',
         (aplicador_id, tenant),
     )
@@ -254,6 +254,15 @@ def _subtype(fields: dict) -> dict:
     return {k: v for k, v in (('code', fields['numero_registro']), ('name', fields['producto'])) if v}
 
 
+def _assessment_attrs(f: dict) -> dict:
+    """Efficacy and remarks of a spraying, the stated ones."""
+    attrs: dict = {}
+    if f['eficacia']:
+        attrs['efficacy'] = _property({'name': str(f['eficacia'])})
+    _put(attrs, 'detail', f['notas'])
+    return attrs
+
+
 def build_phytosanitary_attrs(op: dict, legal: Optional[dict] = None) -> dict:
     """``legal`` (the legal copy) gives the local day and the crop of the day."""
     f = spraying_fields(op)
@@ -269,12 +278,10 @@ def build_phytosanitary_attrs(op: dict, legal: Optional[dict] = None) -> dict:
     _put(attrs, 'dt', (legal or {}).get('dia') or _operation_day(op))
     if f['justificacion_gip']:
         attrs['tj'] = _property([f['justificacion_gip']])
-    if f['eficacia']:
-        attrs['efficacy'] = _property({'name': str(f['eficacia'])})
     _put(attrs, 'batch', f['lote'])
     _put(attrs, 'soup', _num_text(f['volumen_caldo_l_ha']))
     _put(attrs, 'surface', _num_text(f['superficie_tratada_ha']))
-    _put(attrs, 'detail', f['notas'])
+    attrs.update(_assessment_attrs(f))
     parcel = _operation_parcel(op)
     if parcel:
         attrs['hasAgriParcel'] = _relationship(parcel)
@@ -432,6 +439,13 @@ def _broker_overwrite(record_type: str, tenant: str, entity_id: str, attrs: dict
 
 # --- service -----------------------------------------------------------------------
 
+def _stated(node: Any) -> Any:
+    """A stored copy without what it does not state: a field added later and left empty is no change."""
+    if isinstance(node, dict):
+        return {k: _stated(v) for k, v in node.items() if v is not None}
+    return [_stated(v) for v in node] if isinstance(node, list) else node
+
+
 def _unchanged(row: dict, attrs: dict, legal: Optional[dict], aplicador_id: Optional[int]) -> bool:
     """The record already holds what a rebuild would give (its verdict apart: ``revalidate`` judges again)."""
     held = row.get('campos_legales')
@@ -439,7 +453,7 @@ def _unchanged(row: dict, attrs: dict, legal: Optional[dict], aplicador_id: Opti
         if not held or held.get('version') != row['version']:
             return False
         # As stored: the copy goes to a JSON column.
-        if json.loads(json.dumps(dict(legal, version=None))) != dict(held, version=None):
+        if _stated(json.loads(json.dumps(dict(legal, version=None)))) != _stated(dict(held, version=None)):
             return False
     return row['aplicador_id'] == aplicador_id and row['snapshot'] == json.loads(json.dumps(attrs))
 
@@ -534,6 +548,64 @@ def register(tenant: str, record_type: str, body: dict, usuario: Optional[str] =
         conn.close()
 
 
+# Reasons kept on the version that an assessment, or naming the adviser, replaces (the screen translates them).
+ASSESSMENT_REASON = 'valoracion'
+ADVISER_REASON = 'asesor'
+
+
+def update_assessment(tenant: str, operation_urn: Any, usuario: Optional[str]) -> tuple[int, dict]:
+    """Bring the efficacy and the remarks of an operation to its record, and nothing else.
+
+    Whatever else changed on the operation or the catalogue stays out: the rest of the record and of its
+    legal copy, and its verdict, are the ones it had. A new version; the one it replaces keeps who and
+    when. With nothing to change the version stays (``sin_cambios``), so a failed call can be repeated.
+    """
+    if not isinstance(operation_urn, str) or not operation_urn:
+        raise RecordError(400, 'operation_id_required')
+    entity_id = record_id_for_operation(operation_urn, tenant)
+    urn = record_urn('AgriPhytosanitary', tenant, entity_id)
+    conn = _conn()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                row = _ledger_row(cur, urn, tenant)
+                if not row:
+                    raise RecordError(404, 'record_not_found')
+                if row['estado'] == 'anulado':
+                    raise RecordError(410, 'record_withdrawn', id=urn, estado='anulado')
+                locked = _locking_submission(cur, urn)
+                if locked:
+                    raise RecordError(409, 'record_in_submission', id=urn, estado_envio=locked)
+                legal = row.get('campos_legales')
+                if not legal:
+                    raise RecordError(409, 'legal_copy_missing', id=urn)
+                if legal.get('version') != row['version']:
+                    raise RecordError(409, 'legal_copy_stale', id=urn)
+
+                f = spraying_fields(_read_operation(tenant, operation_urn))
+                attrs = _assessment_attrs(f)
+                stated = {k: v for k, v in (('eficacia', f['eficacia']), ('observaciones', f['notas'])) if v}
+                held = row['snapshot'] or {}
+                answer = {'id': urn, 'estado': 'vigente', 'created': False,
+                          **_summary(row.get('validacion_estado'), legal)}
+                if all(held.get(k) == v for k, v in attrs.items()) and all(legal.get(k) == v for k, v in stated.items()):
+                    return 200, {**answer, 'version': row['version'], 'sin_cambios': True}
+                _broker_overwrite('AgriPhytosanitary', tenant, entity_id, attrs, stale=())
+                _save_version(cur, dict(row, validacion_detalle=dict(
+                    row.get('validacion_detalle') or {}, sustituida_por=_movement(ASSESSMENT_REASON, usuario))), 'reemplazo')
+                cur.execute(
+                    'UPDATE cue_registro_siex SET snapshot = %s, campos_legales = %s, version = version + 1 '
+                    'WHERE urn = %s RETURNING version',
+                    (psycopg2.extras.Json(dict(held, **attrs)),
+                     _json(dict(legal, **stated, version=row['version'] + 1)), urn),
+                )
+                version = cur.fetchone()['version']
+                logger.info('siex record assessed', extra={'tenant': tenant, 'urn': urn, 'version': version})
+                return 200, {**answer, 'version': version}
+    finally:
+        conn.close()
+
+
 LAND_SITUATION_MAX = 200
 
 
@@ -580,6 +652,43 @@ def complete_enclosures(tenant: str, entity_id: str, body: dict) -> tuple[int, d
     return _complete(tenant, entity_id, change, 'treated enclosures')
 
 
+def complete_adviser(tenant: str, entity_id: str, body: dict, usuario: Optional[str]) -> tuple[int, dict]:
+    """Name the adviser of a treatment (RD 1311/2012 annex III I.B.d; Orden APA/204/2023 annex II.3).
+
+    One of the tenant's masters marked as adviser, and the day they validated it. Only in the legal copy:
+    nothing written to the broker. A later call replaces it. The version it replaces keeps who and when.
+    """
+    adviser_id, raw_day = body.get('asesor_id'), body.get('asesor_validado_el')
+    if isinstance(adviser_id, bool) or not isinstance(adviser_id, int):
+        raise RecordError(400, 'asesor_invalid')
+    try:
+        day = date.fromisoformat(raw_day) if isinstance(raw_day, str) else None
+    except ValueError:
+        day = None
+    # A day of margin: the day at the farm may already be the next one in UTC.
+    if day is None or day > datetime.now(timezone.utc).date() + timedelta(days=1):
+        raise RecordError(400, 'asesor_fecha_invalid')
+    conn = _conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, nombre, nif, numero_carne_ropo FROM cue_aplicador_ropo "
+                "WHERE id = %s AND tenant_id = %s AND activo AND nivel_capacitacion = 'asesor_gip'",
+                (adviser_id, tenant))
+            row = cur.fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise RecordError(422, 'asesor_invalid')
+    changes = {'asesor': dict(row), 'asesor_validado_el': day.isoformat()}
+
+    def change(legal: dict, urn: str) -> Optional[dict]:
+        return None if all(_stated(legal.get(k)) == _stated(v) for k, v in changes.items()) else changes
+
+    return _complete(tenant, entity_id, change, 'adviser',
+                     trace=_movement(ADVISER_REASON, usuario))
+
+
 def last_enclosures(tenant: str, parcel_urn: str) -> List[str]:
     """The last selection of treated enclosures confirmed for a parcel (empty when there is none)."""
     conn = _conn()
@@ -598,10 +707,11 @@ def last_enclosures(tenant: str, parcel_urn: str) -> List[str]:
     return row['recintos'] if row and isinstance(row['recintos'], list) else []
 
 
-def _complete(tenant: str, entity_id: str, change, what: str) -> tuple[int, dict]:
+def _complete(tenant: str, entity_id: str, change, what: str, trace: Optional[dict] = None) -> tuple[int, dict]:
     """Complete the legal copy of a record with what ``change`` returns (None = nothing to change).
 
     A new version, the previous one kept; the missing fields are worked out again from the whole copy.
+    ``trace`` (who, when and why) is kept on the previous version, as ``sustituida_por``.
     """
     urn = record_urn('AgriPhytosanitary', tenant, entity_id)
     conn = _conn()
@@ -627,7 +737,10 @@ def _complete(tenant: str, entity_id: str, change, what: str) -> tuple[int, dict
                                  **_summary(row.get('validacion_estado'), legal)}
                 updated = dict(legal, **changes, version=row['version'] + 1)
                 updated['faltan'] = legal_copy.missing(updated)
-                _save_version(cur, row, 'complecion')
+                replaced = row
+                if trace:
+                    replaced = dict(row, validacion_detalle=dict(row.get('validacion_detalle') or {}, sustituida_por=trace))
+                _save_version(cur, replaced, 'complecion')
                 cur.execute(
                     'UPDATE cue_registro_siex SET campos_legales = %s, version = version + 1 '
                     'WHERE urn = %s RETURNING version',
@@ -883,9 +996,9 @@ def state(tenant: str, urn: str, proposed_applicator: Optional[str] = None) -> t
 # What the screen shows of an earlier version: the legal copy it carried, without who moved it.
 _VERSION_FIELDS = ('dia', 'hora_inicio', 'producto', 'numero_registro', 'dosis', 'unidad_dosis',
                    'superficie_tratada_ha', 'plaga', 'bbch', 'cultivo_nombre', 'cultivo_eppo', 'situacion_tierra',
-                   'recintos_sigpac', 'equipo_roma')
+                   'recintos_sigpac', 'equipo_roma', 'cultivo_variedad', 'eficacia', 'observaciones')
 # Per kind of change, where the reason of the change that ended the version is kept.
-_VERSION_REASON = {'reemplazo': 'sustituida_por', 'restauracion': 'restauracion'}
+_VERSION_REASON = {'reemplazo': 'sustituida_por', 'complecion': 'sustituida_por', 'restauracion': 'restauracion'}
 
 
 def versions(tenant: str, record_type: str, entity_id: str) -> tuple[int, dict]:
@@ -914,7 +1027,8 @@ def versions(tenant: str, record_type: str, entity_id: str) -> tuple[int, dict]:
         item = {'version': row['version'], 'cambio': row['motivo'], 'hasta': row['created_at'].isoformat(timespec='seconds'),
                 'motivo': why.get('motivo') if isinstance(why, dict) else None,
                 'validacion_estado': row.get('validacion_estado'),
-                'aplicador_nombre': (legal.get('aplicador') or {}).get('nombre')}
+                'aplicador_nombre': (legal.get('aplicador') or {}).get('nombre'),
+                'asesor_nombre': (legal.get('asesor') or {}).get('nombre')}
         item.update({k: legal.get(k) for k in _VERSION_FIELDS})
         out.append(item)
     return 200, {'id': urn, 'versiones': out}
@@ -1024,7 +1138,23 @@ EXPORT_COLUMNS = (
     'recintos_parcela', 'recintos_confirmado_en', 'recintos_avisos',
     # Appended (2026-12): why and when a withdrawn record was withdrawn.
     'baja_motivo', 'baja_fecha',
+    # Appended (2026-12): the rest of RD 1311/2012 annex III I.B (variety, total used, adviser) and the
+    # applicator's NIF. The total is dose x treated area, empty when the dose is not per hectare.
+    'cultivo_variedad', 'cantidad_total', 'cantidad_total_unidad', 'aplicador_nif',
+    'asesor_nombre', 'asesor_nif', 'asesor_carne_ropo', 'asesor_validado_el',
 )
+
+# Dose unit (lower case) -> unit of the total, and how many dose units make one of it.
+_TOTAL_UNITS = {'l/ha': ('L', 1), 'ml/ha': ('L', 1000), 'kg/ha': ('kg', 1), 'g/ha': ('kg', 1000)}
+
+
+def total_used(legal: dict) -> Tuple[Optional[float], Optional[str]]:
+    """Kilograms or litres used in the whole treatment; (None, None) unless the dose is per hectare."""
+    unit, divisor = _TOTAL_UNITS.get(str(legal.get('unidad_dosis') or '').strip().lower(), (None, 1))
+    dose, area = legal.get('dosis'), legal.get('superficie_tratada_ha')
+    if unit is None or not dose or not area:
+        return None, None
+    return float(Decimal(str(dose)) * Decimal(str(area)) / divisor), unit
 
 
 def _snap(snapshot: dict, name: str) -> Any:
@@ -1077,7 +1207,13 @@ def _export_row(r: dict) -> dict:
     })
     row.update({'copia_legal': 'presente' if legal.get('version') == r['version'] else 'desfasada',
                 'fecha': legal.get('dia'), 'aplicador_nombre': applicator.get('nombre'),
-                'aplicador_carne_ropo': applicator.get('numero_carne_ropo')})
+                'aplicador_carne_ropo': applicator.get('numero_carne_ropo'),
+                'aplicador_nif': applicator.get('nif'), 'cultivo_variedad': legal.get('cultivo_variedad')})
+    row['cantidad_total'], row['cantidad_total_unidad'] = total_used(legal)
+    adviser = legal.get('asesor') or {}
+    row.update({'asesor_nombre': adviser.get('nombre'), 'asesor_nif': adviser.get('nif'),
+                'asesor_carne_ropo': adviser.get('numero_carne_ropo'),
+                'asesor_validado_el': legal.get('asesor_validado_el')})
     return row
 
 
@@ -1148,6 +1284,16 @@ def unregistered(tenant: str, desde: date, hasta: date) -> Dict[str, List[dict]]
 
 
 _FORMULA_START = ('=', '+', '-', '@', '\t', '\r')
+
+
+# The register file is read by an inspector: the grades as the screens show them. A free text stays as it is.
+_EFFICACY_TEXT = {'good': 'Buena', 'fair': 'Regular', 'poor': 'Mala'}
+
+
+def csv_row(row: dict) -> List[str]:
+    """The cells of one register row, in the order of ``EXPORT_COLUMNS``."""
+    shown = dict(row, eficacia=_EFFICACY_TEXT.get(row.get('eficacia'), row.get('eficacia')))
+    return [csv_cell(shown[c]) for c in EXPORT_COLUMNS]
 
 
 def csv_cell(value: Any) -> str:

@@ -26,6 +26,10 @@ const keys = [
   registerErrorKey({ status: 403 }),
   ...['show', 'hide', 'none', 'error', 'version'].map((k) => `registro.versions.${k}`),
   ...['reemplazo', 'baja', 'restauracion', 'complecion', 'zzz'].map(versionChangeKey),
+  'registro.versions.reason.valoracion', 'registro.versions.reason.asesor', 'registro.total', 'registro.remarks', ...['label', 'good', 'fair', 'poor'].map((k) => `registro.efficacy.${k}`),
+  ...['noVariety', 'noEfficacy', 'noTotal'].map((k) => `registro.gaps.${k}`),
+  ...['label', 'add', 'change', 'day', 'save', 'none', 'loadError', 'incomplete'].map((k) => `registro.adviser.${k}`),
+  ...['asesor_invalid', 'asesor_fecha_invalid'].map((code) => completionErrorKey({ error: code })),
   'registro.landSituation.empty', 'registro.landSituation.tooLong', 'nav.registro', 'registro.harvestNotBefore',
 ];
 

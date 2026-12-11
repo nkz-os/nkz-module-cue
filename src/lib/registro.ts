@@ -49,6 +49,36 @@ export interface RegistroRow {
   /** Why and when a withdrawn record was withdrawn. */
   baja_motivo?: string | null;
   baja_fecha?: string | null;
+  /** Absent from older backends. */
+  cultivo_variedad?: string | null;
+  eficacia?: string | null;
+  observaciones?: string | null;
+  cantidad_total?: number | null;
+  cantidad_total_unidad?: string | null;
+  asesor_nombre?: string | null;
+  asesor_validado_el?: string | null;
+}
+
+export const EFFICACY_VALUES = ['good', 'fair', 'poor'];
+
+/** The translation key of a stored efficacy, or null for a free text of before (shown as it is). */
+export function efficacyKey(value: string): string | null {
+  return EFFICACY_VALUES.includes(value) ? `registro.efficacy.${value}` : null;
+}
+
+/** The answer comes from a backend that knows the fields added in 2026-12 (they come null when empty). */
+export function statesTheRest(row: RegistroRow): boolean {
+  return row.asesor_nombre !== undefined;
+}
+
+/** What the register asks for and this record does not state: said, never blocking. */
+export function noticeKeys(row: RegistroRow): string[] {
+  if (!statesTheRest(row) || row.estado_registro === 'anulado' || row.copia_legal === 'ausente') return [];
+  const out: string[] = [];
+  if ((row.cultivo_eppo || row.cultivo_nombre) && !row.cultivo_variedad) out.push('registro.gaps.noVariety');
+  if (!row.eficacia) out.push('registro.gaps.noEfficacy');
+  if (row.dosis != null && row.superficie_tratada_ha != null && row.cantidad_total == null) out.push('registro.gaps.noTotal');
+  return out;
 }
 
 /** An earlier version of a record; `motivo` is why it stopped being the current one. */
@@ -70,6 +100,10 @@ export interface RecordVersion {
   situacion_tierra: string | null;
   aplicador_nombre: string | null;
   equipo_roma: string | null;
+  cultivo_variedad?: string | null;
+  eficacia?: string | null;
+  observaciones?: string | null;
+  asesor_nombre?: string | null;
 }
 
 const VERSION_CHANGES = ['reemplazo', 'baja', 'restauracion', 'complecion'];
@@ -79,12 +113,12 @@ export function versionChangeKey(change: string): string {
 }
 
 /** What an earlier version held, on one line. */
-export function versionText(v: RecordVersion): string {
+export function versionText(v: RecordVersion, efficacy: (value: string) => string = (x) => x): string {
   return [v.producto, v.numero_registro, v.dia, v.hora_inicio,
     v.dosis != null ? `${v.dosis} ${v.unidad_dosis || ''}`.trim() : null,
     v.superficie_tratada_ha != null ? `${v.superficie_tratada_ha} ha` : null,
     v.plaga, v.cultivo_nombre || v.situacion_tierra, v.bbch ? `BBCH ${v.bbch}` : null,
-    v.aplicador_nombre, v.equipo_roma].filter(Boolean).join(' · ');
+    v.cultivo_variedad, v.aplicador_nombre, v.equipo_roma, v.asesor_nombre, v.eficacia && efficacy(v.eficacia), v.observaciones].filter(Boolean).join(' · ');
 }
 
 /** A treatment the register does not hold. */
@@ -105,6 +139,12 @@ export type Pending =
 /** Who may withdraw, restore and register: the same roles the backends ask for. */
 export const RECORD_MANAGER_ROLES = ['TechnicalConsultant', 'TenantAdmin', 'PlatformAdmin'];
 export const REASON_MAX = 300;
+const FIXED_REASONS = ['valoracion', 'asesor'];
+
+/** The translation key of a reason the backend gives itself, or null for one a person wrote. */
+export function fixedReasonKey(reason: string): string | null {
+  return FIXED_REASONS.includes(reason) ? `registro.versions.reason.${reason}` : null;
+}
 
 export const LAND_SITUATION_MAX = 200;
 export const KNOWN_CAUSES = [
@@ -120,7 +160,7 @@ const KNOWN_MISSING = ['numero_registro', 'dosis', 'unidad_dosis', 'superficie_t
 const KNOWN_ERRORS = [
   'situacion_tierra_invalid', 'land_situation_not_needed', 'record_withdrawn', 'record_in_submission',
   'legal_copy_missing', 'legal_copy_stale', 'record_not_found', 'ledger_unavailable', 'recintos_invalid', 'enclosures_not_needed',
-  'motivo_invalid', 'record_manager_required',
+  'motivo_invalid', 'record_manager_required', 'asesor_invalid', 'asesor_fecha_invalid',
 ];
 
 /** Entity id the record routes take: the last segment of the record URN. */

@@ -172,7 +172,9 @@
       "recintos_invalid": "Los recintos marcados no son de esta parcela",
       "enclosures_not_needed": "Esta parcela no tiene varios recintos SIGPAC",
       "motivo_invalid": "Escribe el motivo",
-      "record_manager_required": "Solo un asesor técnico o un administrador de esta explotación puede hacerlo"
+      "record_manager_required": "Solo un asesor técnico o un administrador de esta explotación puede hacerlo",
+      "asesor_invalid": "Ese asesor no está entre los asesores activos de los Maestros",
+      "asesor_fecha_invalid": "La fecha de validación no es válida"
     },
     "harvestNotBefore": "Plazo de seguridad: no cosechar antes del {{date}}",
     "enclosures": {
@@ -230,7 +232,34 @@
         "baja": "dada de baja",
         "restauracion": "restaurada después",
         "complecion": "completada"
+      },
+      "reason": {
+        "valoracion": "se valoró el resultado",
+        "asesor": "se nombró el asesor"
       }
+    },
+    "total": "Cantidad total usada",
+    "remarks": "Observaciones",
+    "efficacy": {
+      "label": "Eficacia",
+      "good": "buena",
+      "fair": "regular",
+      "poor": "mala"
+    },
+    "gaps": {
+      "noVariety": "Sin variedad del cultivo",
+      "noEfficacy": "Sin valorar la eficacia",
+      "noTotal": "Cantidad total sin calcular: la dosis no es por hectárea"
+    },
+    "adviser": {
+      "label": "Asesor",
+      "add": "Añadir asesor",
+      "change": "Cambiar asesor",
+      "day": "Día en que lo validó",
+      "save": "Guardar asesor",
+      "none": "No hay asesores: añádelos en CUE > Maestros como «Asesor GIP»",
+      "loadError": "No se pudieron leer los asesores",
+      "incomplete": "Elige el asesor y el día en que lo validó"
     }
   }
 }

@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth, useTranslation } from '@nekazari/sdk';
 import { AlertCircle, AlertTriangle, CheckCircle, Download, FileSpreadsheet, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
-import { getGestorTargetTenant, registroApi } from '../services/cueApi';
+import { getGestorTargetTenant, maestrosApi, registroApi } from '../services/cueApi';
 import {
   LAND_SITUATION_MAX, Pending, PendingTreatment, REASON_MAX, RECORD_MANAGER_ROLES, RecordVersion, RegistroRow, canChooseEnclosures, causeKey, completionErrorKey, confirmedEnclosures,
-  cropOrSituation, enclosuresOf, entityIdOf, exceedsEnclosures, isSendable,
-  landSituationError, missingKey, missingOf, needsLandSituation, pendingOf, reasonError, registerErrorKey, ruleKey,
+  cropOrSituation, efficacyKey, enclosuresOf, entityIdOf, exceedsEnclosures, fixedReasonKey, isSendable,
+  landSituationError, missingKey, missingOf, needsLandSituation, noticeKeys, pendingOf, reasonError, registerErrorKey, ruleKey, statesTheRest,
   rowsOf, validationKey, versionChangeKey, versionText, warnBeforeExport,
 } from '../lib/registro';
 
@@ -86,9 +86,81 @@ export const MoveRecordForm: React.FC<{ row: RegistroRow; onSaved: () => void }>
   );
 };
 
+interface Adviser {
+  id: number;
+  nombre: string;
+}
+
+/** Names the adviser of a treatment, from the advisers of the masters (only some farms need one). */
+export const AdviserForm: React.FC<{ row: RegistroRow; onSaved: () => void }> = ({ row, onSaved }) => {
+  const { t } = useTranslation('cue');
+  const [advisers, setAdvisers] = useState<Adviser[] | null>(null);
+  const [chosen, setChosen] = useState('');
+  const [day, setDay] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const open = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setAdvisers(await maestrosApi.listAplicadores('asesor_gip'));
+    } catch {
+      setError(t('registro.adviser.loadError'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async () => {
+    if (!chosen || !day) {
+      setError(t('registro.adviser.incomplete'));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await registroApi.completeAdviser(entityIdOf(row.registro_id), Number(chosen), day);
+      onSaved();
+    } catch (err) {
+      setError(t(completionErrorKey(err)));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-700">
+      {!advisers && (
+        <button type="button" onClick={open} disabled={busy} className={BUTTON}>
+          {t(row.asesor_nombre ? 'registro.adviser.change' : 'registro.adviser.add')}
+        </button>
+      )}
+      {advisers && advisers.length === 0 && <span>{t('registro.adviser.none')}</span>}
+      {advisers && advisers.length > 0 && (
+        <>
+          <select value={chosen} onChange={(e) => setChosen(e.target.value)} aria-label={t('registro.adviser.label')}
+            className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-white">
+            <option value="">—</option>
+            {advisers.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
+          </select>
+          <input type="date" value={day} onChange={(e) => setDay(e.target.value)} aria-label={t('registro.adviser.day')}
+            className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-white" />
+          <button type="button" onClick={save} disabled={busy} className={BUTTON}>{t('registro.adviser.save')}</button>
+        </>
+      )}
+      {error && <span className="text-nkz-danger-strong">{error}</span>}
+    </div>
+  );
+};
+
 /** Earlier versions of a record, read when asked for. */
 export const VersionList: React.FC<{ versions: RecordVersion[] }> = ({ versions }) => {
   const { t } = useTranslation('cue');
+  const reasonText = (reason: string) => {
+    const key = fixedReasonKey(reason);
+    return key ? t(key) : reason;
+  };
   if (versions.length === 0) return <div className="text-xs text-gray-700">{t('registro.versions.none')}</div>;
   return (
     <div className="space-y-2">
@@ -96,9 +168,9 @@ export const VersionList: React.FC<{ versions: RecordVersion[] }> = ({ versions 
         <div key={i} className="text-xs text-gray-700">
           <div className="font-medium">
             {t('registro.versions.version', { n: v.version })} · {t(versionChangeKey(v.cambio))} ({v.hasta.slice(0, 10)})
-            {v.motivo ? `: ${v.motivo}` : ''}
+            {v.motivo ? `: ${reasonText(v.motivo)}` : ''}
           </div>
-          <div>{versionText(v)}</div>
+          <div>{versionText(v, (x) => { const key = efficacyKey(x); return key ? t(key) : x; })}</div>
         </div>
       ))}
     </div>
@@ -372,6 +444,11 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
   const missing = missingOf(row);
   const crop = cropOrSituation(row);
   const withdrawn = row.estado_registro === 'anulado';
+  const notices = noticeKeys(row);
+  const efficacyText = (value: string) => {
+    const key = efficacyKey(value);
+    return key ? t(key) : value;
+  };
 
   return (
     <div className={`border rounded-lg p-3 ${withdrawn ? 'bg-nkz-surface-sunken border-nkz-border' : 'bg-white border-nkz-border'}`}>
@@ -400,10 +477,14 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
         <div>
           {t('registro.cropOrSituation')}: {crop.kind === 'none' ? '—' : crop.text}
           {crop.kind === 'situation' ? ` (${t('registro.situationTag')})` : ''}
+          {row.cultivo_variedad ? ` · ${row.cultivo_variedad}` : ''}
         </div>
         <div>{t('registro.bbch')}: {row.bbch || '—'}</div>
         <div>{t('registro.dose')}: {row.dosis != null ? `${row.dosis} ${row.unidad_dosis || ''}` : '—'}</div>
         <div>{t('registro.area')}: {row.superficie_tratada_ha != null ? `${row.superficie_tratada_ha} ha` : '—'}</div>
+        {row.cantidad_total != null && <div>{t('registro.total')}: {row.cantidad_total} {row.cantidad_total_unidad}</div>}
+        {row.eficacia && <div>{t('registro.efficacy.label')}: {efficacyText(row.eficacia)}</div>}
+        {row.observaciones && <div>{t('registro.remarks')}: {row.observaciones}</div>}
       </div>
 
       {(cause || rules.length > 0) && (
@@ -427,6 +508,19 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
 
       {row.copia_legal !== 'presente' && !withdrawn && (
         <div className="mt-1 text-xs text-gray-600">{t(`registro.legalCopy.${row.copia_legal}`)}</div>
+      )}
+
+      {notices.length > 0 && (
+        <div className="mt-1 text-xs text-gray-600">{notices.map((key) => t(key)).join(' · ')}</div>
+      )}
+
+      {row.asesor_nombre && (
+        <div className="mt-1 text-xs text-gray-700">
+          {t('registro.adviser.label')}: {row.asesor_nombre}{row.asesor_validado_el ? ` (${row.asesor_validado_el})` : ''}
+        </div>
+      )}
+      {canManage && statesTheRest(row) && row.copia_legal === 'presente' && !withdrawn && (
+        <AdviserForm key={`${row.version}`} row={row} onSaved={onChanged} />
       )}
 
       {canChooseEnclosures(row) && <EnclosuresForm row={row} onSaved={onChanged} />}
