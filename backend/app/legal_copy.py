@@ -264,7 +264,8 @@ def build(
 
     ``enclosures`` None = SIGPAC not available for the parcel. ``land_situation`` is kept only
     while the operation has no crop: once it has one, the crop rules. ``previous`` is the copy this one
-    replaces: the enclosures confirmed on it stay confirmed while the parcel still has them.
+    replaces: the enclosures confirmed on it stay confirmed while the parcel still has them, and so
+    does the adviser named on it.
     """
     f = spraying_fields(op)
     zone = parcel_zone(parcel)
@@ -299,6 +300,7 @@ def build(
         'cultivo_ref': crop_ref if crop else None,
         'cultivo_eppo': eppo,
         'cultivo_nombre': (_text(_attr(crop, 'name')) if crop else None),
+        'cultivo_variedad': (_text(_attr(crop, 'variety')) if crop else None),
         'cultivo_fuente': crop_source,
         'situacion_tierra': None if crop else (land_situation or None),
         'bbch': _text(_attr(op, 'phenologicalStage')),
@@ -308,6 +310,9 @@ def build(
         'equipo_roma': f['equipo_roma'] or None,
         'eficacia': f['eficacia'] or None,
         'observaciones': f['notas'] or None,
+        # Named on the record, not on the operation: kept from the copy this one replaces.
+        'asesor': (previous or {}).get('asesor'),
+        'asesor_validado_el': (previous or {}).get('asesor_validado_el'),
     }
     copy['faltan'] = missing(copy)
     return copy

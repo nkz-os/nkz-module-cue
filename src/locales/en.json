@@ -172,7 +172,9 @@
       "recintos_invalid": "The ticked enclosures do not belong to this parcel",
       "enclosures_not_needed": "This parcel does not have several SIGPAC enclosures",
       "motivo_invalid": "Write the reason",
-      "record_manager_required": "Only a technical adviser or an administrator of this farm can do this"
+      "record_manager_required": "Only a technical adviser or an administrator of this farm can do this",
+      "asesor_invalid": "That adviser is not among the active advisers of the masters",
+      "asesor_fecha_invalid": "The validation date is not valid"
     },
     "harvestNotBefore": "Safety interval: do not harvest before {{date}}",
     "enclosures": {
@@ -230,7 +232,34 @@
         "baja": "withdrawn",
         "restauracion": "restored later",
         "complecion": "completed"
+      },
+      "reason": {
+        "valoracion": "its result was assessed",
+        "asesor": "its adviser was named"
       }
+    },
+    "total": "Total used",
+    "remarks": "Remarks",
+    "efficacy": {
+      "label": "Efficacy",
+      "good": "good",
+      "fair": "fair",
+      "poor": "poor"
+    },
+    "gaps": {
+      "noVariety": "No crop variety",
+      "noEfficacy": "Efficacy not assessed",
+      "noTotal": "Total not worked out: the dose is not per hectare"
+    },
+    "adviser": {
+      "label": "Adviser",
+      "add": "Add adviser",
+      "change": "Change adviser",
+      "day": "Day they validated it",
+      "save": "Save adviser",
+      "none": "There are no advisers: add them in CUE > Masters as GIP adviser",
+      "loadError": "The advisers could not be read",
+      "incomplete": "Choose the adviser and the day they validated it"
     }
   }
 }

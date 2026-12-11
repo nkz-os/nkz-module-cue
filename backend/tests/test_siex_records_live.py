@@ -894,3 +894,128 @@ def test_a_corrected_operation_without_a_record_is_still_unregistered():
             modificationLog=[{'field': 'productRate', 'old': 1, 'new': 3.0, 'method': 'manual_correction'}])
     rows = sr.unregistered(TENANT, date(2026, 1, 1), date(2026, 12, 31))['sin_registrar']
     assert [r['fecha'] for r in rows if r['operacion_id'] == op] == ['2026-05-09']
+
+
+def _adviser(tenant=TENANT, nivel='asesor_gip', activo=True):
+    return db("INSERT INTO cue_aplicador_ropo (tenant_id, nombre, nif, numero_carne_ropo, nivel_capacitacion, activo) VALUES "
+              "(%s, 'B', 'N2', %s, %s, %s) RETURNING id", (tenant, uuid.uuid4().hex[:12], nivel, activo))[0]['id']
+
+
+def test_the_adviser_is_kept_on_the_record_through_a_rebuild():
+    op = complete_op(treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    entity_id, before = body['id'].rsplit(':', 1)[1], broker_get(body['id'])[1]
+    named = {'asesor_id': _adviser(), 'asesor_validado_el': '2026-05-03'}
+    assert sr.complete_adviser(TENANT, entity_id, named, 'user-7')[1]['version'] == 2
+    assert sr.complete_adviser(TENANT, entity_id, named, 'user-7')[1]['version'] == 2      # the same one again
+    assert broker_get(body['id'])[1] == before                                   # nothing to the broker
+    [kept] = db('SELECT motivo, validacion_detalle FROM cue_registro_siex_version WHERE urn = %s', (body['id'],))
+    why = kept['validacion_detalle']['sustituida_por']
+    assert (kept['motivo'], why['motivo'], why['por']) == ('complecion', 'asesor', 'user-7') and why['en']
+    assert 'sustituida_por' not in (_held(body['id'])['validacion_detalle'] or {})
+    assert sr.versions(TENANT, 'AgriPhytosanitary', entity_id)[1]['versiones'][0]['motivo'] == 'asesor'
+    _, again = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
+    assert again['sin_cambios'] is True and again['version'] == 2
+    _set_op(op, efficacy='good')
+    assert sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})[1]['version'] == 3
+    legal = db('SELECT campos_legales FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['campos_legales']
+    history = sr.versions(TENANT, 'AgriPhytosanitary', entity_id)[1]
+    assert [v['asesor_nombre'] for v in history['versiones']] == ['B', None] and 'N2' not in json.dumps(history)
+    assert (legal['asesor']['id'], legal['asesor_validado_el'], legal['eficacia']) == (named['asesor_id'], '2026-05-03', 'good')
+
+
+def test_only_an_active_adviser_of_this_tenant_can_be_named():
+    op = complete_op(treatedAreaHa=1.0)
+    entity_id = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})[1]['id'].rsplit(':', 1)[1]
+    for other in (_adviser(tenant='tenant-b'), _adviser(nivel='cualificado'), _adviser(activo=False)):
+        with pytest.raises(sr.RecordError) as e:
+            sr.complete_adviser(TENANT, entity_id, {'asesor_id': other, 'asesor_validado_el': '2026-05-03'}, 'user-7')
+        assert (e.value.status, e.value.code) == (422, 'asesor_invalid')
+
+
+def test_the_legal_copy_states_the_variety_and_the_identity_number():
+    crop = f'urn:ngsi-ld:AgriCrop:{TENANT}:{uuid.uuid4().hex[:8]}'
+    requests.post(f'{ORION}/ngsi-ld/v1/entities', headers=_headers(), timeout=10, json={
+        'id': crop, 'type': 'AgriCrop', 'name': {'type': 'Property', 'value': 'Wheat'},
+        'variety': {'type': 'Property', 'value': 'Variety A'}}).raise_for_status()
+    op = make_op(crop=crop, machine=[{'idmachine': 'ROMA-1'}])
+    _operator(op, applicator_ref(TENANT, _adviser(nivel='cualificado')))
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    legal = db('SELECT campos_legales FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['campos_legales']
+    assert (legal['cultivo_variedad'], legal['aplicador']['nif']) == ('Variety A', 'N2')
+    assert 'N2' not in json.dumps(broker_get(body['id'])[1])
+
+
+def _held(urn):
+    return db('SELECT version, snapshot, campos_legales, validacion_estado, validacion_detalle, validado_en, aplicador_id '
+              'FROM cue_registro_siex WHERE urn = %s', (urn,))[0]
+
+
+def test_an_assessment_brings_the_result_and_nothing_else(monkeypatch):
+    op = complete_op(treatedAreaHa=1.0)
+    urn = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})[1]['id']
+    before, broker_before = _held(urn), broker_get(urn)[1]
+    # Meanwhile the dose changes on the operation, unfit for a record, and the catalogue would judge otherwise.
+    _set_op(op, productRate='not a number', productName='Producto B', efficacy='good', notes='few left')
+    monkeypatch.setattr(sr, 'assess_tratamiento', lambda **kw: pytest.fail('the verdict was judged again'))
+    _, answer = sr.update_assessment(TENANT, op, 'user-1')
+    assert answer['version'] == 2 and answer['validacion_estado'] == before['validacion_estado']
+    after = _held(urn)
+    for k in ('validacion_estado', 'validacion_detalle', 'validado_en', 'aplicador_id'):
+        assert after[k] == before[k]
+    assert after['campos_legales'] == {**before['campos_legales'], 'version': 2, 'eficacia': 'good', 'observaciones': 'few left'}
+    assert {**after['snapshot'], 'efficacy': 0, 'detail': 0} == {**before['snapshot'], 'efficacy': 0, 'detail': 0}
+    broker = broker_get(urn)[1]
+    assert (broker['efficacy'], broker['detail']) == ({'name': 'good'}, 'few left')
+    assert {k: v for k, v in broker.items() if k not in ('efficacy', 'detail')} == \
+        {k: v for k, v in broker_before.items() if k not in ('efficacy', 'detail')}
+    old = db('SELECT version, motivo, campos_legales, validacion_detalle FROM cue_registro_siex_version WHERE urn = %s', (urn,))
+    assert [(o['version'], o['motivo']) for o in old] == [(1, 'reemplazo')] and old[0]['campos_legales'] == before['campos_legales']
+    why = old[0]['validacion_detalle']['sustituida_por']
+    assert (why['motivo'], why['por']) == ('valoracion', 'user-1') and why['en']
+    [listed] = sr.versions(TENANT, 'AgriPhytosanitary', urn.rsplit(':', 1)[1])[1]['versiones']
+    assert listed['motivo'] == 'valoracion'
+    assert sr.update_assessment(TENANT, op, 'user-1')[1]['sin_cambios'] is True
+    assert _held(urn)['version'] == 2
+
+
+def test_an_assessment_the_broker_refused_is_repaired_by_the_next_one(monkeypatch):
+    op = complete_op(treatedAreaHa=1.0)
+    urn = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})[1]['id']
+    before = _held(urn)
+    _set_op(op, efficacy='poor')
+    with monkeypatch.context() as m:
+        m.setattr(sr, 'append_attrs', lambda *a, **k: (502, {}))
+        with pytest.raises(sr.RecordError) as e:
+            sr.update_assessment(TENANT, op, 'user-1')
+    assert (e.value.status, e.value.code) == (502, 'broker_write_failed')
+    assert _held(urn) == before and db('SELECT 1 FROM cue_registro_siex_version WHERE urn = %s', (urn,)) == []
+    assert sr.update_assessment(TENANT, op, 'user-1')[1]['version'] == 2
+    assert _held(urn)['campos_legales']['eficacia'] == 'poor' and broker_get(urn)[1]['efficacy'] == {'name': 'poor'}
+
+
+def test_an_assessment_is_refused_as_a_correction_is():
+    def refused(op, code, status, tenant=TENANT):
+        with pytest.raises(sr.RecordError) as e:
+            sr.update_assessment(tenant, op, 'user-1')
+        assert (e.value.status, e.value.code) == (status, code)
+    op = complete_op(treatedAreaHa=1.0, efficacy='good')
+    refused(op, 'record_not_found', 404)                                       # never registered
+    urn = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})[1]['id']
+    db_exec = "UPDATE cue_registro_siex SET campos_legales = jsonb_set(campos_legales, '{version}', '9') WHERE urn = %s RETURNING urn"
+    db(db_exec, (urn,))
+    refused(op, 'legal_copy_stale', 409)
+    db('UPDATE cue_registro_siex SET campos_legales = NULL WHERE urn = %s RETURNING urn', (urn,))
+    refused(op, 'legal_copy_missing', 409)
+    sr.withdraw(TENANT, 'AgriPhytosanitary', urn.rsplit(':', 1)[1], 'duplicado', 'user-1')
+    refused(op, 'record_withdrawn', 410)
+
+
+def test_an_assessment_waits_for_a_submission(monkeypatch):
+    op = complete_op(treatedAreaHa=1.0)
+    urn = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})[1]['id']
+    _set_op(op, efficacy='good')
+    monkeypatch.setattr(sr, '_locking_submission', lambda cur, u: 'firmado')
+    with pytest.raises(sr.RecordError) as e:
+        sr.update_assessment(TENANT, op, 'user-1')
+    assert (e.value.status, e.value.code) == (409, 'record_in_submission') and _held(urn)['version'] == 1

@@ -1072,14 +1072,18 @@ def _record_response(fn, *args):
     return jsonify(body), status
 
 
-# Who may withdraw or restore a legal record: the technical adviser and the administrators.
+# Who may withdraw or restore a legal record, or name its adviser: the technical adviser and the administrators.
 _RECORD_MANAGER_ROLES = frozenset({'TechnicalConsultant', 'TenantAdmin', 'PlatformAdmin'})
+
+
+def _is_record_manager():
+    # Roles belong to the caller's own tenant: they say nothing on the tenant a gestor acts for.
+    return not getattr(g, 'gestor_target_tenant', None) and bool(_RECORD_MANAGER_ROLES & set(getattr(g, 'roles', []) or []))
 
 
 def _move_record(fn, record_type, entity_id):
     """Withdraw or restore a record: an adviser or administrator of the tenant, giving the reason (``motivo``)."""
-    # Roles belong to the caller's own tenant: they say nothing on the tenant a gestor acts for.
-    if getattr(g, 'gestor_target_tenant', None) or not _RECORD_MANAGER_ROLES & set(getattr(g, 'roles', []) or []):
+    if not _is_record_manager():
         return jsonify({'error': 'record_manager_required'}), 403
     body = request.get_json(silent=True)
     motivo = body.get('motivo') if isinstance(body, dict) else None
@@ -1129,6 +1133,16 @@ def create_tratamiento():
     return _record_response(siex_records.register, get_current_tenant(), 'AgriPhytosanitary', body, user)
 
 
+@cue_bp.route('/tratamientos/valoracion', methods=['POST'])
+@require_auth
+def assess_tratamiento_result():
+    """Bring the efficacy and the remarks of a spraying (``operation_id``) to its record, nothing else."""
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    user = body.get('usuario') if g.user_id == 'internal-service' else g.user_id
+    return _record_response(siex_records.update_assessment, get_current_tenant(), body.get('operation_id'), user)
+
+
 @cue_bp.route('/tratamientos/<tratamiento_id>/versiones', methods=['GET'])
 @require_auth
 def list_tratamiento_versiones(tratamiento_id):
@@ -1159,12 +1173,16 @@ def restore_tratamiento(tratamiento_id):
 @cue_bp.route('/tratamientos/<tratamiento_id>/campos-legales', methods=['POST'])
 @require_auth
 def complete_tratamiento(tratamiento_id):
-    """Complete the legal copy of a treatment: ``situacion_tierra`` (no crop stood that day) or
-    ``recintos`` (the SIGPAC enclosures treated), one at a time."""
+    """Complete the legal copy of a treatment: ``situacion_tierra`` (no crop stood that day),
+    ``recintos`` (the SIGPAC enclosures treated) or ``asesor_id`` (its adviser), one at a time."""
     body = request.get_json(silent=True)
     body = body if isinstance(body, dict) else {}
-    if 'recintos' in body and 'situacion_tierra' in body:
+    if sum(k in body for k in ('recintos', 'situacion_tierra', 'asesor_id')) > 1:
         return jsonify({'error': 'one_field_at_a_time'}), 400
+    if 'asesor_id' in body and not _is_record_manager():
+        return jsonify({'error': 'record_manager_required'}), 403
+    if 'asesor_id' in body:
+        return _record_response(siex_records.complete_adviser, get_current_tenant(), tratamiento_id, body, g.user_id)
     complete = siex_records.complete_enclosures if 'recintos' in body else siex_records.complete_land_situation
     return _record_response(complete, get_current_tenant(), tratamiento_id, body)
 
@@ -1245,7 +1263,7 @@ def export_phytosanitary_register():
     writer = csv.writer(out, delimiter=';', lineterminator='\r\n')
     writer.writerow(siex_records.EXPORT_COLUMNS)
     for row in rows:
-        writer.writerow([siex_records.csv_cell(row[c]) for c in siex_records.EXPORT_COLUMNS])
+        writer.writerow(siex_records.csv_row(row))
     return Response('\ufeff' + out.getvalue(), mimetype='text/csv; charset=utf-8',
                     headers={**headers, 'Content-Disposition': f'attachment; filename="{filename}"'})
 

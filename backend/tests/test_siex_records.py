@@ -531,6 +531,17 @@ class TestRegisterExport:
         assert cells['producto'] == "'=HYPERLINK(\"x\")" and cells['observaciones'] == "'-nota"
         assert cells['faltan'] == 'dosis|superficie_tratada_ha' and cells['dosis'] == '1.5'
 
+    @pytest.mark.parametrize('stored,shown', [('good', 'Buena'), ('fair', 'Regular'), ('poor', 'Mala'),
+                                              ('Muy buena', 'Muy buena'), (None, '')])
+    def test_the_csv_tells_the_efficacy_in_words_and_the_json_as_stored(self, client, monkeypatch, stored, shown):
+        def get(fmt):
+            with patch('app.siex_records.export_register', return_value=[dict(self.ROW, eficacia=stored)]):
+                return client.get(f'/api/modules/cue/registro-fitosanitario/export?formato={fmt}&campana=2026',
+                                  headers=user_headers(monkeypatch, tenant='acme'))
+        line = get('csv').get_data(as_text=True).split('\r\n')[1]
+        assert dict(zip(sr.EXPORT_COLUMNS, next(__import__('csv').reader([line], delimiter=';'))))['eficacia'] == shown
+        assert get('json').get_json()['registros'][0]['eficacia'] == stored
+
     def test_json_route(self, client, monkeypatch):
         with patch('app.siex_records.export_register', return_value=[dict(self.ROW)]):
             r = client.get('/api/modules/cue/registro-fitosanitario/export?formato=json&desde=2026-01-01&hasta=2026-03-31',
@@ -891,3 +902,96 @@ class TestCorrection:
         row = {**self.ROW, **over.get('row', {})}
         assert sr._unchanged(row, over.get('attrs', {'dose': {'value': '1'}}), over.get('legal', {'version': 3, 'dosis': 1.0}),
                              over.get('aplicador_id', 7)) is same
+
+    def test_a_field_added_later_and_left_empty_is_no_change(self):
+        held = {**self.ROW, 'campos_legales': {'version': 2, 'dosis': 1.0, 'aplicador': {'id': 1}}}
+        same = {'version': 3, 'dosis': 1.0, 'cultivo_variedad': None, 'aplicador': {'id': 1, 'nif': None}}
+        attrs = {'dose': {'value': '1'}}
+        assert sr._unchanged(held, attrs, same, 7) is True
+        assert sr._unchanged(held, attrs, {**same, 'cultivo_variedad': 'V'}, 7) is False
+        assert sr._unchanged(held, attrs, {**same, 'aplicador': {'id': 1, 'nif': 'X'}}, 7) is False
+
+
+class TestRestOfTheRegister:
+    @pytest.mark.parametrize('dose,unit,area,expected', [
+        (1.5, 'L/ha', 2, (3.0, 'L')), (250, 'mL/ha', 4, (1.0, 'L')), (0.1, 'kg/ha', 3, (0.3, 'kg')), (500, 'g/ha', 3, (1.5, 'kg')),
+        (1, 'L/hl', 2, (None, None)), (1, None, 2, (None, None)), (None, 'L/ha', 2, (None, None)), (1, 'L/ha', None, (None, None)),
+    ])
+    def test_the_total_is_never_guessed(self, dose, unit, area, expected):
+        assert sr.total_used({'dosis': dose, 'unidad_dosis': unit, 'superficie_tratada_ha': area}) == expected
+
+    def test_the_export_carries_it(self):
+        legal = {'version': 1, 'cultivo_variedad': 'V', 'dosis': 2.0, 'unidad_dosis': 'kg/ha', 'superficie_tratada_ha': 3.0,
+                 'aplicador': {'nombre': 'A', 'nif': 'N1'}, 'asesor': {'nombre': 'B', 'nif': 'N2', 'numero_carne_ropo': 'R'},
+                 'asesor_validado_el': '2026-05-02'}
+        row = sr._export_row({'urn': 'u', 'operation_urn': 'o', 'version': 1, 'estado': 'vigente', 'validacion_estado': None,
+                              'validacion_detalle': None, 'campos_legales': legal, 'snapshot': {}})
+        assert {k: row[k] for k in ('cultivo_variedad', 'cantidad_total', 'cantidad_total_unidad', 'aplicador_nif',
+                                    'asesor_nombre', 'asesor_nif', 'asesor_carne_ropo', 'asesor_validado_el')} == {
+            'cultivo_variedad': 'V', 'cantidad_total': 6.0, 'cantidad_total_unidad': 'kg', 'aplicador_nif': 'N1',
+            'asesor_nombre': 'B', 'asesor_nif': 'N2', 'asesor_carne_ropo': 'R', 'asesor_validado_el': '2026-05-02'}
+
+    def test_the_record_in_the_broker_names_nobody(self):
+        attrs = sr.build_phytosanitary_attrs({'efficacy': {'value': 'good'}, 'notes': {'value': 'n'}},
+                                             {'asesor': {'nif': 'N2'}, 'aplicador': {'nif': 'N1'}})
+        assert 'N1' not in str(attrs) and 'N2' not in str(attrs)
+        assert attrs['efficacy'] == {'type': 'Property', 'value': {'name': 'good'}} and attrs['detail']['value'] == 'n'
+
+    @pytest.mark.parametrize('body,code', [
+        ({'asesor_id': 'x', 'asesor_validado_el': '2026-05-01'}, 'asesor_invalid'),
+        ({'asesor_id': True, 'asesor_validado_el': '2026-05-01'}, 'asesor_invalid'),
+        ({'asesor_id': 1}, 'asesor_fecha_invalid'), ({'asesor_id': 1, 'asesor_validado_el': '1/5/2026'}, 'asesor_fecha_invalid'),
+        ({'asesor_id': 1, 'asesor_validado_el': '2999-01-01'}, 'asesor_fecha_invalid')])
+    def test_an_adviser_that_is_not_one_is_refused(self, body, code):
+        with pytest.raises(sr.RecordError) as e:
+            sr.complete_adviser('acme', 'op1', body, 'user-1')
+        assert (e.value.status, e.value.code) == (400, code)
+
+
+class TestAssessmentAndAdviserRoutes:
+    ADVISER = '/api/modules/cue/tratamientos/op-1/campos-legales'
+    BODY = {'asesor_id': 1, 'asesor_validado_el': '2026-05-01'}
+
+    @pytest.mark.parametrize('roles,allowed', [
+        (['Farmer'], False), (['GestorCUE'], False), (['TechnicalConsultant'], True), (['TenantAdmin'], True),
+        (['PlatformAdmin'], True)])
+    def test_only_a_record_manager_names_the_adviser(self, client, monkeypatch, roles, allowed):
+        with patch('app.siex_records.complete_adviser', return_value=(200, {'id': 'x'})) as mock:
+            r = client.post(self.ADVISER, json=self.BODY, headers=user_headers(monkeypatch, tenant='acme', roles=roles))
+        assert r.status_code == (200 if allowed else 403)
+        assert mock.called is allowed
+        if allowed:
+            mock.assert_called_once_with('acme', 'op-1', self.BODY, 'user-1')
+        else:
+            assert r.get_json() == {'error': 'record_manager_required'}
+
+    def test_a_gestor_cannot_name_it_in_another_tenant(self, client, monkeypatch):
+        with patch('app.siex_records.complete_adviser') as mock, \
+             patch('app.auth_middleware._validate_gestor_access', return_value=True):
+            r = client.post(self.ADVISER + '?gestor_tenant=tenant-b', json=self.BODY,
+                            headers=user_headers(monkeypatch, tenant='acme', roles=['GestorCUE', 'TenantAdmin']))
+        assert r.status_code == 403
+        mock.assert_not_called()
+
+    def test_the_land_situation_stays_open_to_any_user(self, client, monkeypatch):
+        with patch('app.siex_records.complete_land_situation', return_value=(200, {'id': 'x'})):
+            r = client.post(self.ADVISER, json={'situacion_tierra': 'barbecho'},
+                            headers=user_headers(monkeypatch, tenant='acme', roles=['Farmer']))
+        assert r.status_code == 200
+
+    def test_field_operations_assesses_for_the_user_it_names_and_a_user_for_themselves(self, client, monkeypatch):
+        body = {'operation_id': 'urn:op', 'usuario': 'user-9'}
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        with patch('app.siex_records.update_assessment', return_value=(200, {'id': 'x'})) as mock:
+            r = client.post('/api/modules/cue/tratamientos/valoracion', json=body,
+                            headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
+            assert r.status_code == 200
+            mock.assert_called_once_with('acme', 'urn:op', 'user-9')
+            client.post('/api/modules/cue/tratamientos/valoracion', json=body,
+                        headers=user_headers(monkeypatch, tenant='acme', roles=['Farmer']))
+            assert mock.call_args.args == ('acme', 'urn:op', 'user-1')
+
+    def test_without_credentials_nothing_is_assessed(self, client):
+        with patch('app.siex_records.update_assessment') as mock:
+            assert client.post('/api/modules/cue/tratamientos/valoracion', json={'operation_id': 'x'}).status_code == 401
+        mock.assert_not_called()

@@ -242,6 +242,8 @@ export const registroApi = {
     cuePost(`/tratamientos/${encodeURIComponent(entityId)}/campos-legales`, { situacion_tierra: situation.trim() }),
   completeEnclosures: (entityId: string, refs: string[]) =>
     cuePost(`/tratamientos/${encodeURIComponent(entityId)}/campos-legales`, { recintos: refs }),
+  completeAdviser: (entityId: string, adviserId: number, day: string) =>
+    cuePost(`/tratamientos/${encodeURIComponent(entityId)}/campos-legales`, { asesor_id: adviserId, asesor_validado_el: day }),
   versions: (entityId: string) => cueGet(`/tratamientos/${encodeURIComponent(entityId)}/versiones`),
   withdraw: (entityId: string, reason: string) =>
     cuePost(`/tratamientos/${encodeURIComponent(entityId)}/baja`, { motivo: reason.trim() }),

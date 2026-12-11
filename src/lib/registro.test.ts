@@ -1,3 +1,4 @@
+import { efficacyKey, noticeKeys } from './registro';
 import { describe, expect, it } from 'vitest';
 import {
   RegistroRow, canChooseEnclosures, completionErrorKey, confirmedEnclosures, cropOrSituation, entityIdOf,
@@ -119,5 +120,25 @@ describe('registro', () => {
     expect(cropOrSituation(row({ cultivo_eppo: null, cultivo_nombre: null, situacion_tierra: 'barbecho' })))
       .toEqual({ kind: 'situation', text: 'barbecho' });
     expect(cropOrSituation(row({ cultivo_eppo: null, cultivo_nombre: null }))).toEqual({ kind: 'none', text: '' });
+  });
+});
+
+describe('what the register asks for and a record does not state', () => {
+  const row: any = { estado_registro: 'vigente', copia_legal: 'presente', cultivo_eppo: 'TRZAX', dosis: 1, superficie_tratada_ha: 2, asesor_nombre: null };
+  it('an older backend does not know: nothing is said', () => {
+    const { asesor_nombre: _, ...older } = row;
+    expect(noticeKeys(older)).toEqual([]);
+  });
+  it('is said, one by one', () => {
+    expect(noticeKeys(row)).toEqual(['registro.gaps.noVariety', 'registro.gaps.noEfficacy', 'registro.gaps.noTotal']);
+    expect(noticeKeys({ ...row, cultivo_variedad: 'V', eficacia: 'good', cantidad_total: 2 })).toEqual([]);
+  });
+  it('a treatment without a crop needs no variety, and a withdrawn record nothing', () => {
+    expect(noticeKeys({ ...row, cultivo_eppo: null, eficacia: 'x', cantidad_total: 2 })).toEqual([]);
+    expect(noticeKeys({ ...row, estado_registro: 'anulado' })).toEqual([]);
+  });
+  it('a stored efficacy is translated, a free text of before is not', () => {
+    expect(efficacyKey('fair')).toBe('registro.efficacy.fair');
+    expect(efficacyKey('Muy buena')).toBeNull();
   });
 });

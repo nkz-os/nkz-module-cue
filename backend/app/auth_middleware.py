@@ -29,6 +29,7 @@ HMAC_WINDOW_SECONDS = 300
 # field-operations and scheduled IUWS polling). It MUST NOT cover arbitrary mutations.
 _INTERNAL_WRITE_PATHS = frozenset({
     '/api/modules/cue/tratamientos',
+    '/api/modules/cue/tratamientos/valoracion',
     '/api/modules/cue/fertilizaciones',
     '/api/modules/cue/poll-iuws',
 })
