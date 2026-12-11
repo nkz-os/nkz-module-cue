@@ -218,6 +218,19 @@
         "parcel_not_found": "No se encuentra la parcela",
         "generic": "No se pudo registrar: inténtalo más tarde"
       }
+    },
+    "versions": {
+      "show": "Ver versiones anteriores",
+      "hide": "Ocultar versiones anteriores",
+      "none": "No hay versiones anteriores",
+      "error": "No se pudieron leer",
+      "version": "Versión {{n}}",
+      "change": {
+        "reemplazo": "sustituida",
+        "baja": "dada de baja",
+        "restauracion": "restaurada después",
+        "complecion": "completada"
+      }
     }
   }
 }

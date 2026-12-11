@@ -218,6 +218,19 @@
         "parcel_not_found": "The parcel was not found",
         "generic": "It could not be registered: try again later"
       }
+    },
+    "versions": {
+      "show": "Show earlier versions",
+      "hide": "Hide earlier versions",
+      "none": "There are no earlier versions",
+      "error": "They could not be read",
+      "version": "Version {{n}}",
+      "change": {
+        "reemplazo": "replaced",
+        "baja": "withdrawn",
+        "restauracion": "restored later",
+        "complecion": "completed"
+      }
     }
   }
 }

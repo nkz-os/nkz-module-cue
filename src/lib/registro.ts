@@ -51,6 +51,42 @@ export interface RegistroRow {
   baja_fecha?: string | null;
 }
 
+/** An earlier version of a record; `motivo` is why it stopped being the current one. */
+export interface RecordVersion {
+  version: number;
+  cambio: string;
+  hasta: string;
+  motivo: string | null;
+  dia: string | null;
+  hora_inicio: string | null;
+  producto: string | null;
+  numero_registro: string | null;
+  dosis: number | null;
+  unidad_dosis: string | null;
+  superficie_tratada_ha: number | null;
+  plaga: string | null;
+  bbch: string | null;
+  cultivo_nombre: string | null;
+  situacion_tierra: string | null;
+  aplicador_nombre: string | null;
+  equipo_roma: string | null;
+}
+
+const VERSION_CHANGES = ['reemplazo', 'baja', 'restauracion', 'complecion'];
+
+export function versionChangeKey(change: string): string {
+  return `registro.versions.change.${VERSION_CHANGES.includes(change) ? change : 'reemplazo'}`;
+}
+
+/** What an earlier version held, on one line. */
+export function versionText(v: RecordVersion): string {
+  return [v.producto, v.numero_registro, v.dia, v.hora_inicio,
+    v.dosis != null ? `${v.dosis} ${v.unidad_dosis || ''}`.trim() : null,
+    v.superficie_tratada_ha != null ? `${v.superficie_tratada_ha} ha` : null,
+    v.plaga, v.cultivo_nombre || v.situacion_tierra, v.bbch ? `BBCH ${v.bbch}` : null,
+    v.aplicador_nombre, v.equipo_roma].filter(Boolean).join(' · ');
+}
+
 /** A treatment the register does not hold. */
 export interface PendingTreatment {
   operacion_id: string;

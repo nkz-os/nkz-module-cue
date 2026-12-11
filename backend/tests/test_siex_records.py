@@ -862,3 +862,32 @@ class TestUnregistered:
         monkeypatch.setattr(sr, 'query_all', fail)
         with pytest.raises(sr.OrionReadError):
             sr.unregistered('acme', *self.RANGE)
+
+
+class TestCorrection:
+    @pytest.mark.parametrize('motivo', [None, '', 'x' * 301])
+    def test_a_reason_that_is_given_must_be_one(self, motivo):
+        with pytest.raises(sr.RecordError) as e:  # before any read
+            sr.register('acme', 'AgriPhytosanitary', {'operation_id': OP, 'reemplazar': True, 'motivo': motivo}, 'u')
+        assert e.value.code == 'motivo_invalid'
+
+    def test_who_corrects_is_the_caller_unless_field_operations_names_them(self, client, monkeypatch):
+        url, body = '/api/modules/cue/tratamientos', {'operation_id': OP, 'usuario': 'somebody-else'}
+        with patch('app.siex_records.register', return_value=(200, {})) as reg:
+            client.post(url, json=body, headers=user_headers(monkeypatch, tenant='acme'))
+            assert reg.call_args[0][3] == 'user-1'
+            monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+            client.post(url, json=body, headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
+            assert reg.call_args[0][3] == 'somebody-else'
+
+    ROW = {'version': 2, 'aplicador_id': 7, 'snapshot': {'dose': {'value': '1'}}, 'campos_legales': {'version': 2, 'dosis': 1.0}}
+
+    @pytest.mark.parametrize('over,same', [
+        ({}, True), ({'attrs': {'dose': {'value': '2'}}}, False), ({'legal': {'version': 3, 'dosis': 2.0}}, False),
+        ({'aplicador_id': 8}, False), ({'row': {'campos_legales': None}}, False),
+        ({'row': {'campos_legales': {'version': 1, 'dosis': 1.0}}}, False),
+    ])
+    def test_only_an_identical_rebuild_is_unchanged(self, over, same):
+        row = {**self.ROW, **over.get('row', {})}
+        assert sr._unchanged(row, over.get('attrs', {'dose': {'value': '1'}}), over.get('legal', {'version': 3, 'dosis': 1.0}),
+                             over.get('aplicador_id', 7)) is same

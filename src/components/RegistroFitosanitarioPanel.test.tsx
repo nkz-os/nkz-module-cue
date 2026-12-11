@@ -12,7 +12,7 @@ vi.mock('../services/cueApi', () => ({
   registroApi: { lastEnclosures, completeEnclosures }, getGestorTargetTenant: () => null,
 }));
 
-const { EnclosuresForm, MoveRecordForm, PendingBlock } = await import('./RegistroFitosanitarioPanel');
+const { EnclosuresForm, MoveRecordForm, PendingBlock, VersionList } = await import('./RegistroFitosanitarioPanel');
 
 const row: any = {
   registro_id: 'urn:ngsi-ld:AgriPhytosanitary:acme:op-1', estado_registro: 'vigente', copia_legal: 'presente',
@@ -75,5 +75,19 @@ describe('MoveRecordForm', () => {
   it('offers the withdrawal of a current record and the restoration of a withdrawn one', () => {
     expect(form('vigente')).toContain('registro.move.withdraw<');
     expect(form('anulado')).toContain('registro.move.restore<');
+  });
+});
+
+describe('VersionList', () => {
+  const version: any = { version: 1, cambio: 'reemplazo', hasta: '2026-12-11T10:00:00', motivo: 'dosis mal escrita', dia: '2026-12-10',
+    producto: 'Producto A', numero_registro: 'ES-1', dosis: 1.5, unidad_dosis: 'L/ha', superficie_tratada_ha: 2 };
+  it('says what the version held and why it was replaced', () => {
+    const h = renderToStaticMarkup(<VersionList versions={[version]} />);
+    expect(h).toContain('registro.versions.change.reemplazo');
+    expect(h).toContain('dosis mal escrita');
+    expect(h).toContain('Producto A · ES-1 · 2026-12-10 · 1.5 L/ha · 2 ha');
+  });
+  it('says so when there is none', () => {
+    expect(renderToStaticMarkup(<VersionList versions={[]} />)).toContain('registro.versions.none');
   });
 });
