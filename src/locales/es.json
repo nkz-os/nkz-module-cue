@@ -170,7 +170,9 @@
       "ledger_unavailable": "El registro no está disponible ahora; inténtalo más tarde",
       "generic": "No se pudo guardar",
       "recintos_invalid": "Los recintos marcados no son de esta parcela",
-      "enclosures_not_needed": "Esta parcela no tiene varios recintos SIGPAC"
+      "enclosures_not_needed": "Esta parcela no tiene varios recintos SIGPAC",
+      "motivo_invalid": "Escribe el motivo",
+      "record_manager_required": "Solo un asesor técnico o un administrador de esta explotación puede hacerlo"
     },
     "harvestNotBefore": "Plazo de seguridad: no cosechar antes del {{date}}",
     "enclosures": {
@@ -184,6 +186,38 @@
       "confirmed": "Recintos tratados",
       "change": "Cambiar",
       "exceeds": "La superficie tratada es mayor que la de los recintos marcados"
+    },
+    "move": {
+      "withdraw": "Dar de baja",
+      "restore": "Restaurar",
+      "withdrawHint": "El tratamiento deja de contar en el registro. Queda en el historial, con el motivo, y se puede restaurar.",
+      "restoreHint": "El tratamiento vuelve a contar en el registro.",
+      "reason": "Motivo",
+      "withdrawConfirm": "Confirmar la baja",
+      "restoreConfirm": "Confirmar",
+      "cancel": "Cancelar",
+      "empty": "Escribe el motivo",
+      "tooLong": "Máximo {{max}} caracteres",
+      "withdrawnBecause": "Motivo de la baja"
+    },
+    "pending": {
+      "unregistered": "Sin registrar ({{n}}): tratamientos completados que no están en el registro",
+      "unfinished": "Terminados sin completar ({{n}}): tampoco están en el registro",
+      "unknown": "No se ha podido comprobar si hay tratamientos sin registrar",
+      "askAdviser": "Los registra un asesor técnico o un administrador",
+      "register": "Registrar",
+      "noDate": "sin fecha",
+      "exportWarning": "{{n}} tratamientos no están en el registro y no saldrán en el fichero",
+      "exportAnyway": "Descargar igualmente",
+      "error": {
+        "forbidden": "Solo un asesor técnico o un administrador puede registrar",
+        "record_withdrawn": "El registro de este tratamiento se dio de baja",
+        "one_product_per_operation": "Registra una operación por producto",
+        "rate_not_a_number": "La dosis no es un número válido",
+        "operation_date_missing": "La operación no tiene fecha",
+        "parcel_not_found": "No se encuentra la parcela",
+        "generic": "No se pudo registrar: inténtalo más tarde"
+      }
     }
   }
 }

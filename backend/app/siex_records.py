@@ -24,7 +24,7 @@ import psycopg2.extras
 from . import legal_copy
 from .applicator_ref import applicator_id, applicator_ref
 from .common.db import get_postgres_url
-from .notebook_aggregator import _unwrap, fertilization_fields, spraying_fields
+from .notebook_aggregator import _fetch_record_states, _op_date, _unwrap, fertilization_fields, spraying_fields
 from .rules.engine import RulesUnavailable, assess_tratamiento
 from .orion_client import (
     OrionReadError,
@@ -736,13 +736,27 @@ def revalidate(tenant: str) -> tuple[int, dict]:
     return 200, {'cambiados': changed, 'sin_cambio': kept, 'sin_copia_legal': skipped, 'catalogo': catalogue}
 
 
-def withdraw(tenant: str, record_type: str, entity_id: str) -> tuple[int, dict]:
+REASON_MAX = 300
+
+
+def _movement(motivo: Any, usuario: Optional[str]) -> dict:
+    """Why, who and when of a withdrawal or a restoration; the reason is compulsory."""
+    if not isinstance(motivo, str) or not motivo.strip() or len(motivo.strip()) > REASON_MAX:
+        raise RecordError(400, 'motivo_invalid', max_length=REASON_MAX)
+    return {'motivo': motivo.strip(), 'por': usuario,
+            'en': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+
+
+def withdraw(tenant: str, record_type: str, entity_id: str, motivo: Any,
+             usuario: Optional[str]) -> tuple[int, dict]:
     """Withdraw a record: mark it `anulado` and remove it from the broker.
 
+    The reason, the user and the moment stay in the ledger row (``validacion_detalle.baja``).
     Both happen under the row lock, so a concurrent restore waits. The withdrawal is
     committed even when the broker delete fails; repeating the call then retries
     only the broker delete.
     """
+    baja = _movement(motivo, usuario)
     urn = record_urn(record_type, tenant, entity_id)
     broker_status = None
     conn = _conn()
@@ -757,7 +771,11 @@ def withdraw(tenant: str, record_type: str, entity_id: str) -> tuple[int, dict]:
                     if locked:
                         raise RecordError(409, 'record_in_submission', id=urn, estado_envio=locked)
                     _save_version(cur, row, 'baja')
-                    cur.execute("UPDATE cue_registro_siex SET estado = 'anulado' WHERE urn = %s", (urn,))
+                    detail = dict(row.get('validacion_detalle') or {}, baja=baja)
+                    cur.execute(
+                        "UPDATE cue_registro_siex SET estado = 'anulado', validacion_detalle = %s WHERE urn = %s",
+                        (psycopg2.extras.Json(detail), urn),
+                    )
                 broker_status, _ = remove_entity(record_type, tenant, entity_id)
     finally:
         conn.close()
@@ -766,12 +784,14 @@ def withdraw(tenant: str, record_type: str, entity_id: str) -> tuple[int, dict]:
         logger.error('siex record withdrawn but broker delete failed',
                      extra={'tenant': tenant, 'urn': urn, 'broker_status': broker_status})
         raise RecordError(502, 'broker_delete_failed', id=urn, estado='anulado', retry=True)
-    logger.info('siex record withdrawn', extra={'tenant': tenant, 'urn': urn})
+    logger.info('siex record withdrawn', extra={'tenant': tenant, 'urn': urn, 'user': usuario})
     return 200, {'id': urn, 'estado': 'anulado'}
 
 
-def restore(tenant: str, record_type: str, entity_id: str) -> tuple[int, dict]:
-    """Put a withdrawn record back from its last snapshot."""
+def restore(tenant: str, record_type: str, entity_id: str, motivo: Any,
+            usuario: Optional[str]) -> tuple[int, dict]:
+    """Put a withdrawn record back from its last snapshot; both movements stay in the version history."""
+    movement = _movement(motivo, usuario)
     urn = record_urn(record_type, tenant, entity_id)
     conn = _conn()
     try:
@@ -783,9 +803,14 @@ def restore(tenant: str, record_type: str, entity_id: str) -> tuple[int, dict]:
                 if row['estado'] == 'vigente':
                     return 200, {'id': urn, 'estado': 'vigente', 'version': row['version']}
                 _broker_create(record_type, tenant, entity_id, row['snapshot'] or {})
-                _save_version(cur, row, 'restauracion')
-                cur.execute("UPDATE cue_registro_siex SET estado = 'vigente' WHERE urn = %s", (urn,))
-                logger.info('siex record restored', extra={'tenant': tenant, 'urn': urn})
+                detail = row.get('validacion_detalle') or {}
+                _save_version(cur, dict(row, validacion_detalle=dict(detail, restauracion=movement)), 'restauracion')
+                kept = {k: v for k, v in detail.items() if k != 'baja'}
+                cur.execute(
+                    "UPDATE cue_registro_siex SET estado = 'vigente', validacion_detalle = %s WHERE urn = %s",
+                    (_json(kept or None), urn),
+                )
+                logger.info('siex record restored', extra={'tenant': tenant, 'urn': urn, 'user': usuario})
                 return 200, {'id': urn, 'estado': 'vigente', 'version': row['version']}
     finally:
         conn.close()
@@ -930,6 +955,8 @@ EXPORT_COLUMNS = (
     # Appended (2026-12): every SIGPAC enclosure of the parcel (`recintos_sigpac` holds the treated ones,
     # or `sin_indicar`), when the user confirmed them, and whether the treated area exceeds them.
     'recintos_parcela', 'recintos_confirmado_en', 'recintos_avisos',
+    # Appended (2026-12): why and when a withdrawn record was withdrawn.
+    'baja_motivo', 'baja_fecha',
 )
 
 
@@ -955,6 +982,9 @@ def _export_row(r: dict) -> dict:
         'cosecha_no_antes_de': next((a.get('cosecha_no_antes_de') for a in detail.get('avisos') or []
                                      if isinstance(a, dict) and a.get('rule') == 'plazo_seguridad_pendiente'), None),
     })
+    baja = detail.get('baja') if r['estado'] == 'anulado' else None
+    if isinstance(baja, dict):
+        row.update({'baja_motivo': baja.get('motivo'), 'baja_fecha': baja.get('en')})
     if not legal:
         # Written by a cue without the legal copy: only what the broker record held.
         subtype = _snap(snap, 'subtype') or {}
@@ -1009,6 +1039,45 @@ def export_register(tenant: str, desde: date, hasta: date) -> List[dict]:
     finally:
         conn.close()
     return [_export_row(r) for r in rows]
+
+
+# A spraying in one of these has not been done yet, is being done, or never will be. Any other status
+# but `completed` (the phone closes a session as `ended`) is work that finished without being completed.
+_OPEN_STATUSES = frozenset({'planned', 'issued', 'incomplete', 'in_progress', 'paused', 'cancelled'})
+
+
+def unregistered(tenant: str, desde: date, hasta: date) -> Dict[str, List[dict]]:
+    """Sprayings of the period the register does not hold: ``sin_registrar`` (completed, never recorded)
+    and ``sin_completar`` (finished without completing). One without a day is listed in any period.
+
+    SourceReadError when the broker or the ledger cannot be read: never a list that looks complete.
+    """
+    completed, unfinished = [], []
+    for op in query_all(OPERATION_TYPE, tenant, {'q': 'operationType=="spraying"'}):
+        status = _unwrap(op.get('status')) or ''
+        if not status or status in _OPEN_STATUSES or _unwrap(op.get('isTemplate')) is True:
+            continue
+        day = _op_date(op)
+        if status != 'completed':
+            day = str(_unwrap(op.get('endDate')) or '')[:10] or day
+        if day and not desde.isoformat() <= day <= hasta.isoformat():
+            continue
+        (completed if status == 'completed' else unfinished).append((day, status, op))
+    recorded = _fetch_record_states(tenant, 'AgriPhytosanitary', [op['id'] for _, _, op in completed])
+    pending = [entry for entry in completed if entry[2]['id'] not in recorded]
+    names = {}
+    if pending or unfinished:
+        names = {p.get('id'): _unwrap(p.get('name')) for p in query_all('AgriParcel', tenant)}
+
+    def rows(entries: list) -> List[dict]:
+        out = []
+        for day, status, op in sorted(entries, key=lambda e: (e[0], e[2]['id'])):
+            parcel = _operation_parcel(op)
+            out.append({'operacion_id': op['id'], 'fecha': day or None, 'estado': status,
+                        'parcela_id': parcel or None, 'parcela_nombre': names.get(parcel) or None,
+                        'producto': _unwrap(op.get('productName')) or None})
+        return out
+    return {'sin_registrar': rows(pending), 'sin_completar': rows(unfinished)}
 
 
 _FORMULA_START = ('=', '+', '-', '@', '\t', '\r')

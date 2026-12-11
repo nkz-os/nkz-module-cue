@@ -2,12 +2,17 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-vi.mock('@nekazari/sdk', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('@nekazari/sdk', () => ({
+  useTranslation: () => ({ t: (key: string, o?: { n?: number }) => (o?.n === undefined ? key : `${key}:${o.n}`) }),
+  useAuth: () => ({ hasAnyRole: () => false }),
+}));
 const lastEnclosures = vi.fn();
 const completeEnclosures = vi.fn();
-vi.mock('../services/cueApi', () => ({ registroApi: { lastEnclosures, completeEnclosures } }));
+vi.mock('../services/cueApi', () => ({
+  registroApi: { lastEnclosures, completeEnclosures }, getGestorTargetTenant: () => null,
+}));
 
-const { EnclosuresForm } = await import('./RegistroFitosanitarioPanel');
+const { EnclosuresForm, MoveRecordForm, PendingBlock } = await import('./RegistroFitosanitarioPanel');
 
 const row: any = {
   registro_id: 'urn:ngsi-ld:AgriPhytosanitary:acme:op-1', estado_registro: 'vigente', copia_legal: 'presente',
@@ -34,5 +39,41 @@ describe('EnclosuresForm', () => {
     expect(h).not.toContain('checkbox');
     expect(h).toContain('registro.enclosures.exceeds');
     expect(html({ ...confirmed, superficie_tratada_ha: 1 })).not.toContain('registro.enclosures.exceeds');
+  });
+});
+
+describe('PendingBlock', () => {
+  const item = (id: string) => ({ operacion_id: id, fecha: '2026-12-11', estado: 'completed', parcela_id: 'urn:p',
+    parcela_nombre: 'Parcela A', producto: 'Producto A' });
+  const block = (pending: any, canRegister = true) =>
+    renderToStaticMarkup(<PendingBlock pending={pending} canRegister={canRegister} onChanged={() => {}} />);
+
+  it('is absent only when the register is known to hold every treatment', () => {
+    expect(block({ kind: 'known', unregistered: [], unfinished: [] })).toBe('');
+    expect(block({ kind: 'unknown' })).toContain('registro.pending.unknown');
+  });
+
+  it('offers to register only to who can', () => {
+    const pending = { kind: 'known', unregistered: [item('a'), item('b')], unfinished: [] };
+    expect(block(pending)).toContain('registro.pending.unregistered:2');
+    expect(block(pending).match(/registro\.pending\.register</g)).toHaveLength(2);
+    expect(block(pending, false)).not.toContain('registro.pending.register<');
+    expect(block(pending, false)).toContain('registro.pending.askAdviser');
+  });
+
+  it('shows apart the ones finished without completing, with no count of zero and no button', () => {
+    const h = block({ kind: 'known', unregistered: [], unfinished: [item('a')] });
+    expect(h).toContain('registro.pending.unfinished:1');
+    expect(h).not.toContain('registro.pending.unregistered');
+    expect(h).not.toContain('<button');
+  });
+});
+
+describe('MoveRecordForm', () => {
+  const form = (estado: string) =>
+    renderToStaticMarkup(<MoveRecordForm row={{ ...row, estado_registro: estado }} onSaved={() => {}} />);
+  it('offers the withdrawal of a current record and the restoration of a withdrawn one', () => {
+    expect(form('vigente')).toContain('registro.move.withdraw<');
+    expect(form('anulado')).toContain('registro.move.restore<');
   });
 });

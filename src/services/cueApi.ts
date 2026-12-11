@@ -242,6 +242,16 @@ export const registroApi = {
     cuePost(`/tratamientos/${encodeURIComponent(entityId)}/campos-legales`, { situacion_tierra: situation.trim() }),
   completeEnclosures: (entityId: string, refs: string[]) =>
     cuePost(`/tratamientos/${encodeURIComponent(entityId)}/campos-legales`, { recintos: refs }),
+  withdraw: (entityId: string, reason: string) =>
+    cuePost(`/tratamientos/${encodeURIComponent(entityId)}/baja`, { motivo: reason.trim() }),
+  restore: (entityId: string, reason: string) =>
+    cuePost(`/tratamientos/${encodeURIComponent(entityId)}/restore`, { motivo: reason.trim() }),
+  /** Registers a completed treatment: field operations owns the operation and links it to its record. */
+  registerOperation: async (operationId: string): Promise<void> => {
+    const url = `${getApiUrl()}/api/field-operations/cue/operations/${encodeURIComponent(operationId)}/registrar-siex`;
+    const response = await fetch(url, { method: 'POST', credentials: 'include' });
+    if (!response.ok) throw { status: response.status, body: await response.json().catch(() => null) };
+  },
   lastEnclosures: (parcelUrn: string) => cueGet('/registro-fitosanitario/recintos', { parcela: parcelUrn }),
 };
 
