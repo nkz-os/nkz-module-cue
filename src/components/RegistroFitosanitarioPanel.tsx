@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useTranslation } from '@nekazari/sdk';
+import { useAuth, useTranslation } from '@nekazari/sdk';
 import { AlertCircle, AlertTriangle, CheckCircle, Download, FileSpreadsheet, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
-import { registroApi } from '../services/cueApi';
+import { getGestorTargetTenant, registroApi } from '../services/cueApi';
 import {
-  LAND_SITUATION_MAX, RegistroRow, canChooseEnclosures, causeKey, completionErrorKey, confirmedEnclosures,
+  LAND_SITUATION_MAX, Pending, PendingTreatment, REASON_MAX, RECORD_MANAGER_ROLES, RegistroRow, canChooseEnclosures, causeKey, completionErrorKey, confirmedEnclosures,
   cropOrSituation, enclosuresOf, entityIdOf, exceedsEnclosures, isSendable,
-  landSituationError, missingKey, missingOf, needsLandSituation, ruleKey, rowsOf, validationKey,
+  landSituationError, missingKey, missingOf, needsLandSituation, pendingOf, reasonError, registerErrorKey, ruleKey,
+  rowsOf, validationKey, warnBeforeExport,
 } from '../lib/registro';
 
 const BADGE: Record<string, string> = {
@@ -13,6 +14,155 @@ const BADGE: Record<string, string> = {
   no_valido: 'bg-nkz-danger-soft text-nkz-danger-strong',
   no_validado: 'bg-amber-100 text-amber-800',
   none: 'bg-nkz-bg-muted text-gray-600',
+};
+
+const BUTTON = 'px-2.5 py-1.5 text-xs border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50';
+
+/** An adviser or administrator of this tenant; a gestor acting for another one is not (the backend refuses). */
+function useCanManageRecords(): boolean {
+  const { hasAnyRole } = useAuth();
+  return !getGestorTargetTenant() && hasAnyRole(RECORD_MANAGER_ROLES);
+}
+
+/** Withdraws a record, or restores a withdrawn one. Nothing is sent until the reason is written and confirmed. */
+export const MoveRecordForm: React.FC<{ row: RegistroRow; onSaved: () => void }> = ({ row, onSaved }) => {
+  const { t } = useTranslation('cue');
+  const move = row.estado_registro === 'anulado' ? 'restore' : 'withdraw';
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    const invalid = reasonError(reason);
+    if (invalid) {
+      setError(t(`registro.move.${invalid}`, { max: REASON_MAX }));
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await registroApi[move](entityIdOf(row.registro_id), reason);
+      onSaved();
+    } catch (err) {
+      setError(t(completionErrorKey(err)));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => setOpen(true)} className={BUTTON}>{t(`registro.move.${move}`)}</button>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-2 space-y-2">
+      <div className="text-xs text-gray-700">{t(`registro.move.${move}Hint`)}</div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="text-xs font-medium text-gray-700" htmlFor={`motivo-${row.registro_id}`}>
+          {t('registro.move.reason')}
+        </label>
+        <input
+          id={`motivo-${row.registro_id}`}
+          type="text"
+          value={reason}
+          maxLength={REASON_MAX}
+          onChange={(e) => setReason(e.target.value)}
+          className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-white flex-1"
+        />
+        <button type="button" onClick={save} disabled={saving} className={BUTTON}>
+          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+          {t(`registro.move.${move}Confirm`)}
+        </button>
+        <button type="button" onClick={() => { setOpen(false); setError(null); }} disabled={saving} className={BUTTON}>
+          {t('registro.move.cancel')}
+        </button>
+        {error && <span className="text-xs text-nkz-danger-strong">{error}</span>}
+      </div>
+    </div>
+  );
+};
+
+const PendingRow: React.FC<{ item: PendingTreatment; canRegister: boolean; onSaved: () => void }> = (
+  { item, canRegister, onSaved },
+) => {
+  const { t } = useTranslation('cue');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const register = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await registroApi.registerOperation(item.operacion_id);
+      onSaved();
+    } catch (err) {
+      setError(t(registerErrorKey(err)));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-gray-700">
+      <span>
+        {[item.producto || t('registro.noProduct'), item.fecha || t('registro.pending.noDate'),
+          item.parcela_nombre || item.parcela_id].filter(Boolean).join(' · ')}
+      </span>
+      {canRegister && (
+        <button type="button" onClick={register} disabled={saving} className={BUTTON}>
+          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+          {t('registro.pending.register')}
+        </button>
+      )}
+      {error && <span className="text-xs text-nkz-danger-strong">{error}</span>}
+    </div>
+  );
+};
+
+/** The treatments the register does not hold; nothing when it is known to hold them all. */
+export const PendingBlock: React.FC<{ pending: Pending; canRegister: boolean; onChanged: () => void }> = (
+  { pending, canRegister, onChanged },
+) => {
+  const { t } = useTranslation('cue');
+  if (!warnBeforeExport(pending)) return null;
+  return (
+    <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-2">
+      {pending.kind === 'unknown' ? (
+        <div className="text-xs text-amber-800 flex items-start gap-1">
+          <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
+          <span>{t('registro.pending.unknown')}</span>
+        </div>
+      ) : (
+        <>
+          {pending.unregistered.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-amber-800">
+                {t('registro.pending.unregistered', { n: pending.unregistered.length })}
+              </div>
+              {!canRegister && <div className="text-xs text-amber-800">{t('registro.pending.askAdviser')}</div>}
+              {pending.unregistered.map((item) => (
+                <PendingRow key={item.operacion_id} item={item} canRegister={canRegister} onSaved={onChanged} />
+              ))}
+            </div>
+          )}
+          {pending.unfinished.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-amber-800">
+                {t('registro.pending.unfinished', { n: pending.unfinished.length })}
+              </div>
+              {pending.unfinished.map((item) => (
+                <PendingRow key={item.operacion_id} item={item} canRegister={false} onSaved={onChanged} />
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
 };
 
 const LandSituationForm: React.FC<{ row: RegistroRow; onSaved: () => void }> = ({ row, onSaved }) => {
@@ -115,14 +265,12 @@ export const EnclosuresForm: React.FC<{ row: RegistroRow; onSaved: () => void }>
     }
   };
 
-  const button = 'px-2.5 py-1.5 text-xs border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50';
-
   if (!open) {
     return (
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-700">
         <span>{t('registro.enclosures.confirmed')}: {confirmed.join(', ')}</span>
         {exceedsEnclosures(row, confirmed) && <span className="text-amber-800">{t('registro.enclosures.exceeds')}</span>}
-        <button type="button" onClick={() => setOpen(true)} className={button}>{t('registro.enclosures.change')}</button>
+        <button type="button" onClick={() => setOpen(true)} className={BUTTON}>{t('registro.enclosures.change')}</button>
       </div>
     );
   }
@@ -152,12 +300,12 @@ export const EnclosuresForm: React.FC<{ row: RegistroRow; onSaved: () => void }>
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={save} disabled={busy} className={button}>
+        <button type="button" onClick={save} disabled={busy} className={BUTTON}>
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
           {t('registro.enclosures.save')}
         </button>
         {row.parcela_id && (
-          <button type="button" onClick={copyLast} disabled={busy} className={button}>
+          <button type="button" onClick={copyLast} disabled={busy} className={BUTTON}>
             {t('registro.enclosures.copyLast')}
           </button>
         )}
@@ -167,7 +315,7 @@ export const EnclosuresForm: React.FC<{ row: RegistroRow; onSaved: () => void }>
   );
 };
 
-const RegistroCard: React.FC<{ row: RegistroRow; onChanged: () => void }> = ({ row, onChanged }) => {
+const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: () => void }> = ({ row, canManage, onChanged }) => {
   const { t } = useTranslation('cue');
   const state = row.validacion_estado ?? 'none';
   const cause = causeKey(row.validacion_causa);
@@ -235,6 +383,14 @@ const RegistroCard: React.FC<{ row: RegistroRow; onChanged: () => void }> = ({ r
       {canChooseEnclosures(row) && <EnclosuresForm row={row} onSaved={onChanged} />}
 
       {needsLandSituation(row) && <LandSituationForm row={row} onSaved={onChanged} />}
+
+      {withdrawn && row.baja_motivo && (
+        <div className="mt-1 text-xs text-gray-700">
+          {t('registro.move.withdrawnBecause')}: {row.baja_motivo}{row.baja_fecha ? ` (${row.baja_fecha.slice(0, 10)})` : ''}
+        </div>
+      )}
+
+      {canManage && <MoveRecordForm key={row.estado_registro} row={row} onSaved={onChanged} />}
     </div>
   );
 };
@@ -246,6 +402,9 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
 
   const [campaign, setCampaign] = useState<number>(currentYear);
   const [rows, setRows] = useState<RegistroRow[]>([]);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [confirmFormat, setConfirmFormat] = useState<'csv' | 'json' | null>(null);
+  const canManage = useCanManageRecords();
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState<'csv' | 'json' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -253,10 +412,14 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setConfirmFormat(null);
     try {
-      setRows(rowsOf(await registroApi.listCampaign(campaign)));
+      const body = await registroApi.listCampaign(campaign);
+      setRows(rowsOf(body));
+      setPending(pendingOf(body));
     } catch {
       setRows([]);
+      setPending(null);
       setError(t('registro.loadError'));
     } finally {
       setLoading(false);
@@ -267,7 +430,13 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
     load();
   }, [load]);
 
+  const askDownload = (format: 'csv' | 'json') => {
+    if (pending && !warnBeforeExport(pending)) void download(format);
+    else setConfirmFormat(format);
+  };
+
   const download = async (format: 'csv' | 'json') => {
+    setConfirmFormat(null);
     setExporting(format);
     setError(null);
     try {
@@ -313,7 +482,7 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => download('csv')}
+            onClick={() => askDownload('csv')}
             disabled={loading || exporting !== null}
             className="px-3 py-1.5 text-xs font-medium bg-nkz-success-strong text-white rounded flex items-center gap-1.5 disabled:opacity-50"
           >
@@ -322,7 +491,7 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => download('json')}
+            onClick={() => askDownload('json')}
             disabled={loading || exporting !== null}
             className="px-3 py-1.5 text-xs font-medium bg-nkz-accent-base text-white rounded hover:bg-nkz-accent-strong flex items-center gap-1.5 disabled:opacity-50"
           >
@@ -339,6 +508,23 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
         </div>
       )}
 
+      {confirmFormat && (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 flex flex-wrap items-center gap-2 text-xs text-amber-800">
+          <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
+          <span>
+            {pending?.kind === 'known'
+              ? t('registro.pending.exportWarning', { n: pending.unregistered.length + pending.unfinished.length })
+              : t('registro.pending.unknown')}
+          </span>
+          <button type="button" onClick={() => download(confirmFormat)} className={BUTTON}>
+            {t('registro.pending.exportAnyway')}
+          </button>
+          <button type="button" onClick={() => setConfirmFormat(null)} className={BUTTON}>{t('registro.move.cancel')}</button>
+        </div>
+      )}
+
+      {!loading && pending && <PendingBlock pending={pending} canRegister={canManage} onChanged={load} />}
+
       {loading ? (
         <div className="flex justify-center py-8">
           <Loader2 className="h-6 w-6 animate-spin text-nkz-accent-base" />
@@ -348,7 +534,7 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
       ) : (
         <div className="space-y-2">
           {rows.map((row) => (
-            <RegistroCard key={row.registro_id} row={row} onChanged={load} />
+            <RegistroCard key={row.registro_id} row={row} canManage={canManage} onChanged={load} />
           ))}
         </div>
       )}

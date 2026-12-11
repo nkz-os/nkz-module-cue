@@ -1072,6 +1072,20 @@ def _record_response(fn, *args):
     return jsonify(body), status
 
 
+# Who may withdraw or restore a legal record: the technical adviser and the administrators.
+_RECORD_MANAGER_ROLES = frozenset({'TechnicalConsultant', 'TenantAdmin', 'PlatformAdmin'})
+
+
+def _move_record(fn, record_type, entity_id):
+    """Withdraw or restore a record: an adviser or administrator of the tenant, giving the reason (``motivo``)."""
+    # Roles belong to the caller's own tenant: they say nothing on the tenant a gestor acts for.
+    if getattr(g, 'gestor_target_tenant', None) or not _RECORD_MANAGER_ROLES & set(getattr(g, 'roles', []) or []):
+        return jsonify({'error': 'record_manager_required'}), 403
+    body = request.get_json(silent=True)
+    motivo = body.get('motivo') if isinstance(body, dict) else None
+    return _record_response(fn, get_current_tenant(), record_type, entity_id, motivo, g.user_id)
+
+
 def _list_records(record_type):
     tenant = get_current_tenant()
     params = {}
@@ -1119,17 +1133,18 @@ def get_tratamiento(tratamiento_id):
     return _get_record('AgriPhytosanitary', tratamiento_id)
 
 
+@cue_bp.route('/tratamientos/<tratamiento_id>/baja', methods=['POST'])
 @cue_bp.route('/tratamientos/<tratamiento_id>', methods=['DELETE'])
 @require_auth
 def delete_tratamiento(tratamiento_id):
     """Withdraw a record (history kept in PostgreSQL, entity removed from the broker)."""
-    return _record_response(siex_records.withdraw, get_current_tenant(), 'AgriPhytosanitary', tratamiento_id)
+    return _move_record(siex_records.withdraw, 'AgriPhytosanitary', tratamiento_id)
 
 
 @cue_bp.route('/tratamientos/<tratamiento_id>/restore', methods=['POST'])
 @require_auth
 def restore_tratamiento(tratamiento_id):
-    return _record_response(siex_records.restore, get_current_tenant(), 'AgriPhytosanitary', tratamiento_id)
+    return _move_record(siex_records.restore, 'AgriPhytosanitary', tratamiento_id)
 
 
 @cue_bp.route('/tratamientos/<tratamiento_id>/campos-legales', methods=['POST'])
@@ -1200,22 +1215,30 @@ def export_phytosanitary_register():
     except psycopg2.Error:
         logger.exception('SIEX record ledger unavailable')
         return jsonify({'error': 'ledger_unavailable'}), 503
+    try:
+        pending = siex_records.unregistered(tenant, desde, hasta)
+    except SourceReadError:
+        # The register is whole without it: exported, saying that this could not be checked.
+        logger.exception('unregistered treatments not checked', extra={'tenant': tenant})
+        pending = {'sin_registrar': None, 'sin_completar': None}
+    missing = pending['sin_registrar']
+    headers = {'X-Registro-Sin-Registrar': 'desconocido' if missing is None else str(len(missing))}
     logger.info('phytosanitary register exported', extra={
         'tenant': tenant, 'user': getattr(g, 'user_id', None), 'desde': desde.isoformat(),
         'hasta': hasta.isoformat(), 'filas': len(rows), 'formato': fmt})
     filename = f'registro-fitosanitario-{desde.isoformat()}-{hasta.isoformat()}.{fmt}'
     if fmt == 'json':
-        return Response(json.dumps({'desde': desde.isoformat(), 'hasta': hasta.isoformat(), 'registros': rows},
+        return Response(json.dumps({'desde': desde.isoformat(), 'hasta': hasta.isoformat(), 'registros': rows, **pending},
                                    ensure_ascii=False, default=str),
                         mimetype='application/json',
-                        headers={'Content-Disposition': f'attachment; filename="{filename}"'})
+                        headers={**headers, 'Content-Disposition': f'attachment; filename="{filename}"'})
     out = io.StringIO()
     writer = csv.writer(out, delimiter=';', lineterminator='\r\n')
     writer.writerow(siex_records.EXPORT_COLUMNS)
     for row in rows:
         writer.writerow([siex_records.csv_cell(row[c]) for c in siex_records.EXPORT_COLUMNS])
     return Response('\ufeff' + out.getvalue(), mimetype='text/csv; charset=utf-8',
-                    headers={'Content-Disposition': f'attachment; filename="{filename}"'})
+                    headers={**headers, 'Content-Disposition': f'attachment; filename="{filename}"'})
 
 
 @cue_bp.route('/fertilizaciones', methods=['GET'])
@@ -1239,16 +1262,17 @@ def get_fertilizacion(fertilizacion_id):
     return _get_record('AgriFertilize', fertilizacion_id)
 
 
+@cue_bp.route('/fertilizaciones/<fertilizacion_id>/baja', methods=['POST'])
 @cue_bp.route('/fertilizaciones/<fertilizacion_id>', methods=['DELETE'])
 @require_auth
 def delete_fertilizacion(fertilizacion_id):
-    return _record_response(siex_records.withdraw, get_current_tenant(), 'AgriFertilize', fertilizacion_id)
+    return _move_record(siex_records.withdraw, 'AgriFertilize', fertilizacion_id)
 
 
 @cue_bp.route('/fertilizaciones/<fertilizacion_id>/restore', methods=['POST'])
 @require_auth
 def restore_fertilizacion(fertilizacion_id):
-    return _record_response(siex_records.restore, get_current_tenant(), 'AgriFertilize', fertilizacion_id)
+    return _move_record(siex_records.restore, 'AgriFertilize', fertilizacion_id)
 
 
 @cue_bp.route('/registros/<urn>/estado', methods=['GET'])

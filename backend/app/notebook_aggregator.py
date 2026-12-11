@@ -191,20 +191,20 @@ def _fetch_record_states(tenant_id: str, entity_type: str, operation_urns: List[
 
 def _mark_registration(tenant_id: str, rows: List[dict], entity_type: str, bloque: str,
                        incidencias: List[Dict[str, Any]]) -> None:
-    """Add `registro_siex` to each row; flag operations without a current record."""
+    """Add `registro_siex` to each row; flag operations that were never recorded."""
     states = _fetch_record_states(tenant_id, entity_type, [r['operation_id'] for r in rows if r.get('operation_id')])
     pending = 0
     for row in rows:
         state = states.get(row.get('operation_id'))
         row['registro_siex'] = state or 'pendiente'
-        if state != 'vigente':
+        if state is None:  # a withdrawn record was recorded: nothing is pending
             pending += 1
     if pending:
         incidencias.append({
             'severidad': 'warning',
             'bloque': bloque,
             'codigo': 'PENDIENTE_REGISTRAR',
-            'mensaje': f"{pending} operaciones sin registro SIEX vigente: no se incluirán en el envío.",
+            'mensaje': f"{pending} operaciones sin registrar en el CUE: no figuran en el registro.",
         })
 
 

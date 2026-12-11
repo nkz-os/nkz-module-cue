@@ -158,6 +158,14 @@ class TestCampaignNotebookAggregator:
         assert nb['fertilizaciones'][0]['registro_siex'] == 'pendiente'
         pending = [i for i in nb['incidencias'] if i.get('codigo') == 'PENDIENTE_REGISTRAR']
         assert [i['bloque'] for i in pending] == ['fertilizacion']
+        assert 'SIEX' not in pending[0]['mensaje']
+
+    def test_a_withdrawn_record_is_not_pending(self):
+        from app import notebook_aggregator as na
+        rows, found = [{'operation_id': 'a'}, {'operation_id': 'b'}], []
+        with patch('app.notebook_aggregator._fetch_record_states', return_value={'a': 'anulado', 'b': 'vigente'}):
+            na._mark_registration('acme', rows, 'AgriPhytosanitary', 'x', found)
+        assert found == [] and [r['registro_siex'] for r in rows] == ['anulado', 'vigente']
 
     def test_the_applicator_the_operation_names_is_printed_from_the_master(self):
         farms, parcels, ops = _sample_orion_data()

@@ -170,7 +170,9 @@
       "ledger_unavailable": "The register is not available now; try again later",
       "generic": "It could not be saved",
       "recintos_invalid": "The ticked enclosures do not belong to this parcel",
-      "enclosures_not_needed": "This parcel does not have several SIGPAC enclosures"
+      "enclosures_not_needed": "This parcel does not have several SIGPAC enclosures",
+      "motivo_invalid": "Write the reason",
+      "record_manager_required": "Only a technical adviser or an administrator of this farm can do this"
     },
     "harvestNotBefore": "Safety interval: do not harvest before {{date}}",
     "enclosures": {
@@ -184,6 +186,38 @@
       "confirmed": "Treated enclosures",
       "change": "Change",
       "exceeds": "The treated area is larger than the ticked enclosures"
+    },
+    "move": {
+      "withdraw": "Withdraw",
+      "restore": "Restore",
+      "withdrawHint": "The treatment no longer counts in the register. It stays in the history, with the reason, and can be restored.",
+      "restoreHint": "The treatment counts in the register again.",
+      "reason": "Reason",
+      "withdrawConfirm": "Confirm withdrawal",
+      "restoreConfirm": "Confirm",
+      "cancel": "Cancel",
+      "empty": "Write the reason",
+      "tooLong": "At most {{max}} characters",
+      "withdrawnBecause": "Withdrawn because"
+    },
+    "pending": {
+      "unregistered": "Not registered ({{n}}): completed treatments missing from the register",
+      "unfinished": "Finished without completing ({{n}}): not in the register either",
+      "unknown": "Whether any treatment is missing from the register could not be checked",
+      "askAdviser": "Who completed them registers them, from Field operations, or a technical adviser or an administrator",
+      "register": "Register",
+      "noDate": "no date",
+      "exportWarning": "{{n}} treatments are not in the register and will not be in the file",
+      "exportAnyway": "Download anyway",
+      "error": {
+        "forbidden": "Only a technical adviser or an administrator can register",
+        "record_withdrawn": "The record of this treatment was withdrawn",
+        "one_product_per_operation": "Record one operation per product",
+        "rate_not_a_number": "The dose is not a valid number",
+        "operation_date_missing": "The operation has no date",
+        "parcel_not_found": "The parcel was not found",
+        "generic": "It could not be registered: try again later"
+      }
     }
   }
 }

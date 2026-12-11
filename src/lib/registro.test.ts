@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   RegistroRow, canChooseEnclosures, completionErrorKey, confirmedEnclosures, cropOrSituation, entityIdOf,
   exceedsEnclosures, causeKey, isSendable, landSituationError,
-  missingKey, needsLandSituation, ruleKey, rowsOf, validationKey,
+  missingKey, needsLandSituation, pendingOf, reasonError, registerErrorKey, ruleKey, rowsOf, validationKey,
+  warnBeforeExport,
 } from './registro';
 
 const row = (over: Partial<RegistroRow> = {}): RegistroRow => ({
@@ -91,6 +92,26 @@ describe('registro', () => {
     expect(exceedsEnclosures(r, ['a', 'c'])).toBe(false);
     expect(exceedsEnclosures(r, [])).toBe(false);
     expect(exceedsEnclosures({ ...r, superficie_tratada_ha: null }, ['a'])).toBe(false);
+  });
+
+  it('never takes an unchecked register for a complete one', () => {
+    const item = { operacion_id: 'x' };
+    expect(warnBeforeExport(pendingOf({ sin_registrar: [], sin_completar: [] }))).toBe(false);
+    expect(warnBeforeExport(pendingOf({ sin_registrar: [item], sin_completar: [] }))).toBe(true);
+    expect(warnBeforeExport(pendingOf({ sin_registrar: [], sin_completar: [item] }))).toBe(true);
+    for (const unchecked of [{ sin_registrar: null, sin_completar: null }, { registros: [] }, null]) {
+      expect(pendingOf(unchecked)).toEqual({ kind: 'unknown' });
+      expect(warnBeforeExport(pendingOf(unchecked))).toBe(true);
+    }
+  });
+
+  it('explains a failed registration and checks the reason like the backend', () => {
+    expect(registerErrorKey({ status: 403, body: null })).toBe('registro.pending.error.forbidden');
+    expect(registerErrorKey({ status: 410, body: { detail: { error: 'record_withdrawn' } } })).toBe('registro.pending.error.record_withdrawn');
+    expect(registerErrorKey(new TypeError('network'))).toBe('registro.pending.error.generic');
+    expect(reasonError('  ')).toBe('empty');
+    expect(reasonError('x'.repeat(301))).toBe('tooLong');
+    expect(reasonError('duplicado')).toBeNull();
   });
 
   it('shows the crop of the day before the land situation', () => {

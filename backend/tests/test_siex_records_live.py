@@ -167,7 +167,7 @@ def test_withdraw_then_retry_is_gone_and_restore_brings_it_back():
     _, body = sr.register(TENANT, 'AgriFertilize', {'operation_id': op})
     urn, entity_id = body['id'], body['id'].rsplit(':', 1)[1]
 
-    assert sr.withdraw(TENANT, 'AgriFertilize', entity_id)[0] == 200
+    assert sr.withdraw(TENANT, 'AgriFertilize', entity_id, 'prueba', 'user-1')[0] == 200
     assert broker_get(urn)[0] == 404
     assert sr.state(TENANT, urn)[1]['estado'] == 'anulado'
     with pytest.raises(sr.RecordError) as e:
@@ -175,7 +175,7 @@ def test_withdraw_then_retry_is_gone_and_restore_brings_it_back():
     assert e.value.status == 410
     assert broker_get(urn)[0] == 404                       # the retry did not recreate it
 
-    assert sr.restore(TENANT, 'AgriFertilize', entity_id)[0] == 200
+    assert sr.restore(TENANT, 'AgriFertilize', entity_id, 'prueba', 'user-1')[0] == 200
     b_status, rec = broker_get(urn)
     assert b_status == 200 and rec['dose'] == 200
     motivos = [r['motivo'] for r in db('SELECT motivo FROM cue_registro_siex_version WHERE urn = %s ORDER BY id', (urn,))]
@@ -213,7 +213,7 @@ def test_record_in_signed_submission_is_frozen():
         sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
     assert (e.value.status, e.value.extra['estado_envio']) == (409, 'firmado')
     with pytest.raises(sr.RecordError) as e:
-        sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id)
+        sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, 'prueba', 'user-1')
     assert e.value.status == 409
     assert broker_get(urn)[0] == 200
 
@@ -235,12 +235,12 @@ def test_failed_broker_delete_is_retriable():
 
     with patch('app.siex_records.remove_entity', return_value=(500, {})):
         with pytest.raises(sr.RecordError) as e:
-            sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id)
+            sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, 'prueba', 'user-1')
     assert e.value.status == 502 and e.value.extra['retry'] is True
     assert sr.state(TENANT, urn)[1]['estado'] == 'anulado'
     assert broker_get(urn)[0] == 200                       # still in the broker
 
-    assert sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id)[0] == 200
+    assert sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, 'prueba', 'user-1')[0] == 200
     assert broker_get(urn)[0] == 404
     # The retry did not write a second withdrawal version.
     assert db("SELECT count(*) AS n FROM cue_registro_siex_version WHERE urn = %s AND motivo = 'baja'",
@@ -445,7 +445,7 @@ def test_withdrawn_record_left_in_broker_blocks_documents():
     entity_id = body['id'].rsplit(':', 1)[1]
     with patch('app.siex_records.remove_entity', return_value=(500, {})):
         with pytest.raises(sr.RecordError):
-            sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id)
+            sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, 'prueba', 'user-1')
     in_broker = [{'id': body['id']}]
     with pytest.raises(sr.RecordError) as e:
         sr.require_current(TENANT, in_broker, [])
@@ -462,7 +462,7 @@ def test_notebook_reads_record_states_from_the_ledger():
     other = make_op()
     states = _fetch_record_states(TENANT, 'AgriPhytosanitary', [op, other])
     assert states == {op: 'vigente'}
-    sr.withdraw(TENANT, 'AgriPhytosanitary', body['id'].rsplit(':', 1)[1])
+    sr.withdraw(TENANT, 'AgriPhytosanitary', body['id'].rsplit(':', 1)[1], 'prueba', 'user-1')
     assert _fetch_record_states(TENANT, 'AgriPhytosanitary', [op]) == {op: 'anulado'}
 
 
@@ -497,7 +497,7 @@ def test_land_situation_refused_when_a_crop_is_known_or_withdrawn():
     with pytest.raises(sr.RecordError) as e:
         sr.complete_land_situation(TENANT, entity_id, {'situacion_tierra': 'barbecho'})
     assert e.value.code == 'land_situation_not_needed'
-    sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id)
+    sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, 'prueba', 'user-1')
     with pytest.raises(sr.RecordError) as e:
         sr.complete_land_situation(TENANT, entity_id, {'situacion_tierra': 'barbecho'})
     assert e.value.status == 410
@@ -625,7 +625,7 @@ def test_export_reads_the_ledger_with_withdrawn_and_legacy_rows():
     ok_op = make_op(crop=make_crop(), treatedAreaHa=1.0, endedAt=f'{day}T12:00:00Z')
     _, ok = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': ok_op})
     _, gone = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': make_op(endedAt=f'{day}T12:00:00Z')})
-    sr.withdraw(TENANT, 'AgriPhytosanitary', gone['id'].rsplit(':', 1)[1])
+    sr.withdraw(TENANT, 'AgriPhytosanitary', gone['id'].rsplit(':', 1)[1], 'prueba', 'user-1')
     _, legacy = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': make_op(endedAt=f'{day}T12:00:00Z')})
     db('UPDATE cue_registro_siex SET campos_legales = NULL, validacion_estado = NULL WHERE urn = %s', (legacy['id'],))
     rows = {r['registro_id']: r for r in sr.export_register(TENANT, date.fromisoformat(day), date.fromisoformat(day))}
@@ -783,5 +783,37 @@ def test_treated_enclosures_are_confirmed_kept_and_offered_again():
     assert sr.last_enclosures('other-tenant', parcel) == []
     _, again = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op, 'reemplazar': True})
     assert again['faltan'] == ['cultivo_o_situacion']
-    sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id)
+    sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, 'prueba', 'user-1')
     assert sr.last_enclosures(TENANT, parcel) == []
+
+
+def test_the_reason_of_a_withdrawal_is_kept_and_so_is_the_one_of_its_restoration():
+    op = complete_op(treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    entity_id = body['id'].rsplit(':', 1)[1]
+
+    def detail():
+        return db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (body['id'],))[0]['validacion_detalle']
+    before = detail()
+    sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, ' duplicado ', 'user-1')
+    gone = detail()
+    assert (gone['baja']['motivo'], gone['baja']['por']) == ('duplicado', 'user-1') and gone['causa'] == before['causa']
+    sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, 'otro', 'user-2')  # a retry keeps the first reason
+    assert detail()['baja'] == gone['baja']
+    sr.restore(TENANT, 'AgriPhytosanitary', entity_id, 'era bueno', 'user-2')
+    assert detail() == before
+    kept = db('SELECT motivo, validacion_detalle FROM cue_registro_siex_version WHERE urn = %s ORDER BY id', (body['id'],))
+    assert [k['motivo'] for k in kept] == ['baja', 'restauracion']
+    assert kept[1]['validacion_detalle']['baja']['motivo'] == 'duplicado'
+    assert kept[1]['validacion_detalle']['restauracion']['motivo'] == 'era bueno'
+
+
+def test_unregistered_lists_a_completed_spraying_until_it_is_recorded():
+    from datetime import date
+    op = complete_op(treatedAreaHa=1.0)
+    ids = lambda: [r['operacion_id'] for r in sr.unregistered(TENANT, date(2026, 1, 1), date(2026, 12, 31))['sin_registrar']]
+    assert op in ids()
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+    assert op not in ids()
+    sr.withdraw(TENANT, 'AgriPhytosanitary', body['id'].rsplit(':', 1)[1], 'prueba', 'user-1')
+    assert op not in ids()

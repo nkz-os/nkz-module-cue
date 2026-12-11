@@ -279,6 +279,45 @@ class TestRoutes:
         assert r.status_code == 403
         wd.assert_not_called()
 
+    MOVES = [('delete', '/tratamientos/op-1', 'withdraw'), ('post', '/tratamientos/op-1/baja', 'withdraw'),
+             ('post', '/tratamientos/op-1/restore', 'restore'), ('delete', '/fertilizaciones/op-1', 'withdraw'),
+             ('post', '/fertilizaciones/op-1/baja', 'withdraw'), ('post', '/fertilizaciones/op-1/restore', 'restore')]
+
+    @pytest.mark.parametrize('verb,path,fn', MOVES)
+    @pytest.mark.parametrize('roles,allowed', [
+        (['Farmer'], False), (['GestorCUE'], False), (['TechnicalConsultant'], True), (['TenantAdmin'], True),
+        (['PlatformAdmin'], True),
+    ])
+    def test_only_an_adviser_or_admin_withdraws_or_restores(self, client, monkeypatch, verb, path, fn, roles, allowed):
+        with patch(f'app.siex_records.{fn}', return_value=(200, {'id': 'x'})) as mock:
+            r = getattr(client, verb)(f'/api/modules/cue{path}', json={'motivo': 'duplicado'},
+                                      headers=user_headers(monkeypatch, tenant='acme', roles=roles))
+        assert r.status_code == (200 if allowed else 403)
+        if allowed:
+            record_type = 'AgriPhytosanitary' if 'tratamientos' in path else 'AgriFertilize'
+            mock.assert_called_once_with('acme', record_type, 'op-1', 'duplicado', 'user-1')
+        else:
+            mock.assert_not_called()
+
+    def test_a_gestor_cannot_withdraw_in_another_tenant_whatever_their_roles(self, client, monkeypatch):
+        with patch('app.siex_records.withdraw') as wd, patch('app.auth_middleware._validate_gestor_access', return_value=True):
+            r = client.post('/api/modules/cue/tratamientos/op-1/baja?gestor_tenant=tenant-b', json={'motivo': 'x'},
+                            headers=user_headers(monkeypatch, tenant='acme', roles=['GestorCUE', 'TenantAdmin']))
+        assert r.status_code == 403 and r.get_json() == {'error': 'record_manager_required'}
+        wd.assert_not_called()
+
+    @pytest.mark.parametrize('motivo', [None, '', '  ', 3, 'x' * 301])
+    @pytest.mark.parametrize('fn', [sr.withdraw, sr.restore])
+    def test_the_reason_is_compulsory(self, fn, motivo):
+        with pytest.raises(sr.RecordError) as e:  # before any read
+            fn('acme', 'AgriPhytosanitary', 'op-1', motivo, 'user-1')
+        assert (e.value.status, e.value.code) == (400, 'motivo_invalid')
+
+    def test_a_request_without_body_gives_no_reason(self, client, monkeypatch):
+        r = client.delete('/api/modules/cue/tratamientos/op-1',
+                          headers=user_headers(monkeypatch, tenant='acme', roles=['TenantAdmin']))
+        assert r.status_code == 400 and r.get_json()['error'] == 'motivo_invalid'
+
 
 class TestLegalVerdict:
     """v2.2: the verdict qualifies the recorded fact; it never refuses the record."""
@@ -384,6 +423,39 @@ class TestSubmitGate:
 
 
 class TestRegisterExport:
+    @pytest.fixture(autouse=True)
+    def pending(self, monkeypatch):
+        """Nothing unregistered unless a test says otherwise (the real one reads the broker)."""
+        monkeypatch.setattr(sr, 'unregistered', lambda *a: {'sin_registrar': [], 'sin_completar': []})
+
+    def test_export_says_what_the_register_does_not_hold(self, client, monkeypatch):
+        from app.cue_api import SourceReadError
+        url = '/api/modules/cue/registro-fitosanitario/export?campana=2026&formato='
+        h = user_headers(monkeypatch, tenant='acme')
+        with patch('app.siex_records.export_register', return_value=[dict(self.ROW)]):
+            with patch('app.siex_records.unregistered',
+                       return_value={'sin_registrar': [{'operacion_id': 'x'}], 'sin_completar': []}) as fn:
+                r = client.get(url + 'json', headers=h)
+                assert [str(a) for a in fn.call_args[0]] == ['acme', '2026-01-01', '2026-12-31']
+                assert r.get_json()['sin_registrar'] == [{'operacion_id': 'x'}] and len(r.get_json()['registros']) == 1
+                csv = client.get(url + 'csv', headers=h)
+                assert csv.headers['X-Registro-Sin-Registrar'] == '1'
+                assert len(csv.get_data(as_text=True).strip().split('\r\n')) == 2  # never added as a row
+            # Not checked is said, never a zero; the register itself is exported.
+            with patch('app.siex_records.unregistered', side_effect=SourceReadError('down')):
+                r = client.get(url + 'json', headers=h)
+                assert r.status_code == 200 and r.get_json()['sin_registrar'] is None
+                assert r.get_json()['sin_completar'] is None
+                assert client.get(url + 'csv', headers=h).headers['X-Registro-Sin-Registrar'] == 'desconocido'
+
+    def test_export_row_says_why_it_was_withdrawn(self):
+        r = {'urn': 'urn:a', 'operation_urn': 'urn:op', 'version': 1, 'estado': 'anulado', 'validacion_estado': None,
+             'validacion_detalle': {'baja': {'motivo': 'duplicado', 'por': 'user-1', 'en': 'T'}},
+             'campos_legales': None, 'snapshot': {}}
+        row = sr._export_row(r)
+        assert (row['baja_motivo'], row['baja_fecha']) == ('duplicado', 'T') and 'user-1' not in row.values()
+        assert sr._export_row({**r, 'estado': 'vigente'})['baja_motivo'] is None
+
     ROW = {**dict.fromkeys(sr.EXPORT_COLUMNS), 'registro_id': 'urn:a', 'producto': '=HYPERLINK("x")',
            'dosis': 1.5, 'faltan': ['dosis', 'superficie_tratada_ha'], 'observaciones': '-nota', 'version': 2}
 
@@ -735,3 +807,58 @@ class TestTreatedEnclosures:
             fn.assert_called_once_with('acme', 'urn:p')
         assert client.get('/api/modules/cue/registro-fitosanitario/recintos', headers=h).status_code == 400
         assert client.get('/api/modules/cue/registro-fitosanitario/recintos?parcela=urn:p').status_code == 401
+
+
+class TestUnregistered:
+    from datetime import date as _d
+    RANGE = (_d(2026, 1, 1), _d(2026, 12, 31))
+
+    @pytest.fixture
+    def broker(self, monkeypatch):
+        def make(*ops, recorded=()):
+            def query(etype, tenant, params=None):
+                assert tenant == 'acme'
+                if etype == 'AgriParcel':
+                    return [{'id': 'urn:ngsi-ld:AgriParcel:acme:p-1', 'name': 'Parcela A'}]
+                return list(ops)
+            monkeypatch.setattr(sr, 'query_all', query)
+            monkeypatch.setattr(sr, '_fetch_record_states',
+                                lambda t, e, urns: {u: s for u, s in dict(recorded).items() if u in urns})
+            return sr.unregistered('acme', *self.RANGE)
+        return make
+
+    def test_a_completed_one_never_recorded_is_listed(self, broker):
+        got = broker(spraying_op())
+        assert got['sin_registrar'] == [{'operacion_id': OP, 'fecha': '2026-05-01', 'estado': 'completed',
+                                         'parcela_id': 'urn:ngsi-ld:AgriParcel:acme:p-1', 'parcela_nombre': 'Parcela A',
+                                         'producto': 'Producto A'}]
+        assert got['sin_completar'] == []
+
+    @pytest.mark.parametrize('estado', ['vigente', 'anulado'])
+    def test_a_recorded_one_is_not_not_even_withdrawn(self, broker, estado):
+        assert broker(spraying_op(), recorded={OP: estado}) == {'sin_registrar': [], 'sin_completar': []}
+
+    @pytest.mark.parametrize('status', ['ended', 'finished', 'needs_review', 'some_new_one'])
+    def test_one_finished_without_completing_is_apart(self, broker, status):
+        got = broker(spraying_op(status=status, endedAt=None, startedAt=None,
+                                 endDate={'@type': 'DateTime', '@value': '2026-06-02T10:00:00Z'}))
+        assert got['sin_registrar'] == []
+        assert [(r['estado'], r['fecha']) for r in got['sin_completar']] == [(status, '2026-06-02')]
+
+    @pytest.mark.parametrize('over', [{'status': s} for s in
+                                      ('planned', 'issued', 'incomplete', 'in_progress', 'paused', 'cancelled', None)]
+                             + [{'isTemplate': True}])
+    def test_the_rest_are_not_listed(self, broker, over):
+        assert broker(spraying_op(**over)) == {'sin_registrar': [], 'sin_completar': []}
+
+    def test_only_those_of_the_period_and_those_without_a_day(self, broker):
+        other = dict(spraying_op(), id=OP + 'b', endedAt='2025-12-31T10:00:00Z')
+        dayless = dict(spraying_op(), id=OP + 'c', endedAt=None, startedAt=None)
+        assert [(r['operacion_id'], r['fecha']) for r in broker(other, dayless)['sin_registrar']] == [(OP + 'c', None)]
+
+    def test_a_read_error_is_never_an_empty_list(self, monkeypatch):
+        def fail(*a, **k):
+            raise sr.OrionReadError('AgriParcelOperation', 502, {})
+        monkeypatch.setattr(sr, 'query_all', fail)
+        with pytest.raises(sr.OrionReadError):
+            sr.unregistered('acme', *self.RANGE)

@@ -46,7 +46,29 @@ export interface RegistroRow {
   recintos_avisos?: string[] | null;
   /** Every enclosure of the parcel; absent from older backends. */
   recintos_parcela_detalle?: ParcelEnclosure[] | null;
+  /** Why and when a withdrawn record was withdrawn. */
+  baja_motivo?: string | null;
+  baja_fecha?: string | null;
 }
+
+/** A treatment the register does not hold. */
+export interface PendingTreatment {
+  operacion_id: string;
+  fecha: string | null;
+  estado: string;
+  parcela_id: string | null;
+  parcela_nombre: string | null;
+  producto: string | null;
+}
+
+/** `unknown`: it could not be checked, which is never the same as none. */
+export type Pending =
+  | { kind: 'unknown' }
+  | { kind: 'known'; unregistered: PendingTreatment[]; unfinished: PendingTreatment[] };
+
+/** Who may withdraw, restore and register: the same roles the backends ask for. */
+export const RECORD_MANAGER_ROLES = ['TechnicalConsultant', 'TenantAdmin', 'PlatformAdmin'];
+export const REASON_MAX = 300;
 
 export const LAND_SITUATION_MAX = 200;
 export const KNOWN_CAUSES = [
@@ -62,6 +84,7 @@ const KNOWN_MISSING = ['numero_registro', 'dosis', 'unidad_dosis', 'superficie_t
 const KNOWN_ERRORS = [
   'situacion_tierra_invalid', 'land_situation_not_needed', 'record_withdrawn', 'record_in_submission',
   'legal_copy_missing', 'legal_copy_stale', 'record_not_found', 'ledger_unavailable', 'recintos_invalid', 'enclosures_not_needed',
+  'motivo_invalid', 'record_manager_required',
 ];
 
 /** Entity id the record routes take: the last segment of the record URN. */
@@ -74,6 +97,37 @@ export function entityIdOf(urn: string): string {
 export function rowsOf(body: unknown): RegistroRow[] {
   const rows = (body as { registros?: unknown } | null)?.registros;
   return Array.isArray(rows) ? (rows as RegistroRow[]) : [];
+}
+
+/** What the register does not hold; an answer without it (an older backend) is unknown too. */
+export function pendingOf(body: unknown): Pending {
+  const b = body as { sin_registrar?: unknown; sin_completar?: unknown } | null;
+  if (!Array.isArray(b?.sin_registrar) || !Array.isArray(b?.sin_completar)) return { kind: 'unknown' };
+  return { kind: 'known', unregistered: b.sin_registrar, unfinished: b.sin_completar };
+}
+
+/** The file would leave something out, or that could not be checked: say so before downloading. */
+export function warnBeforeExport(pending: Pending): boolean {
+  return pending.kind === 'unknown' || pending.unregistered.length + pending.unfinished.length > 0;
+}
+
+const KNOWN_REGISTER_ERRORS = [
+  'record_withdrawn', 'one_product_per_operation', 'rate_not_a_number', 'operation_date_missing', 'parcel_not_found',
+];
+
+/** i18n key of a failed registration of an operation. */
+export function registerErrorKey(err: unknown): string {
+  const e = err as { status?: number; body?: { detail?: { error?: unknown } } } | null;
+  if (e?.status === 403) return 'registro.pending.error.forbidden';
+  const code = e?.body?.detail?.error;
+  return typeof code === 'string' && KNOWN_REGISTER_ERRORS.includes(code)
+    ? `registro.pending.error.${code}` : 'registro.pending.error.generic';
+}
+
+export function reasonError(text: string): 'empty' | 'tooLong' | null {
+  const value = (text || '').trim();
+  if (!value) return 'empty';
+  return value.length > REASON_MAX ? 'tooLong' : null;
 }
 
 export function missingOf(row: RegistroRow): string[] {

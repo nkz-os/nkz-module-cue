@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import es from '../locales/es.json';
 import en from '../locales/en.json';
-import { KNOWN_CAUSES, causeKey, completionErrorKey, missingKey, ruleKey } from './registro';
+import { KNOWN_CAUSES, causeKey, completionErrorKey, missingKey, registerErrorKey, ruleKey } from './registro';
 
 const lookup = (dict: any, key: string) => key.split('.').reduce((node, part) => node?.[part], dict);
 
@@ -12,11 +12,18 @@ const keys = [
   ...['numero_registro', 'dosis', 'superficie_tratada_ha', 'unidad_dosis', 'cultivo_o_situacion', 'recintos_tratados', 'aplicador', 'equipo', 'zzz'].map(missingKey),
   ...['situacion_tierra_invalid', 'land_situation_not_needed', 'record_withdrawn', 'record_in_submission',
     'legal_copy_missing', 'legal_copy_stale', 'record_not_found', 'ledger_unavailable', 'recintos_invalid',
-    'enclosures_not_needed', 'zzz']
+    'enclosures_not_needed', 'motivo_invalid', 'record_manager_required', 'zzz']
     .map((code) => completionErrorKey({ error: code })),
   'registro.legalCopy.ausente', 'registro.legalCopy.desfasada',
   ...['label', 'overlap', 'save', 'copyLast', 'noLast', 'lastError', 'empty', 'confirmed', 'change', 'exceeds']
     .map((k) => `registro.enclosures.${k}`),
+  ...['withdraw', 'restore', 'withdrawHint', 'restoreHint', 'reason', 'withdrawConfirm', 'restoreConfirm', 'cancel', 'empty',
+    'tooLong', 'withdrawnBecause'].map((k) => `registro.move.${k}`),
+  ...['unregistered', 'unfinished', 'unknown', 'askAdviser', 'register', 'noDate', 'exportWarning', 'exportAnyway']
+    .map((k) => `registro.pending.${k}`),
+  ...['record_withdrawn', 'one_product_per_operation', 'rate_not_a_number', 'operation_date_missing', 'parcel_not_found', 'zzz']
+    .map((error) => registerErrorKey({ status: 409, body: { detail: { error } } })),
+  registerErrorKey({ status: 403 }),
   'registro.landSituation.empty', 'registro.landSituation.tooLong', 'nav.registro', 'registro.harvestNotBefore',
 ];
 
