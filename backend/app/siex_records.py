@@ -214,7 +214,8 @@ def _treated_seed_of_crop(cur, tenant: str, crop_ref: Optional[str]) -> List[dic
 
 
 def _in_catalogue(cur, number: Optional[str]) -> Optional[bool]:
-    """Whether a registry number is in the MAPA catalogue (None without a number). Never blocks a record."""
+    """Whether a registry number is in the loaded MAPA catalogue at all (None without a number), whatever
+    its state or validity: a notice for the reader, never a judgement and never a block."""
     if not number:
         return None
     cur.execute('SELECT 1 FROM cue_producto_ropo WHERE numero_registro = %s LIMIT 1', (number,))
@@ -1253,7 +1254,6 @@ EXPORT_COLUMNS = (
     # crop names the treated seed it was sown with (`semilla_tratada`, "product (number)").
     'tipo_registro', 'siembra_id', 'semilla_lote', 'semilla_kg', 'semilla_numero_en_catalogo', 'semilla_tratada',
 )
-REGISTER_ROW_KINDS = ('tratamiento', legal_copy.SEED_USE)
 
 # Dose unit (lower case) -> unit of the total, and how many dose units make one of it.
 _TOTAL_UNITS = {'l/ha': ('L', 1), 'ml/ha': ('L', 1000), 'kg/ha': ('kg', 1), 'g/ha': ('kg', 1000)}

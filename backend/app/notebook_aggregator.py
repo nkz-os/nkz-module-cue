@@ -398,7 +398,7 @@ def build_campaign_notebook(
     cosechas: List[dict] = []
     observaciones: List[dict] = []
     seed_uses: List[dict] = []
-    from .legal_copy import is_seed_use  # legal_copy imports this module
+    from .legal_copy import is_seed_use, seed_kilograms  # legal_copy imports this module
 
     for op in ops:
         if not isinstance(op, dict):
@@ -482,7 +482,7 @@ def build_campaign_notebook(
                 'profundidad_cm': _float_or_none(op.get('tillageDepth')) if op_type == 'tillage' else None,
                 # The seed sown: its lot and kilograms (official `batch` and `quantity`).
                 'lote_semilla': (_unwrap(op.get('batch')) or '') if op_type == 'sowing' else '',
-                'cantidad_semilla_kg': _float_or_none(op.get('quantity')) if op_type == 'sowing' else None,
+                'cantidad_semilla_kg': seed_kilograms(op.get('quantity')) if op_type == 'sowing' else None,
                 'notas': _unwrap(op.get('notes')) or '',
             })
 

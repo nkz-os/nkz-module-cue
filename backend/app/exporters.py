@@ -28,7 +28,8 @@ def _html_table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
 def seed_text(row: Dict[str, Any]) -> str:
     """The treated seed of a sowing: its lot and kilograms, then each product used, "product (number)".
     Empty for anything that is not a sowing or a sowing without treated seed."""
-    uses = row.get('semilla_tratada') or []
+    # A withdrawn record is not in the register: its product is not printed as the seed sown.
+    uses = [u for u in row.get('semilla_tratada') or [] if u.get('registro_siex') != 'anulado']
     if not uses:
         return ''
     # As the register fixed them; the sowing's current values only while no use is recorded.

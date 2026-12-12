@@ -448,3 +448,31 @@ class TestSubmissionRoutes:
         r, _, gate, ser, spraying, _ = self._run(client, monkeypatch, '/api/modules/cue/submit/farm1', 'post')
         assert r.status_code == 422  # stopped at the XSD stub, after the document was built
         assert gate.call_args[0][1] == [spraying] and ser.call_args[0][3] == [spraying]
+
+
+class TestSeedKilograms:
+    @pytest.mark.parametrize('node,kg', [
+        ({'type': 'Property', 'value': 180}, 180.0),                       # no unit: kilograms by contract
+        ({'type': 'Property', 'value': 180, 'unitCode': 'KGM'}, 180.0),
+        ({'type': 'Property', 'value': 1.5, 'unitCode': 'TNE'}, 1500.0),
+        ({'type': 'Property', 'value': 500, 'unitCode': 'GRM'}, 0.5),
+        ({'type': 'Property', 'value': 180, 'unitCode': 'LTR'}, None),     # not a mass: never guessed
+        ({'type': 'Property', 'value': -3}, None),
+        (180, 180.0),
+    ])
+    def test_units(self, node, kg):
+        assert lc.seed_kilograms(node) == kg
+
+    def test_a_sowing_in_another_unit_lacks_its_kilograms(self):
+        copy = build(sow=sowing(quantity={'type': 'Property', 'value': 4, 'unitCode': 'H87'}))
+        assert copy['cantidad_semilla_kg'] is None and 'cantidad_semilla_kg' in copy['faltan']
+
+
+class TestWithdrawnUse:
+    def test_a_withdrawn_use_is_kept_with_its_state_and_never_printed_as_seed_sown(self, monkeypatch):
+        monkeypatch.setattr(na, '_fetch_record_copies',
+                            lambda t, urns: {USE: {'estado': 'anulado', 'campos_legales': build()}})
+        rows = [{'operation_id': SOWING, 'tipo': 'sowing', 'lote_semilla': 'L-live', 'cantidad_semilla_kg': 175.0}]
+        na._attach_seed_uses(T, rows, [use_op()], [])
+        assert rows[0]['semilla_tratada'][0]['registro_siex'] == 'anulado'
+        assert exporters.seed_text(rows[0]) == ''

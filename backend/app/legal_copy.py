@@ -376,6 +376,25 @@ def _number(node: Any) -> Optional[float]:
     return number if number == number and number not in (float('inf'), float('-inf')) else None
 
 
+# UN/CEFACT mass units a sowing's `quantity` may state, as kilograms.
+_KG_PER_UNIT = {'KGM': 1.0, 'GRM': 0.001, 'TNE': 1000.0}
+
+
+def seed_kilograms(node: Any) -> Optional[float]:
+    """Kilograms of a sowing's ``quantity``: no unit = kilograms (the writer's contract); a mass unit is
+    converted; any other unit is not kilograms of seed and reads as missing, never guessed."""
+    if isinstance(node, list) and len(node) == 1:
+        node = node[0]
+    unit = node.get('unitCode') if isinstance(node, dict) else None
+    number = _number(node)
+    if number is None or number <= 0:
+        return None
+    if unit in (None, ''):
+        return number
+    factor = _KG_PER_UNIT.get(str(unit).strip().upper())
+    return number * factor if factor is not None else None
+
+
 def missing_seed_use(copy: dict) -> List[str]:
     """What a use lacks: a warning in the register, a block only to send (as for a spraying)."""
     out = [f for f in ('numero_registro', 'lote') if not copy.get(f)]
@@ -422,7 +441,7 @@ def build_seed_use(
         'numero_registro': registry_number(product),
         'numero_en_catalogo': in_catalogue,
         'lote': _text(_attr(sowing, 'batch')),
-        'cantidad_semilla_kg': _number(_attr(sowing, 'quantity')),
+        'cantidad_semilla_kg': seed_kilograms(_attr(sowing, 'quantity')),
         'parcela_id': parcel_id,
         'parcela_nombre': _text(_attr(parcel, 'name')) if parcel else None,
         'recintos_sigpac': treated,
