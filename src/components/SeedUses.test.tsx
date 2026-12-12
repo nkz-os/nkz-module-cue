@@ -70,3 +70,23 @@ describe('SeedUseCard and SeedUsesBlock', () => {
     expect(h).not.toContain('registro.noProduct');
   });
 });
+
+describe('the notice a use carries without a verdict', () => {
+  const card = (over: any) => renderToStaticMarkup(<SeedUseCard row={use(over)} canManage={false} onChanged={() => {}} />);
+
+  it('says the number is missing for a free-text product', () => {
+    const h = card({ numero_registro: null, semilla_numero_en_catalogo: null, faltan: ['numero_registro'], producto: 'Semilla Z' });
+    expect(h).toContain('registro.missingLabel');
+    expect(h).toContain('registro.missing.numero_registro');
+  });
+
+  it('says a number is not in the catalogue', () => {
+    expect(card({ semilla_numero_en_catalogo: false })).toContain('registro.seed.notInCatalogue');
+  });
+
+  it('says nothing more for a complete use whose number is in the catalogue', () => {
+    const h = card({});
+    expect(h).not.toContain('registro.missingLabel');
+    expect(h).not.toContain('registro.seed.notInCatalogue');
+  });
+});
