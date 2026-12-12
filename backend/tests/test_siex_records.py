@@ -842,7 +842,7 @@ class TestUnregistered:
         got = broker(spraying_op())
         assert got['sin_registrar'] == [{'operacion_id': OP, 'fecha': '2026-05-01', 'estado': 'completed',
                                          'parcela_id': 'urn:ngsi-ld:AgriParcel:acme:p-1', 'parcela_nombre': 'Parcela A',
-                                         'producto': 'Producto A'}]
+                                         'producto': 'Producto A', 'tipo': 'tratamiento', 'siembra_id': None}]
         assert got['sin_completar'] == []
 
     @pytest.mark.parametrize('estado', ['vigente', 'anulado'])

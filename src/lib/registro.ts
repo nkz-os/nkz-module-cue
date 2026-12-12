@@ -57,6 +57,37 @@ export interface RegistroRow {
   cantidad_total_unidad?: string | null;
   asesor_nombre?: string | null;
   asesor_validado_el?: string | null;
+  /** Treated seed (RD 1311/2012 annex III I.B.e); absent from older backends. */
+  tipo_registro?: 'tratamiento' | 'uso_semilla_tratada' | null;
+  siembra_id?: string | null;
+  semilla_lote?: string | null;
+  semilla_kg?: number | null;
+  semilla_numero_en_catalogo?: boolean | null;
+  /** On a treatment: the treated seed its crop was sown with, "product (number)". */
+  semilla_tratada?: string[] | null;
+}
+
+export const SEED_USE = 'uso_semilla_tratada';
+
+/** A use of treated seed: shown under its sowing, never as a treatment. */
+export function isSeedUse(row: { tipo_registro?: string | null; tipo?: string | null }): boolean {
+  return row.tipo_registro === SEED_USE || row.tipo === SEED_USE;
+}
+
+/** Uses of treated seed by sowing, in the order the rows come (by day). */
+export function seedUsesBySowing(rows: RegistroRow[]): { sowing: string; uses: RegistroRow[] }[] {
+  const groups = new Map<string, RegistroRow[]>();
+  for (const row of rows.filter(isSeedUse)) {
+    const key = row.siembra_id || row.registro_id;
+    groups.set(key, [...(groups.get(key) || []), row]);
+  }
+  return [...groups.entries()].map(([sowing, uses]) => ({ sowing, uses }));
+}
+
+/** What a use states that a register reader should know: a number the MAPA catalogue does not hold. */
+export function seedNoticeKeys(row: RegistroRow): string[] {
+  if (row.estado_registro === 'anulado' || !row.numero_registro) return [];
+  return row.semilla_numero_en_catalogo === false ? ['registro.seed.notInCatalogue'] : [];
 }
 
 export const EFFICACY_VALUES = ['good', 'fair', 'poor'];
@@ -68,7 +99,7 @@ export function efficacyKey(value: string): string | null {
 
 /** The answer comes from a backend that knows the fields added in 2026-12 (they come null when empty). */
 export function statesTheRest(row: RegistroRow): boolean {
-  return row.asesor_nombre !== undefined;
+  return row.asesor_nombre !== undefined && !isSeedUse(row);
 }
 
 /** What the register asks for and this record does not state: said, never blocking. */
@@ -129,6 +160,9 @@ export interface PendingTreatment {
   parcela_id: string | null;
   parcela_nombre: string | null;
   producto: string | null;
+  /** Absent from older backends. */
+  tipo?: 'tratamiento' | 'uso_semilla_tratada' | null;
+  siembra_id?: string | null;
 }
 
 /** `unknown`: it could not be checked, which is never the same as none. */
@@ -156,11 +190,11 @@ export const KNOWN_CAUSES = [
 ];
 const KNOWN_RULES = ['producto_autorizado', 'producto_autorizado_cultivo', 'dosis_legal', 'plazo_seguridad'];
 const KNOWN_MISSING = ['numero_registro', 'dosis', 'unidad_dosis', 'superficie_tratada_ha', 'cultivo_o_situacion', 'recintos_tratados',
-  'aplicador', 'equipo'];
+  'aplicador', 'equipo', 'lote', 'cantidad_semilla_kg', 'cultivo'];
 const KNOWN_ERRORS = [
   'situacion_tierra_invalid', 'land_situation_not_needed', 'record_withdrawn', 'record_in_submission',
   'legal_copy_missing', 'legal_copy_stale', 'record_not_found', 'ledger_unavailable', 'recintos_invalid', 'enclosures_not_needed',
-  'motivo_invalid', 'record_manager_required', 'asesor_invalid', 'asesor_fecha_invalid',
+  'motivo_invalid', 'record_manager_required', 'asesor_invalid', 'asesor_fecha_invalid', 'not_a_spraying',
 ];
 
 /** Entity id the record routes take: the last segment of the record URN. */
@@ -189,6 +223,7 @@ export function warnBeforeExport(pending: Pending): boolean {
 
 const KNOWN_REGISTER_ERRORS = [
   'record_withdrawn', 'one_product_per_operation', 'rate_not_a_number', 'operation_date_missing', 'parcel_not_found',
+  'sowing_not_found', 'product_not_found', 'product_not_crop_protection', 'product_name_missing',
 ];
 
 /** i18n key of a failed registration of an operation. */
@@ -241,7 +276,8 @@ export function exceedsEnclosures(row: RegistroRow, chosen: string[]): boolean {
 
 /** Same rule as the backend send gate: valid, complete and with a current legal copy. */
 export function isSendable(row: RegistroRow): boolean {
-  return row.estado_registro === 'vigente' && row.copia_legal === 'presente'
+  // A use of treated seed waits for SIEX `UsoSemillaTratada`: never sent as a treatment.
+  return !isSeedUse(row) && row.estado_registro === 'vigente' && row.copia_legal === 'presente'
     && row.validacion_estado === 'valido' && missingOf(row).length === 0;
 }
 

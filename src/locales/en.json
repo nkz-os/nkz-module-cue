@@ -146,6 +146,9 @@
       "aplicador": "applicator (correct it on the operation, in Field operations)",
       "equipo": "application equipment (correct it on the operation, in Field operations)",
       "recintos_tratados": "treated SIGPAC enclosures",
+      "lote": "lot of the seed sown",
+      "cantidad_semilla_kg": "kilograms of seed sown",
+      "cultivo": "crop sown",
       "other": "another required field"
     },
     "legalCopy": {
@@ -174,7 +177,8 @@
       "motivo_invalid": "Write the reason",
       "record_manager_required": "Only a technical adviser or an administrator of this farm can do this",
       "asesor_invalid": "That adviser is not among the active advisers of the masters",
-      "asesor_fecha_invalid": "The validation date is not valid"
+      "asesor_fecha_invalid": "The validation date is not valid",
+      "not_a_spraying": "This does not apply to a use of treated seed"
     },
     "harvestNotBefore": "Safety interval: do not harvest before {{date}}",
     "enclosures": {
@@ -218,7 +222,11 @@
         "rate_not_a_number": "The dose is not a valid number",
         "operation_date_missing": "The operation has no date",
         "parcel_not_found": "The parcel was not found",
-        "generic": "It could not be registered: try again later"
+        "generic": "It could not be registered: try again later",
+        "sowing_not_found": "The sowing of this use cannot be found",
+        "product_not_found": "The plant protection product cannot be found",
+        "product_not_crop_protection": "The product is not a plant protection product",
+        "product_name_missing": "The product has no name"
       }
     },
     "versions": {
@@ -260,6 +268,17 @@
       "none": "There are no advisers: add them in CUE > Masters as GIP adviser",
       "loadError": "The advisers could not be read",
       "incomplete": "Choose the adviser and the day they validated it"
+    },
+    "seed": {
+      "title": "Uses of treated seed",
+      "sowing": "Sowing",
+      "use": "Use of treated seed",
+      "lot": "Lot",
+      "kg": "Seed sown",
+      "treatedSeed": "Treated seed",
+      "notInCatalogue": "The registration number is not in the loaded MAPA catalogue",
+      "notSent": "Not sent to SIEX as a treatment",
+      "pendingLabel": "Use of treated seed"
     }
   }
 }

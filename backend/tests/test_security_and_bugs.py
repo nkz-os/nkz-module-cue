@@ -596,6 +596,7 @@ class TestSubmitGateOnLegalVerdict:
                 patch('app.cue_api.query_entities', side_effect=lambda e, t, p=None: (200, query_all(e, t, p))), \
                 patch('app.cue_api._fetch_enclosures_for_parcelas', return_value=[]), \
                 patch('app.siex_records.require_current'), \
+                patch('app.siex_records.without_seed_uses', side_effect=lambda t, tr: (tr, [])), \
                 patch('app.siex_records.require_submittable', side_effect=blocked) as gate, \
                 patch('app.cue_api.serialize_explotacion_to_xml', return_value='<x/>') as ser, \
                 patch('app.cue_api.create_submission', return_value=9) as create:
