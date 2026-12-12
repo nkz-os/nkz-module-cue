@@ -146,8 +146,8 @@
       "aplicador": "applicator (correct it on the operation, in Field operations)",
       "equipo": "application equipment (correct it on the operation, in Field operations)",
       "recintos_tratados": "treated SIGPAC enclosures",
-      "lote": "seed lot (correct it on the sowing, in Field operations)",
-      "cantidad_semilla_kg": "kilograms of seed sown (correct it on the sowing, in Field operations)",
+      "lote": "lot of the seed sown",
+      "cantidad_semilla_kg": "kilograms of seed sown",
       "cultivo": "crop sown",
       "other": "another required field"
     },

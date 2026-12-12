@@ -146,8 +146,8 @@
       "aplicador": "aplicador (corrígelo en la operación, en Operaciones de campo)",
       "equipo": "equipo de aplicación (corrígelo en la operación, en Operaciones de campo)",
       "recintos_tratados": "recintos SIGPAC tratados",
-      "lote": "lote de la semilla (corrígelo en la siembra, en Operaciones de campo)",
-      "cantidad_semilla_kg": "kilos de semilla sembrada (corrígelo en la siembra, en Operaciones de campo)",
+      "lote": "lote de la semilla sembrada",
+      "cantidad_semilla_kg": "kilos de semilla sembrada",
       "cultivo": "cultivo sembrado",
       "other": "otro dato obligatorio"
     },
