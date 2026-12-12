@@ -6,7 +6,7 @@ import {
   LAND_SITUATION_MAX, Pending, PendingTreatment, REASON_MAX, RECORD_MANAGER_ROLES, RecordVersion, RegistroRow, canChooseEnclosures, causeKey, completionErrorKey, confirmedEnclosures,
   cropOrSituation, efficacyKey, enclosuresOf, entityIdOf, exceedsEnclosures, fixedReasonKey, isSendable,
   landSituationError, missingKey, missingOf, needsLandSituation, noticeKeys, pendingOf, reasonError, registerErrorKey, ruleKey, statesTheRest,
-  rowsOf, validationKey, versionChangeKey, versionText, warnBeforeExport,
+  rowsOf, validationKey, versionChangeKey, versionText, warnBeforeExport, isSeedUse, seedUsesBySowing, seedNoticeKeys,
 } from '../lib/registro';
 
 const BADGE: Record<string, string> = {
@@ -230,7 +230,8 @@ const PendingRow: React.FC<{ item: PendingTreatment; canRegister: boolean; onSav
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-gray-700">
       <span>
-        {[item.producto || t('registro.noProduct'), item.fecha || t('registro.pending.noDate'),
+        {[isSeedUse(item) ? t('registro.seed.pendingLabel') : null,
+          item.producto || (isSeedUse(item) ? null : t('registro.noProduct')), item.fecha || t('registro.pending.noDate'),
           item.parcela_nombre || item.parcela_id].filter(Boolean).join(' · ')}
       </span>
       {canRegister && (
@@ -485,6 +486,9 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
         {row.cantidad_total != null && <div>{t('registro.total')}: {row.cantidad_total} {row.cantidad_total_unidad}</div>}
         {row.eficacia && <div>{t('registro.efficacy.label')}: {efficacyText(row.eficacia)}</div>}
         {row.observaciones && <div>{t('registro.remarks')}: {row.observaciones}</div>}
+        {row.semilla_tratada && row.semilla_tratada.length > 0 && (
+          <div>{t('registro.seed.treatedSeed')}: {row.semilla_tratada.join(', ')}</div>
+        )}
       </div>
 
       {(cause || rules.length > 0) && (
@@ -536,6 +540,75 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
       <VersionHistory key={`${row.version}-${row.estado_registro}`} row={row} />
 
       {canManage && <MoveRecordForm key={row.estado_registro} row={row} onSaved={onChanged} />}
+    </div>
+  );
+};
+
+/** One use of treated seed, as the register fixed it: product, number, seed lot and kilograms. */
+export const SeedUseCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: () => void }> = ({ row, canManage, onChanged }) => {
+  const { t } = useTranslation('cue');
+  const missing = missingOf(row);
+  const crop = cropOrSituation(row);
+  const withdrawn = row.estado_registro === 'anulado';
+  const notices = seedNoticeKeys(row);
+  return (
+    <div className={`border rounded-lg p-3 ${withdrawn ? 'bg-nkz-surface-sunken border-nkz-border' : 'bg-white border-nkz-border'}`}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="font-semibold text-gray-900 text-sm">{row.producto || t('registro.noProduct')}</div>
+          <div className="text-xs text-gray-500">{[t('registro.seed.use'), row.numero_registro].filter(Boolean).join(' · ')}</div>
+        </div>
+        {withdrawn && (
+          <span className="text-xs font-medium px-2 py-0.5 rounded bg-gray-200 text-gray-700">{t('registro.withdrawn')}</span>
+        )}
+      </div>
+      <div className="text-xs text-gray-700 mt-2 grid grid-cols-2 gap-1">
+        <div>
+          {t('registro.cropOrSituation')}: {crop.kind === 'none' ? '—' : crop.text}
+          {row.cultivo_variedad ? ` · ${row.cultivo_variedad}` : ''}
+        </div>
+        <div>{t('registro.seed.lot')}: {row.semilla_lote || '—'}</div>
+        <div>{t('registro.seed.kg')}: {row.semilla_kg != null ? `${row.semilla_kg} kg` : '—'}</div>
+      </div>
+      {missing.length > 0 && !withdrawn && (
+        <div className="mt-1 text-xs text-nkz-danger-strong">
+          {t('registro.missingLabel')}: {missing.map((m) => t(missingKey(m))).join(', ')}
+        </div>
+      )}
+      {row.copia_legal !== 'presente' && !withdrawn && (
+        <div className="mt-1 text-xs text-gray-600">{t(`registro.legalCopy.${row.copia_legal}`)}</div>
+      )}
+      <div className="mt-1 text-xs text-gray-600">{[...notices, 'registro.seed.notSent'].map((key) => t(key)).join(' · ')}</div>
+      {canChooseEnclosures(row) && <EnclosuresForm row={row} onSaved={onChanged} />}
+      {withdrawn && row.baja_motivo && (
+        <div className="mt-1 text-xs text-gray-700">
+          {t('registro.move.withdrawnBecause')}: {row.baja_motivo}{row.baja_fecha ? ` (${row.baja_fecha.slice(0, 10)})` : ''}
+        </div>
+      )}
+      <VersionHistory key={`${row.version}-${row.estado_registro}`} row={row} />
+      {canManage && <MoveRecordForm key={row.estado_registro} row={row} onSaved={onChanged} />}
+    </div>
+  );
+};
+
+/** The uses of treated seed under their sowing: never listed among the treatments. */
+export const SeedUsesBlock: React.FC<{ rows: RegistroRow[]; canManage: boolean; onChanged: () => void }> = ({ rows, canManage, onChanged }) => {
+  const { t } = useTranslation('cue');
+  const groups = seedUsesBySowing(rows);
+  if (groups.length === 0) return null;
+  return (
+    <div className="space-y-2">
+      <div className="text-sm font-semibold text-gray-900">{t('registro.seed.title')}</div>
+      {groups.map(({ sowing, uses }) => (
+        <div key={sowing} className="space-y-2">
+          <div className="text-xs text-gray-600">
+            {[t('registro.seed.sowing'), uses[0].fecha, uses[0].parcela_nombre || uses[0].parcela_id].filter(Boolean).join(' · ')}
+          </div>
+          {uses.map((row) => (
+            <SeedUseCard key={row.registro_id} row={row} canManage={canManage} onChanged={onChanged} />
+          ))}
+        </div>
+      ))}
     </div>
   );
 };
@@ -677,10 +750,13 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
       ) : !error && rows.length === 0 ? (
         <div className="text-center py-12 text-gray-400 text-sm">{t('registro.empty')}</div>
       ) : (
-        <div className="space-y-2">
-          {rows.map((row) => (
-            <RegistroCard key={row.registro_id} row={row} canManage={canManage} onChanged={load} />
-          ))}
+        <div className="space-y-4">
+          <div className="space-y-2">
+            {rows.filter((row) => !isSeedUse(row)).map((row) => (
+              <RegistroCard key={row.registro_id} row={row} canManage={canManage} onChanged={load} />
+            ))}
+          </div>
+          <SeedUsesBlock rows={rows} canManage={canManage} onChanged={load} />
         </div>
       )}
     </div>

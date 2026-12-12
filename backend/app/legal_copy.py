@@ -29,6 +29,15 @@ _EPPO_CODE = re.compile(r'^[A-Z0-9]{5,6}$')
 # Required by the annex; hour and BBCH are "where relevant", SIGPAC "when available".
 REQUIRED = ('numero_registro', 'dosis', 'superficie_tratada_ha', 'cultivo_o_situacion')
 
+# A use of treated seed (RD 1311/2012 annex III I.B.e): one per product, linked to its sowing.
+SEED_USE = 'uso_semilla_tratada'
+SEED_USE_OPERATION = 'pesticide'
+# Required for a use: the product's number, the seed lot, the kilograms sown and the crop.
+SEED_USE_REQUIRED = ('numero_registro', 'lote', 'cantidad_semilla_kg', 'cultivo')
+# The MAPA register of plant protection products, as the platform SDK names its AgriApp.
+_MAPA_APP_SUFFIX = ':mapa-rpf'
+_CROP_PROTECTION = 'cropProtection'
+
 
 class LegalCopyError(Exception):
     """A source of the legal copy could not be read: no copy is made from a partial read."""
@@ -226,6 +235,8 @@ def exceeds_enclosures(copy: dict) -> bool:
 # --- the copy ----------------------------------------------------------------------------
 
 def missing(copy: dict) -> List[str]:
+    if copy.get('tipo') == SEED_USE:
+        return missing_seed_use(copy)
     out = []
     if not copy.get('numero_registro'):
         out.append('numero_registro')
@@ -316,6 +327,157 @@ def build(
     }
     copy['faltan'] = missing(copy)
     return copy
+
+
+# --- treated seed ----------------------------------------------------------------------
+
+def is_seed_use(op: dict) -> bool:
+    """A use of treated seed: a ``pesticide`` operation linked to its sowing. A bare ``pesticide`` is not one."""
+    return _text(_attr(op, 'operationType')) == SEED_USE_OPERATION and \
+        relationship(op, 'hasSowingOperation') is not None
+
+
+def _items(node: Any) -> list:
+    """The items of a list attribute; the broker returns a one-item list as the item alone."""
+    value = _plain(node) if not isinstance(node, list) else node
+    if isinstance(value, dict) and 'value' in value and 'applicationEntityId' not in value:
+        value = value['value']
+    return value if isinstance(value, list) else ([] if value is None else [value])
+
+
+def is_crop_protection(product: dict) -> bool:
+    return any(_plain(c) == _CROP_PROTECTION for c in _items(_attr(product, 'category')))
+
+
+def registry_number(product: dict) -> Optional[str]:
+    """The MAPA registry number of a plant protection product, from ``relatedSource``, never from its id."""
+    for item in _items(_attr(product, 'relatedSource')):
+        if isinstance(item, dict) and 'value' in item and 'applicationEntityId' not in item:
+            item = item['value']
+        if not isinstance(item, dict):
+            continue
+        app = _text(item.get('application'))
+        if app is None or not app.endswith(_MAPA_APP_SUFFIX):
+            continue
+        code = _text(item.get('applicationEntityId'))
+        if code and '://' not in code:
+            return code
+    return None
+
+
+def _number(node: Any) -> Optional[float]:
+    value = _plain(node)
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number and number not in (float('inf'), float('-inf')) else None
+
+
+# UN/CEFACT mass units a sowing's `quantity` may state, as kilograms.
+_KG_PER_UNIT = {'KGM': 1.0, 'GRM': 0.001, 'TNE': 1000.0}
+
+
+def seed_kilograms(node: Any) -> Optional[float]:
+    """Kilograms of a sowing's ``quantity``: no unit = kilograms (the writer's contract); a mass unit is
+    converted; any other unit is not kilograms of seed and reads as missing, never guessed."""
+    if isinstance(node, list) and len(node) == 1:
+        node = node[0]
+    unit = node.get('unitCode') if isinstance(node, dict) else None
+    number = _number(node)
+    if number is None or number <= 0:
+        return None
+    if unit in (None, ''):
+        return number
+    factor = _KG_PER_UNIT.get(str(unit).strip().upper())
+    return number * factor if factor is not None else None
+
+
+def missing_seed_use(copy: dict) -> List[str]:
+    """What a use lacks: a warning in the register, a block only to send (as for a spraying)."""
+    out = [f for f in ('numero_registro', 'lote') if not copy.get(f)]
+    if copy.get('cantidad_semilla_kg') in (None, 0, 0.0):
+        out.append('cantidad_semilla_kg')
+    if not (copy.get('cultivo_eppo') or copy.get('cultivo_nombre')):
+        out.append('cultivo')
+    return out
+
+
+def build_seed_use(
+    op: dict,
+    *,
+    parcel: Optional[dict],
+    crop: Optional[dict],
+    crop_ref: Optional[str],
+    sowing: dict,
+    product: dict,
+    enclosures: Optional[Iterable[dict]],
+    version: int,
+    in_catalogue: Optional[bool],
+    previous: Optional[dict] = None,
+) -> dict:
+    """The legal copy of one use of treated seed. Lot and kilograms are the sowing's (data of the seed).
+
+    ``in_catalogue``: whether the registry number is in the MAPA catalogue (None without a number).
+    """
+    zone = parcel_zone(parcel)
+    day, hour = day_and_hour(op, zone)
+    eppo = eppo_of(crop) if crop else None
+    parcel_id = (parcel or {}).get('id') or relationship(op, 'hasAgriParcel', 'refAgriParcel')
+    candidates = parcel_enclosures(enclosures, parcel)
+    kept = confirmed_enclosures(previous or {}, parcel_id)
+    treated = treated_enclosures(candidates, kept)
+    copy = {
+        'tipo': SEED_USE,
+        'version': version,
+        'dia': day,
+        'hora_inicio': hour,
+        'zona_horaria': zone.key if zone is not None else None,
+        'siembra_id': sowing.get('id') or relationship(op, 'hasSowingOperation'),
+        'producto_ref': product.get('id') or relationship(op, 'hasAgriProductType'),
+        'producto': _text(_attr(product, 'name')),
+        'numero_registro': registry_number(product),
+        'numero_en_catalogo': in_catalogue,
+        'lote': _text(_attr(sowing, 'batch')),
+        'cantidad_semilla_kg': seed_kilograms(_attr(sowing, 'quantity')),
+        'parcela_id': parcel_id,
+        'parcela_nombre': _text(_attr(parcel, 'name')) if parcel else None,
+        'recintos_sigpac': treated,
+        'recintos_parcela': candidates,
+        'recintos_confirmado_en': previous['recintos_confirmado_en'] if kept and treated == kept else None,
+        'cultivo_ref': crop_ref if crop else None,
+        'cultivo_eppo': eppo,
+        'cultivo_nombre': _text(_attr(crop, 'name')) if crop else None,
+        'cultivo_variedad': _text(_attr(crop, 'variety')) if crop else None,
+        'cultivo_fuente': 'relatedSource' if eppo else None,
+    }
+    copy['faltan'] = missing(copy)
+    return copy
+
+
+def _read_linked(tenant: str, get_entity: Callable[[str, str], tuple], urn: Optional[str], what: str) -> dict:
+    """An entity the copy cannot be made without: absent = 422, unreadable = 503."""
+    if not urn:
+        raise LegalCopyError(f'{what}_missing', status=422)
+    status, body = get_entity(tenant, urn)
+    if status == 404:
+        raise LegalCopyError(f'{what}_not_found', status=422)
+    if status != 200 or not isinstance(body, dict):
+        raise LegalCopyError(f'{what}_unreadable', broker_status=status)
+    return body
+
+
+def read_seed_use_sources(tenant: str, op: dict, get_entity: Callable[[str, str], tuple]) -> dict:
+    """The sowing and the product of a use; fail closed on a read error or a product that is not one."""
+    sowing = _read_linked(tenant, get_entity, relationship(op, 'hasSowingOperation'), 'sowing')
+    product = _read_linked(tenant, get_entity, relationship(op, 'hasAgriProductType'), 'product')
+    if not is_crop_protection(product):
+        raise LegalCopyError('product_not_crop_protection', status=422)
+    if not _text(_attr(product, 'name')):
+        raise LegalCopyError('product_name_missing', status=422)
+    return {'sowing': sowing, 'product': product}
 
 
 def read_sources(

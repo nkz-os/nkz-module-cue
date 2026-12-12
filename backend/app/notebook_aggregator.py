@@ -189,6 +189,73 @@ def _fetch_record_states(tenant_id: str, entity_type: str, operation_urns: List[
             conn.close()
 
 
+def _fetch_record_copies(tenant_id: str, operation_urns: List[str]) -> Dict[str, dict]:
+    """State and legal copy of the phytosanitary record of each operation, from cue's ledger."""
+    if not operation_urns:
+        return {}
+    conn = cur = None
+    try:
+        conn = psycopg2.connect(get_postgres_url())
+        conn.cursor_factory = RealDictCursor
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT operation_urn, estado, campos_legales FROM cue_registro_siex "
+            "WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' AND operation_urn = ANY(%s)",
+            (tenant_id, operation_urns),
+        )
+        return {r['operation_urn']: dict(r) for r in cur.fetchall()}
+    except Exception as exc:
+        logger.error("Could not load SIEX record copies for %s: %s", tenant_id, exc)
+        err = SourceReadError(f"SIEX record ledger unavailable: {exc}")
+        err.entity_type = 'cue_registro_siex'
+        raise err from exc
+    finally:
+        if cur:
+            cur.close()
+        if conn:
+            conn.close()
+
+
+def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict], incidencias: List[Dict[str, Any]]) -> None:
+    """Put each use of treated seed under its sowing, as its legal copy fixed it (never as a loose spraying)."""
+    from .legal_copy import relationship  # legal_copy imports this module
+    for row in sowings:
+        if row['tipo'] == 'sowing':
+            row['semilla_tratada'] = []
+    by_sowing = {row['operation_id']: row for row in sowings if row['tipo'] == 'sowing'}
+    copies = _fetch_record_copies(tenant_id, [u.get('id') for u in uses if u.get('id')])
+    pending = orphan = 0
+    for use in sorted(uses, key=lambda u: u.get('id') or ''):
+        record = copies.get(use.get('id')) or {}
+        legal = record.get('campos_legales') or {}
+        if not record:
+            pending += 1
+        item = {
+            'operation_id': use.get('id', ''),
+            'producto': legal.get('producto'),
+            'numero_registro': legal.get('numero_registro'),
+            'lote': legal.get('lote'),
+            'cantidad_kg': legal.get('cantidad_semilla_kg'),
+            'faltan': legal.get('faltan') or [],
+            'registro_siex': record.get('estado') or 'pendiente',
+        }
+        sowing = by_sowing.get(relationship(use, 'hasSowingOperation'))
+        if sowing is None:
+            orphan += 1
+            continue
+        sowing['semilla_tratada'].append(item)
+    if pending:
+        incidencias.append({
+            'severidad': 'warning', 'bloque': 'siembras_y_labores', 'codigo': 'PENDIENTE_REGISTRAR',
+            'mensaje': f"{pending} usos de semilla tratada sin registrar en el CUE: no figuran en el registro.",
+        })
+    if orphan:
+        incidencias.append({
+            'severidad': 'warning', 'bloque': 'siembras_y_labores', 'codigo': 'USO_SEMILLA_SIN_SIEMBRA',
+            'mensaje': f"{orphan} usos de semilla tratada cuya siembra no está en la campaña.",
+        })
+
+
 def _mark_registration(tenant_id: str, rows: List[dict], entity_type: str, bloque: str,
                        incidencias: List[Dict[str, Any]]) -> None:
     """Add `registro_siex` to each row; flag operations that were never recorded."""
@@ -330,6 +397,8 @@ def build_campaign_notebook(
     siembras_labores: List[dict] = []
     cosechas: List[dict] = []
     observaciones: List[dict] = []
+    seed_uses: List[dict] = []
+    from .legal_copy import is_seed_use, seed_kilograms  # legal_copy imports this module
 
     for op in ops:
         if not isinstance(op, dict):
@@ -411,8 +480,14 @@ def build_campaign_notebook(
                 'dosis_siembra': _float_or_none(op.get('seedingRate')) if op_type == 'sowing' else None,
                 'metodo_siembra': _unwrap(op.get('sowingMethod')) or '',
                 'profundidad_cm': _float_or_none(op.get('tillageDepth')) if op_type == 'tillage' else None,
+                # The seed sown: its lot and kilograms (official `batch` and `quantity`).
+                'lote_semilla': (_unwrap(op.get('batch')) or '') if op_type == 'sowing' else '',
+                'cantidad_semilla_kg': seed_kilograms(op.get('quantity')) if op_type == 'sowing' else None,
                 'notas': _unwrap(op.get('notes')) or '',
             })
+
+        elif is_seed_use(op):
+            seed_uses.append(op)
 
         elif op_type in ('harvesting', 'haymaking', 'baling'):
             cosechas.append({
@@ -460,6 +535,7 @@ def build_campaign_notebook(
     # Only current SIEX records are submitted: show which operations are not registered.
     _mark_registration(tenant_id, tratamientos, 'AgriPhytosanitary', 'tratamientos_fitosanitarios', incidencias)
     _mark_registration(tenant_id, fertilizaciones, 'AgriFertilize', 'fertilizacion', incidencias)
+    _attach_seed_uses(tenant_id, siembras_labores, seed_uses, incidencias)
 
     # Sort all operational tables chronologically
     for lst in (tratamientos, fertilizaciones, riegos, siembras_labores, cosechas, observaciones):
