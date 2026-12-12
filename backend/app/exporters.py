@@ -25,6 +25,24 @@ def _html_table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
     return f'<table><thead><tr>{th}</tr></thead><tbody>{"".join(body_rows)}</tbody></table>'
 
 
+def seed_text(row: Dict[str, Any]) -> str:
+    """The treated seed of a sowing: its lot and kilograms, then each product used, "product (number)".
+    Empty for anything that is not a sowing or a sowing without treated seed."""
+    uses = row.get('semilla_tratada') or []
+    if not uses:
+        return ''
+    # As the register fixed them; the sowing's current values only while no use is recorded.
+    lot = next((u['lote'] for u in uses if u.get('lote')), None) or row.get('lote_semilla')
+    kg = next((u['cantidad_kg'] for u in uses if isinstance(u.get('cantidad_kg'), (int, float))), None)
+    kg = kg if kg is not None else row.get('cantidad_semilla_kg')
+    seed = [f"lote {lot}" if lot else '', f"{kg:g} kg" if isinstance(kg, (int, float)) else '']
+    products = []
+    for u in uses:
+        name = u.get('producto') or 'sin registrar'
+        products.append(f"{name} ({u['numero_registro']})" if u.get('numero_registro') else name)
+    return '; '.join(products + [p for p in seed if p])
+
+
 def export_notebook_html(notebook: Dict[str, Any]) -> str:
     """Render an inspection-ready Spanish HTML report for a campaign CUE notebook."""
     camp = notebook.get('campanya', '')
@@ -74,7 +92,7 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
     ]
     labor_rows = [
         [l.get('fecha'), l.get('parcela_nombre'), l.get('tipo'), l.get('detalle'),
-         l.get('dosis_siembra') or l.get('profundidad_cm') or '', l.get('metodo_siembra')]
+         l.get('dosis_siembra') or l.get('profundidad_cm') or '', l.get('metodo_siembra'), seed_text(l)]
         for l in notebook.get('siembras_y_labores', [])
     ]
     cos_rows = [
@@ -140,7 +158,7 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
   {_html_table(['Fecha', 'Parcela', 'Volumen (m³/ha)', 'Sistema', 'Procedencia', 'Fuente'], riego_rows)}
 
   <h2>6. Siembras, Labores y Cosechas</h2>
-  {_html_table(['Fecha', 'Parcela', 'Tipo', 'Detalle', 'Dosis / Prof.', 'Método'], labor_rows)}
+  {_html_table(['Fecha', 'Parcela', 'Tipo', 'Detalle', 'Dosis / Prof.', 'Método', 'Semilla tratada'], labor_rows)}
   {_html_table(['Fecha', 'Parcela', 'Tipo', 'Cultivo', 'Cantidad (kg)', 'Destino / Lote'], cos_rows)}
 
   <h2>7. Checklist de Inspección e Incidencias</h2>
@@ -242,13 +260,14 @@ def export_notebook_xlsx(notebook: Dict[str, Any]) -> bytes:
              r.get('sistema_riego'), r.get('procedencia_agua'), r.get('origen_dato')]
             for r in notebook.get('riegos', [])
         ]),
-        ('Labores_Cosechas', ['Fecha', 'Parcela', 'Tipo', 'Detalle_Cultivo', 'Cantidad_Dosis', 'Metodo_Destino'], [
+        ('Labores_Cosechas', ['Fecha', 'Parcela', 'Tipo', 'Detalle_Cultivo', 'Cantidad_Dosis', 'Metodo_Destino',
+                              'Semilla_Tratada'], [
             [l.get('fecha'), l.get('parcela_nombre'), l.get('tipo'), l.get('detalle'),
-             l.get('dosis_siembra') or l.get('profundidad_cm'), l.get('metodo_siembra')]
+             l.get('dosis_siembra') or l.get('profundidad_cm'), l.get('metodo_siembra'), seed_text(l)]
             for l in notebook.get('siembras_y_labores', [])
         ] + [
             [c.get('fecha'), c.get('parcela_nombre'), c.get('tipo'), c.get('cultivo'),
-             c.get('cantidad_kg'), c.get('destino_lote')]
+             c.get('cantidad_kg'), c.get('destino_lote'), '']
             for c in notebook.get('cosechas', [])
         ]),
         ('Incidencias', ['Severidad', 'Bloque', 'Codigo', 'Mensaje'], [

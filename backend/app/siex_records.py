@@ -48,6 +48,8 @@ OPERATION_TYPE = 'AgriParcelOperation'
 RECORD_TYPE_BY_OPERATION = {
     'spraying': 'AgriPhytosanitary',
     'fertilization': 'AgriFertilize',
+    # Only a use of treated seed (linked to its sowing): a bare `pesticide` is refused.
+    legal_copy.SEED_USE_OPERATION: 'AgriPhytosanitary',
 }
 RECORD_TYPES = frozenset(RECORD_TYPE_BY_OPERATION.values())
 
@@ -140,6 +142,8 @@ def _check_operation(op: dict, record_type: str) -> str:
     op_type = _unwrap(op.get('operationType')) or ''
     if RECORD_TYPE_BY_OPERATION.get(op_type) != record_type:
         raise RecordError(422, 'operation_type_mismatch', operation_type=op_type)
+    if op_type == legal_copy.SEED_USE_OPERATION and not legal_copy.is_seed_use(op):
+        raise RecordError(422, 'operation_type_mismatch', operation_type=op_type)
     if (_unwrap(op.get('status')) or '') != 'completed':
         raise RecordError(409, 'operation_not_completed')
     for field in _PRODUCT_FIELDS:
@@ -176,7 +180,7 @@ def _fetch_enclosures(tenant: str, parcels: list) -> list:
     return _fetch_enclosures_for_parcelas(tenant, parcels)
 
 
-def _legal_copy(tenant: str, op: dict, applicator: Optional[dict], version: int,
+def _legal_copy(cur, tenant: str, op: dict, applicator: Optional[dict], version: int,
                 land_situation: Optional[str], previous: Optional[dict] = None) -> dict:
     try:
         sources = legal_copy.read_sources(tenant, op, get_entity_by_uri, _fetch_enclosures)
@@ -186,10 +190,55 @@ def _legal_copy(tenant: str, op: dict, applicator: Optional[dict], version: int,
                              previous=previous, **sources)
     if not copy['dia']:
         raise RecordError(422, 'operation_date_missing')
+    seed = _treated_seed_of_crop(cur, tenant, copy.get('cultivo_ref'))
+    if seed:
+        copy['semilla_tratada'] = seed  # only when there is any: an older copy stays unchanged
     if copy['hora_inicio'] is None and legal_copy.is_user_time(op):
         logger.warning('user start time without a usable parcel zone: hour not recorded',
                        extra={'tenant': tenant, 'operation': op.get('id'), 'parcel': copy.get('parcela_id')})
     return copy
+
+
+def _treated_seed_of_crop(cur, tenant: str, crop_ref: Optional[str]) -> List[dict]:
+    """The treated seed the crop was sown with (RD 1311/2012 annex III I.B.e), from the current uses
+    recorded in the ledger. ASSUMPTION: a treatment recorded before its use is not rewritten."""
+    if not crop_ref:
+        return []
+    cur.execute(
+        "SELECT campos_legales->>'producto' AS producto, campos_legales->>'numero_registro' AS numero_registro "
+        "FROM cue_registro_siex WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' AND estado = 'vigente' "
+        "AND campos_legales->>'tipo' = %s AND campos_legales->>'cultivo_ref' = %s ORDER BY urn",
+        (tenant, legal_copy.SEED_USE, crop_ref),
+    )
+    return [{'producto': r['producto'], 'numero_registro': r['numero_registro']} for r in cur.fetchall()]
+
+
+def _in_catalogue(cur, number: Optional[str]) -> Optional[bool]:
+    """Whether a registry number is in the MAPA catalogue (None without a number). Never blocks a record."""
+    if not number:
+        return None
+    cur.execute('SELECT 1 FROM cue_producto_ropo WHERE numero_registro = %s LIMIT 1', (number,))
+    return cur.fetchone() is not None
+
+
+def _seed_use_copy(cur, tenant: str, op: dict, version: int, previous: Optional[dict] = None) -> dict:
+    """The legal copy of a use of treated seed: no verdict, the rules judge sprayings only."""
+    try:
+        sources = legal_copy.read_sources(tenant, op, get_entity_by_uri, _fetch_enclosures)
+        linked = legal_copy.read_seed_use_sources(tenant, op, get_entity_by_uri)
+    except legal_copy.LegalCopyError as e:
+        raise RecordError(e.status, e.code, **e.extra)
+    copy = legal_copy.build_seed_use(
+        op, parcel=sources['parcel'], crop=sources['crop'], crop_ref=sources['crop_ref'],
+        enclosures=sources['enclosures'], version=version, previous=previous,
+        in_catalogue=_in_catalogue(cur, legal_copy.registry_number(linked['product'])), **linked)
+    if not copy['dia']:
+        raise RecordError(422, 'operation_date_missing')
+    return copy
+
+
+def is_seed_use_copy(legal: Optional[dict]) -> bool:
+    return (legal or {}).get('tipo') == legal_copy.SEED_USE
 
 
 def assess(copy: dict, fecha_cosecha: Optional[date] = None, fecha_registro: Optional[date] = None) -> dict:
@@ -304,6 +353,22 @@ def build_fertilize_attrs(op: dict, legal: Optional[dict] = None) -> dict:
     parcel = _operation_parcel(op)
     if parcel:
         attrs['hasAgriParcel'] = _relationship(parcel)
+    return attrs
+
+
+def build_seed_use_attrs(op: dict, legal: dict) -> dict:
+    """The official record of a use: product, registry number, seed lot, day, parcel and crop.
+    The kilograms stay in the legal copy: AgriPhytosanitary has no attribute for a quantity used."""
+    attrs: dict = {}
+    _put(attrs, 'name', legal.get('producto'))
+    _put(attrs, 'subtype', _subtype({'numero_registro': legal.get('numero_registro'), 'producto': legal.get('producto')}))
+    _put(attrs, 'batch', legal.get('lote'))
+    _put(attrs, 'dt', legal.get('dia'))
+    parcel = _operation_parcel(op)
+    if parcel:
+        attrs['hasAgriParcel'] = _relationship(parcel)
+    if legal.get('cultivo_ref'):
+        attrs['hasAgriCrop'] = _relationship(legal['cultivo_ref'])
     return attrs
 
 
@@ -490,18 +555,25 @@ def register(tenant: str, record_type: str, body: dict, usuario: Optional[str] =
 
                 op = _read_operation(tenant, operation_urn)
                 _check_operation(op, record_type)
-                aplicador_id = _record_applicator(cur, tenant, body, op, row)
+                seed_use = legal_copy.is_seed_use(op)
+                # A use has no applicator: it was sown, not sprayed.
+                aplicador_id = None if seed_use else _record_applicator(cur, tenant, body, op, row)
 
                 # Every read happens before the first broker write.
                 legal = verdict = None
-                if record_type == 'AgriPhytosanitary':
-                    previous = (row or {}).get('campos_legales') or {}
-                    legal = _legal_copy(tenant, op, _applicator(cur, tenant, aplicador_id),
-                                        version=(row['version'] + 1) if row else 1,
-                                        land_situation=previous.get('situacion_tierra'), previous=previous)
-                    # Same inputs as revalidate: a treatment recorded after its harvest is judged on it.
-                    verdict = assess(legal, fecha_cosecha=_first_harvest(_harvests_by_parcel(tenant), legal))
-                attrs = BUILDERS[record_type](op, legal)
+                previous = (row or {}).get('campos_legales') or {}
+                version = (row['version'] + 1) if row else 1
+                if seed_use:
+                    legal = _seed_use_copy(cur, tenant, op, version=version, previous=previous)
+                    attrs = build_seed_use_attrs(op, legal)
+                else:
+                    if record_type == 'AgriPhytosanitary':
+                        legal = _legal_copy(cur, tenant, op, _applicator(cur, tenant, aplicador_id),
+                                            version=version, land_situation=previous.get('situacion_tierra'),
+                                            previous=previous)
+                        # Same inputs as revalidate: a treatment recorded after its harvest is judged on it.
+                        verdict = assess(legal, fecha_cosecha=_first_harvest(_harvests_by_parcel(tenant), legal))
+                    attrs = BUILDERS[record_type](op, legal)
                 estado_v, detalle_v, validado_en = _verdict_columns(verdict)
 
                 if row and _unchanged(row, attrs, legal, aplicador_id):
@@ -581,6 +653,8 @@ def update_assessment(tenant: str, operation_urn: Any, usuario: Optional[str]) -
                     raise RecordError(409, 'legal_copy_missing', id=urn)
                 if legal.get('version') != row['version']:
                     raise RecordError(409, 'legal_copy_stale', id=urn)
+                if is_seed_use_copy(legal):
+                    raise RecordError(422, 'not_a_spraying', id=urn)
 
                 f = spraying_fields(_read_operation(tenant, operation_urn))
                 attrs = _assessment_attrs(f)
@@ -683,6 +757,8 @@ def complete_adviser(tenant: str, entity_id: str, body: dict, usuario: Optional[
     changes = {'asesor': dict(row), 'asesor_validado_el': day.isoformat()}
 
     def change(legal: dict, urn: str) -> Optional[dict]:
+        if is_seed_use_copy(legal):
+            raise RecordError(422, 'not_a_spraying', id=urn)
         return None if all(_stated(legal.get(k)) == _stated(v) for k, v in changes.items()) else changes
 
     return _complete(tenant, entity_id, change, 'adviser',
@@ -834,8 +910,9 @@ def revalidate(tenant: str) -> tuple[int, dict]:
                     "SELECT urn, version, validacion_estado, validacion_detalle, campos_legales, created_at "
                     "FROM cue_registro_siex WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' "
                     "AND estado = 'vigente' AND validacion_estado IN ('no_valido', 'no_validado', 'valido') "
+                    "AND campos_legales->>'tipo' IS DISTINCT FROM %s "
                     "ORDER BY urn FOR UPDATE",
-                    (tenant,),
+                    (tenant, legal_copy.SEED_USE),
                 )
                 for row in cur.fetchall():
                     legal = row['campos_legales']
@@ -996,7 +1073,8 @@ def state(tenant: str, urn: str, proposed_applicator: Optional[str] = None) -> t
 # What the screen shows of an earlier version: the legal copy it carried, without who moved it.
 _VERSION_FIELDS = ('dia', 'hora_inicio', 'producto', 'numero_registro', 'dosis', 'unidad_dosis',
                    'superficie_tratada_ha', 'plaga', 'bbch', 'cultivo_nombre', 'cultivo_eppo', 'situacion_tierra',
-                   'recintos_sigpac', 'equipo_roma', 'cultivo_variedad', 'eficacia', 'observaciones')
+                   'recintos_sigpac', 'equipo_roma', 'cultivo_variedad', 'eficacia', 'observaciones',
+                   'tipo', 'lote', 'cantidad_semilla_kg')
 # Per kind of change, where the reason of the change that ended the version is kept.
 _VERSION_REASON = {'reemplazo': 'sustituida_por', 'complecion': 'sustituida_por', 'restauracion': 'restauracion'}
 
@@ -1068,6 +1146,34 @@ def require_current(tenant: str, treatments: List[dict], fertilizations: List[di
     if stray:
         logger.error('siex records out of sync with the ledger', extra={'tenant': tenant, 'urns': stray})
         raise RecordError(409, 'records_out_of_sync', urns=stray)
+
+
+def without_seed_uses(tenant: str, treatments: List[dict]) -> Tuple[List[dict], List[str]]:
+    """The treatments that are sprayings, and the URNs of the uses of treated seed left out.
+
+    SIEX takes a use as `UsoSemillaTratada`, not as a treatment; until that is sent, no use goes in a
+    submission. The broker record has no official attribute that tells them apart: the ledger does.
+    """
+    urns = [r.get('id') for r in treatments if isinstance(r, dict) and r.get('id')]
+    if not urns:
+        return list(treatments), []
+    try:
+        conn = _conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT urn FROM cue_registro_siex WHERE tenant_id = %s AND urn = ANY(%s) "
+                    "AND campos_legales->>'tipo' = %s",
+                    (tenant, urns, legal_copy.SEED_USE),
+                )
+                uses = {row['urn'] for row in cur.fetchall()}
+        finally:
+            conn.close()
+    except psycopg2.Error as e:
+        logger.exception('SIEX record ledger read failed')
+        raise LedgerReadError(str(e)) from e
+    kept = [r for r in treatments if not (isinstance(r, dict) and r.get('id') in uses)]
+    return kept, sorted(uses)
 
 
 def not_submittable(row: dict) -> List[str]:
@@ -1142,7 +1248,12 @@ EXPORT_COLUMNS = (
     # applicator's NIF. The total is dose x treated area, empty when the dose is not per hectare.
     'cultivo_variedad', 'cantidad_total', 'cantidad_total_unidad', 'aplicador_nif',
     'asesor_nombre', 'asesor_nif', 'asesor_carne_ropo', 'asesor_validado_el',
+    # Appended (2026-12): treated seed (RD 1311/2012 annex III I.B.e). A use of treated seed is a row of
+    # its own (`tipo_registro`), with the sowing, the seed lot and the kilograms; a later treatment of the
+    # crop names the treated seed it was sown with (`semilla_tratada`, "product (number)").
+    'tipo_registro', 'siembra_id', 'semilla_lote', 'semilla_kg', 'semilla_numero_en_catalogo', 'semilla_tratada',
 )
+REGISTER_ROW_KINDS = ('tratamiento', legal_copy.SEED_USE)
 
 # Dose unit (lower case) -> unit of the total, and how many dose units make one of it.
 _TOTAL_UNITS = {'l/ha': ('L', 1), 'ml/ha': ('L', 1000), 'kg/ha': ('kg', 1), 'g/ha': ('kg', 1000)}
@@ -1162,6 +1273,11 @@ def _snap(snapshot: dict, name: str) -> Any:
     if isinstance(attr, dict):
         return attr.get('object', attr.get('value'))
     return attr
+
+
+def _seed_text(seed: dict) -> str:
+    number = seed.get('numero_registro')
+    return f"{seed.get('producto') or ''} ({number})" if number else (seed.get('producto') or '')
 
 
 def _export_row(r: dict) -> dict:
@@ -1189,7 +1305,7 @@ def _export_row(r: dict) -> dict:
                     'numero_registro': subtype.get('code') if isinstance(subtype, dict) else None,
                     'dosis': _snap(snap, 'dose'), 'unidad_dosis': _snap(snap, 'measure'),
                     'superficie_tratada_ha': _snap(snap, 'surface'), 'plaga': _snap(snap, 'infection'),
-                    'observaciones': _snap(snap, 'detail')})
+                    'observaciones': _snap(snap, 'detail'), 'tipo_registro': 'tratamiento'})
         return row
     applicator = legal.get('aplicador') or {}
     row.update({k: legal.get(k) for k in (
@@ -1210,6 +1326,13 @@ def _export_row(r: dict) -> dict:
                 'aplicador_carne_ropo': applicator.get('numero_carne_ropo'),
                 'aplicador_nif': applicator.get('nif'), 'cultivo_variedad': legal.get('cultivo_variedad')})
     row['cantidad_total'], row['cantidad_total_unidad'] = total_used(legal)
+    if is_seed_use_copy(legal):
+        row.update({'tipo_registro': legal_copy.SEED_USE, 'siembra_id': legal.get('siembra_id'),
+                    'semilla_lote': legal.get('lote'), 'semilla_kg': legal.get('cantidad_semilla_kg'),
+                    'semilla_numero_en_catalogo': legal.get('numero_en_catalogo')})
+    else:
+        row['tipo_registro'] = 'tratamiento'
+        row['semilla_tratada'] = [_seed_text(s) for s in legal.get('semilla_tratada') or []] or None
     adviser = legal.get('asesor') or {}
     row.update({'asesor_nombre': adviser.get('nombre'), 'asesor_nif': adviser.get('nif'),
                 'asesor_carne_ropo': adviser.get('numero_carne_ropo'),
@@ -1250,13 +1373,17 @@ _OPEN_STATUSES = frozenset({'planned', 'issued', 'incomplete', 'in_progress', 'p
 
 
 def unregistered(tenant: str, desde: date, hasta: date) -> Dict[str, List[dict]]:
-    """Sprayings of the period the register does not hold: ``sin_registrar`` (completed, never recorded)
-    and ``sin_completar`` (finished without completing). One without a day is listed in any period.
+    """Sprayings and uses of treated seed of the period the register does not hold: ``sin_registrar``
+    (completed, never recorded) and ``sin_completar`` (finished without completing). One without a day is
+    listed in any period. A bare ``pesticide`` (not linked to a sowing) is not a use: never listed.
 
     SourceReadError when the broker or the ledger cannot be read: never a list that looks complete.
     """
     completed, unfinished = [], []
-    for op in query_all(OPERATION_TYPE, tenant, {'q': 'operationType=="spraying"'}):
+    ops = query_all(OPERATION_TYPE, tenant, {'q': f'operationType=="spraying"|operationType=="{legal_copy.SEED_USE_OPERATION}"'})
+    for op in ops:
+        if (_unwrap(op.get('operationType')) or '') != 'spraying' and not legal_copy.is_seed_use(op):
+            continue
         status = _unwrap(op.get('status')) or ''
         if not status or status in _OPEN_STATUSES or _unwrap(op.get('isTemplate')) is True:
             continue
@@ -1276,9 +1403,12 @@ def unregistered(tenant: str, desde: date, hasta: date) -> Dict[str, List[dict]]
         out = []
         for day, status, op in sorted(entries, key=lambda e: (e[0], e[2]['id'])):
             parcel = _operation_parcel(op)
+            seed_use = legal_copy.is_seed_use(op)
             out.append({'operacion_id': op['id'], 'fecha': day or None, 'estado': status,
                         'parcela_id': parcel or None, 'parcela_nombre': names.get(parcel) or None,
-                        'producto': _unwrap(op.get('productName')) or None})
+                        'producto': _unwrap(op.get('productName')) or None,
+                        'tipo': legal_copy.SEED_USE if seed_use else 'tratamiento',
+                        'siembra_id': legal_copy.relationship(op, 'hasSowingOperation') if seed_use else None})
         return out
     return {'sin_registrar': rows(pending), 'sin_completar': rows(unfinished)}
 

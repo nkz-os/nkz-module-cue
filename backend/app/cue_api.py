@@ -1659,6 +1659,8 @@ def serialize_explotacion(farm_id):
 
         # A withdrawn or unledgered record must never reach the document.
         siex_records.require_current(tenant, treatments, fertilizations)
+        # A use of treated seed is not a treatment: it waits for SIEX `UsoSemillaTratada`.
+        treatments, seed_uses = siex_records.without_seed_uses(tenant, treatments)
         # Only `valido` treatments with a complete, current legal copy go to SIEX.
         siex_records.require_submittable(tenant, treatments)
 
@@ -1682,6 +1684,7 @@ def serialize_explotacion(farm_id):
             'parcelas': len(parcelas),
             'recintos': len(enclosures),
             'tratamientos': len(treatments),
+            'usos_semilla_tratada_no_incluidos': len(seed_uses),
             'fertilizaciones': len(fertilizations),
             'xml': xml_str,
             'xsd_validation': validation_result,
@@ -1773,9 +1776,14 @@ def submit_to_iuws(farm_id):
     # A withdrawn or unledgered record must never be sent.
     try:
         siex_records.require_current(tenant, treatments, fertilizations)
+        # A use of treated seed is not a treatment: it waits for SIEX `UsoSemillaTratada`.
+        treatments, seed_uses = siex_records.without_seed_uses(tenant, treatments)
         siex_records.require_submittable(tenant, treatments)
     except siex_records.RecordError as e:
         return jsonify(e.body()), e.status
+    if seed_uses:
+        logger.info('uses of treated seed left out of the submission',
+                    extra={'tenant': tenant, 'farm': farm_id, 'n': len(seed_uses)})
 
     # 4. Serialize
     xml_str = serialize_explotacion_to_xml(

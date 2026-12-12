@@ -146,6 +146,9 @@
       "aplicador": "aplicador (corrígelo en la operación, en Operaciones de campo)",
       "equipo": "equipo de aplicación (corrígelo en la operación, en Operaciones de campo)",
       "recintos_tratados": "recintos SIGPAC tratados",
+      "lote": "lote de la semilla (corrígelo en la siembra, en Operaciones de campo)",
+      "cantidad_semilla_kg": "kilos de semilla sembrada (corrígelo en la siembra, en Operaciones de campo)",
+      "cultivo": "cultivo sembrado",
       "other": "otro dato obligatorio"
     },
     "legalCopy": {
@@ -174,7 +177,8 @@
       "motivo_invalid": "Escribe el motivo",
       "record_manager_required": "Solo un asesor técnico o un administrador de esta explotación puede hacerlo",
       "asesor_invalid": "Ese asesor no está entre los asesores activos de los Maestros",
-      "asesor_fecha_invalid": "La fecha de validación no es válida"
+      "asesor_fecha_invalid": "La fecha de validación no es válida",
+      "not_a_spraying": "Esto no se aplica a un uso de semilla tratada"
     },
     "harvestNotBefore": "Plazo de seguridad: no cosechar antes del {{date}}",
     "enclosures": {
@@ -218,7 +222,11 @@
         "rate_not_a_number": "La dosis no es un número válido",
         "operation_date_missing": "La operación no tiene fecha",
         "parcel_not_found": "No se encuentra la parcela",
-        "generic": "No se pudo registrar: inténtalo más tarde"
+        "generic": "No se pudo registrar: inténtalo más tarde",
+        "sowing_not_found": "No se encuentra la siembra de este uso",
+        "product_not_found": "No se encuentra el producto fitosanitario",
+        "product_not_crop_protection": "El producto no es un fitosanitario",
+        "product_name_missing": "El producto no tiene nombre"
       }
     },
     "versions": {
@@ -260,6 +268,17 @@
       "none": "No hay asesores: añádelos en CUE > Maestros como «Asesor GIP»",
       "loadError": "No se pudieron leer los asesores",
       "incomplete": "Elige el asesor y el día en que lo validó"
+    },
+    "seed": {
+      "title": "Usos de semilla tratada",
+      "sowing": "Siembra",
+      "use": "Uso de semilla tratada",
+      "lot": "Lote",
+      "kg": "Semilla sembrada",
+      "treatedSeed": "Semilla tratada",
+      "notInCatalogue": "El número de registro no está en el catálogo del MAPA cargado",
+      "notSent": "No se envía al SIEX como tratamiento",
+      "pendingLabel": "Uso de semilla tratada"
     }
   }
 }
