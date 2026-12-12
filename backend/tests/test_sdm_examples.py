@@ -69,7 +69,21 @@ def examples() -> dict:
         # The legal copy gives the local day and the crop of the day (hasAgriCrop).
         "AgriPhytosanitary.json": _entity("AgriPhytosanitary", spraying, {"dia": "2026-05-01", "cultivo_ref": CROP}),
         "AgriFertilize.json": _entity("AgriFertilize", fertilization),
+        # A use of treated seed: the product, number and seed lot from its legal copy (no dose).
+        "AgriPhytosanitary-seed-use.json": _seed_use_entity(),
     }
+
+
+def _seed_use_entity() -> dict:
+    op = _operation("pesticide", {
+        "id": f"urn:ngsi-ld:AgriParcelOperation:{TENANT}:sow-0001-seed-es-00000",
+        "hasSowingOperation": f"urn:ngsi-ld:AgriParcelOperation:{TENANT}:sow-0001",
+    })
+    legal = {"dia": "2026-05-01", "cultivo_ref": CROP, "producto": "Example seed treatment",
+             "numero_registro": "ES-00000", "lote": "LOT-1"}
+    entity_id = sr.record_id_for_operation(op["id"], TENANT)
+    return {"id": sr.record_urn("AgriPhytosanitary", TENANT, entity_id), "type": "AgriPhytosanitary",
+            **sr.build_seed_use_attrs(op, legal)}
 
 
 def _render(entity: dict) -> str:

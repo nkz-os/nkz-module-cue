@@ -1,0 +1,31 @@
+{
+  "id": "urn:ngsi-ld:AgriPhytosanitary:tenant-a:sow-0001-seed-es-00000",
+  "type": "AgriPhytosanitary",
+  "name": {
+    "type": "Property",
+    "value": "Example seed treatment"
+  },
+  "subtype": {
+    "type": "Property",
+    "value": {
+      "code": "ES-00000",
+      "name": "Example seed treatment"
+    }
+  },
+  "batch": {
+    "type": "Property",
+    "value": "LOT-1"
+  },
+  "dt": {
+    "type": "Property",
+    "value": "2026-05-01"
+  },
+  "hasAgriParcel": {
+    "type": "Relationship",
+    "object": "urn:ngsi-ld:AgriParcel:tenant-a:parcel-0001"
+  },
+  "hasAgriCrop": {
+    "type": "Relationship",
+    "object": "urn:ngsi-ld:AgriCrop:tenant-a:crop-0001"
+  }
+}
