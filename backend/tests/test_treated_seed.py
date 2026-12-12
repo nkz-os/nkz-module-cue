@@ -223,15 +223,25 @@ class _Cur:
 
 
 class TestLaterTreatments:
-    def test_a_treatment_names_the_treated_seed_of_its_crop(self):
-        cur = _Cur([{'producto': 'HILEO NT', 'numero_registro': 'ES-00599'}])
-        assert sr._treated_seed_of_crop(cur, T, CROP) == [{'producto': 'HILEO NT', 'numero_registro': 'ES-00599'}]
-        sql, args = cur.sql[0]
-        assert "estado = 'vigente'" in sql and args == (T, 'uso_semilla_tratada', CROP)
+    COPY = {'cultivo_ref': CROP, 'parcela_id': PARCEL, 'dia': '2026-12-01'}
 
-    def test_without_a_crop_nothing_is_read(self):
+    def test_a_treatment_names_the_treated_seed_of_its_crop(self):
+        cur = _Cur([{'producto': 'HILEO NT', 'numero_registro': 'ES-00599', 'siembra_id': SOWING, 'dia': '2026-11-20'}])
+        assert sr._treated_seed_of_crop(cur, T, self.COPY) == [{'producto': 'HILEO NT', 'numero_registro': 'ES-00599'}]
+        sql, args = cur.sql[0]
+        assert "estado = 'vigente'" in sql and "<= %s" in sql
+        assert args == (T, 'uso_semilla_tratada', CROP, PARCEL, '2026-12-01')
+
+    def test_only_the_latest_sowing_counts(self):
+        cur = _Cur([{'producto': 'OLD', 'numero_registro': 'ES-1', 'siembra_id': 'urn:sow-2025', 'dia': '2025-11-02'},
+                    {'producto': 'A', 'numero_registro': 'ES-2', 'siembra_id': SOWING, 'dia': '2026-11-20'},
+                    {'producto': 'B', 'numero_registro': None, 'siembra_id': SOWING, 'dia': '2026-11-20'}])
+        assert [s['producto'] for s in sr._treated_seed_of_crop(cur, T, self.COPY)] == ['A', 'B']
+
+    @pytest.mark.parametrize('missing', ['cultivo_ref', 'parcela_id', 'dia'])
+    def test_without_crop_parcel_or_day_nothing_is_read(self, missing):
         cur = _Cur()
-        assert sr._treated_seed_of_crop(cur, T, None) == [] and cur.sql == []
+        assert sr._treated_seed_of_crop(cur, T, dict(self.COPY, **{missing: None})) == [] and cur.sql == []
 
     def test_the_key_is_absent_without_treated_seed(self, monkeypatch):
         # An older copy rebuilt without any use stays the same: no new key, no spurious version.

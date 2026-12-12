@@ -13,7 +13,7 @@ import requests
 from app import notebook_aggregator as na
 from app import siex_records as sr
 from tests.test_siex_records_live import (  # noqa: F401  (live_env is an autouse fixture)
-    CTX, ORION, PARCEL, PG, TENANT, VALIDATIONS, _headers, broker_get, complete_op, db, live_env, make_crop,
+    CTX, ORION, PARCEL, PG, TENANT, VALIDATIONS, _ensure_parcel, _headers, broker_get, complete_op, db, live_env, make_crop,
 )
 
 pytestmark = pytest.mark.skipif(not (PG and ORION and CTX), reason='live services not configured')
@@ -108,15 +108,22 @@ def test_a_use_is_recorded_and_named_by_the_later_treatments_of_its_crop():
     status2, again = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': use})
     assert status2 == 200 and again['created'] is False
 
-    # A later treatment of the same crop names the treated seed; one of another crop does not.
-    spraying = complete_op(treatedAreaHa=1.0)
-    requests.post(f'{ORION}/ngsi-ld/v1/entities/{spraying}/attrs', json={'hasAgriCrop': _rel(crop)},
-                  headers=_headers(), timeout=10).raise_for_status()
-    _, sprayed = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': spraying})
-    assert _ledger(sprayed['id'])['campos_legales']['semilla_tratada'] == [{'producto': 'HILEO NT', 'numero_registro': number}]
-    other = complete_op(treatedAreaHa=1.0)
-    _, plain = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': other})
-    assert 'semilla_tratada' not in _ledger(plain['id'])['campos_legales']
+    # A later treatment of the same crop on the same parcel names the treated seed.
+    def treat(day, parcel=PARCEL, with_crop=True):
+        op = complete_op(treatedAreaHa=1.0, endedAt=f'{day}T10:00:00Z', parcel=parcel)
+        if with_crop:
+            requests.post(f'{ORION}/ngsi-ld/v1/entities/{op}/attrs', json={'hasAgriCrop': _rel(crop)},
+                          headers=_headers(), timeout=10).raise_for_status()
+        _, rec = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': op})
+        return rec, _ledger(rec['id'])['campos_legales']
+    sprayed, legal = treat('2026-12-01')
+    assert legal['semilla_tratada'] == [{'producto': 'HILEO NT', 'numero_registro': number}]
+    # Negative controls: no crop, a day before the sowing, the same catalogue crop on another parcel.
+    other_parcel = f'urn:ngsi-ld:AgriParcel:{TENANT}:p-2'
+    _ensure_parcel(other_parcel)
+    for rec_legal in (treat('2026-12-01', with_crop=False)[1], treat('2026-11-01')[1],
+                      treat('2026-12-01', parcel=other_parcel)[1]):
+        assert 'semilla_tratada' not in rec_legal
 
     # Kept out of a SIEX submission, by the ledger.
     kept, left = sr.without_seed_uses(TENANT, [{'id': sprayed['id']}, {'id': urn}])

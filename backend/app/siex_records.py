@@ -190,7 +190,7 @@ def _legal_copy(cur, tenant: str, op: dict, applicator: Optional[dict], version:
                              previous=previous, **sources)
     if not copy['dia']:
         raise RecordError(422, 'operation_date_missing')
-    seed = _treated_seed_of_crop(cur, tenant, copy.get('cultivo_ref'))
+    seed = _treated_seed_of_crop(cur, tenant, copy)
     if seed:
         copy['semilla_tratada'] = seed  # only when there is any: an older copy stays unchanged
     if copy['hora_inicio'] is None and legal_copy.is_user_time(op):
@@ -199,18 +199,29 @@ def _legal_copy(cur, tenant: str, op: dict, applicator: Optional[dict], version:
     return copy
 
 
-def _treated_seed_of_crop(cur, tenant: str, crop_ref: Optional[str]) -> List[dict]:
-    """The treated seed the crop was sown with (RD 1311/2012 annex III I.B.e), from the current uses
-    recorded in the ledger. ASSUMPTION: a treatment recorded before its use is not rewritten."""
-    if not crop_ref:
+def _treated_seed_of_crop(cur, tenant: str, copy: dict) -> List[dict]:
+    """The treated seed the crop of a treatment was sown with (RD 1311/2012 annex III I.B.e): the current uses
+    recorded in the ledger for the same crop and parcel, from its latest sowing on or before the treatment day.
+    A catalogue AgriCrop is one per species and tenant: parcel and day keep other fields and years out.
+    ASSUMPTION: a treatment recorded before its use is not rewritten."""
+    crop_ref, parcel, day = copy.get('cultivo_ref'), copy.get('parcela_id'), copy.get('dia')
+    if not (crop_ref and parcel and day):
         return []
     cur.execute(
-        "SELECT campos_legales->>'producto' AS producto, campos_legales->>'numero_registro' AS numero_registro "
+        "SELECT campos_legales->>'producto' AS producto, campos_legales->>'numero_registro' AS numero_registro, "
+        "campos_legales->>'siembra_id' AS siembra_id, campos_legales->>'dia' AS dia "
         "FROM cue_registro_siex WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' AND estado = 'vigente' "
-        "AND campos_legales->>'tipo' = %s AND campos_legales->>'cultivo_ref' = %s ORDER BY urn",
-        (tenant, legal_copy.SEED_USE, crop_ref),
+        "AND campos_legales->>'tipo' = %s AND campos_legales->>'cultivo_ref' = %s "
+        "AND campos_legales->>'parcela_id' = %s AND campos_legales->>'dia' <= %s ORDER BY urn",
+        (tenant, legal_copy.SEED_USE, crop_ref, parcel, day),
     )
-    return [{'producto': r['producto'], 'numero_registro': r['numero_registro']} for r in cur.fetchall()]
+    rows = cur.fetchall()
+    if not rows:
+        return []
+    latest = max(r['dia'] for r in rows)
+    sowings = {r['siembra_id'] for r in rows if r['dia'] == latest}
+    return [{'producto': r['producto'], 'numero_registro': r['numero_registro']}
+            for r in rows if r['dia'] == latest and r['siembra_id'] in sowings]
 
 
 def _in_catalogue(cur, number: Optional[str]) -> Optional[bool]:
