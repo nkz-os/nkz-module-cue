@@ -216,8 +216,11 @@ def _fetch_record_copies(tenant_id: str, operation_urns: List[str]) -> Dict[str,
             conn.close()
 
 
-def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict], incidencias: List[Dict[str, Any]]) -> None:
-    """Put each use of treated seed under its sowing, as its legal copy fixed it (never as a loose spraying)."""
+def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict],
+                      incidencias: List[Dict[str, Any]]) -> List[dict]:
+    """Put each use of treated seed under its sowing, as its legal copy fixed it (never as a loose spraying), and
+    return the uses as rows of their own (Orden APA/204/2023 annex II §II.3): a withdrawn record is not one; a
+    use without a record is printed pending, with the operation's day and the sowing's lot and kilograms."""
     from .legal_copy import relationship  # legal_copy imports this module
     for row in sowings:
         if row['tipo'] == 'sowing':
@@ -225,6 +228,7 @@ def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict], inc
     by_sowing = {row['operation_id']: row for row in sowings if row['tipo'] == 'sowing'}
     copies = _fetch_record_copies(tenant_id, [u.get('id') for u in uses if u.get('id')])
     pending = orphan = 0
+    rows: List[dict] = []
     for use in sorted(uses, key=lambda u: u.get('id') or ''):
         record = copies.get(use.get('id')) or {}
         legal = record.get('campos_legales') or {}
@@ -240,6 +244,19 @@ def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict], inc
             'registro_siex': record.get('estado') or 'pendiente',
         }
         sowing = by_sowing.get(relationship(use, 'hasSowingOperation'))
+        if item['registro_siex'] != 'anulado':
+            sown = sowing or {}
+            rows.append({
+                'operation_id': item['operation_id'],
+                'fecha': legal.get('dia') or _op_date(use),
+                'parcela_nombre': legal.get('parcela_nombre') or sown.get('parcela_nombre') or '',
+                'cultivo': crop_text(legal.get('cultivo_nombre'), legal.get('cultivo_eppo'), legal.get('cultivo_variedad')),
+                'producto': item['producto'],
+                'numero_registro': item['numero_registro'],
+                'lote': item['lote'] if record else sown.get('lote_semilla'),
+                'cantidad_kg': item['cantidad_kg'] if record else sown.get('cantidad_semilla_kg'),
+                'registro_siex': item['registro_siex'],
+            })
         if sowing is None:
             orphan += 1
             continue
@@ -254,6 +271,7 @@ def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict], inc
             'severidad': 'warning', 'bloque': 'siembras_y_labores', 'codigo': 'USO_SEMILLA_SIN_SIEMBRA',
             'mensaje': f"{orphan} usos de semilla tratada cuya siembra no está en la campaña.",
         })
+    return rows
 
 
 def _mark_registration(tenant_id: str, rows: List[dict], entity_type: str, bloque: str,
@@ -610,7 +628,7 @@ def build_campaign_notebook(
     # Only current SIEX records are submitted: show which operations are not registered.
     _mark_treatments(tenant_id, tratamientos, incidencias)
     _mark_registration(tenant_id, fertilizaciones, 'AgriFertilize', 'fertilizacion', incidencias)
-    _attach_seed_uses(tenant_id, siembras_labores, seed_uses, incidencias)
+    usos_semilla = _attach_seed_uses(tenant_id, siembras_labores, seed_uses, incidencias)
 
     # Sort all operational tables chronologically
     for lst in (tratamientos, fertilizaciones, riegos, siembras_labores, cosechas, observaciones):
@@ -652,6 +670,7 @@ def build_campaign_notebook(
         'planes_abonado_fast': planes_fast,
         'riegos': riegos,
         'siembras_y_labores': siembras_labores,
+        'usos_semilla_tratada': usos_semilla,
         'cosechas': cosechas,
         'observaciones': observaciones,
         'incidencias': incidencias,
