@@ -995,3 +995,80 @@ class TestAssessmentAndAdviserRoutes:
         with patch('app.siex_records.update_assessment') as mock:
             assert client.post('/api/modules/cue/tratamientos/valoracion', json={'operation_id': 'x'}).status_code == 401
         mock.assert_not_called()
+
+
+INTERNAL = {'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'}
+
+
+class TestSeedUseCorrectionRoutes:
+    """Field operations corrects the treated seed of a sowing: it may withdraw a USE (never another record) and
+    revive one, naming the user it acts for. Everything else stays with the record managers."""
+
+    def test_internal_withdrawal_is_limited_to_uses_and_names_the_user(self, client, monkeypatch):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        with patch('app.siex_records.withdraw', return_value=(200, {'estado': 'anulado'})) as wd:
+            r = client.post('/api/modules/cue/tratamientos/op-1/baja', json={'motivo': 'lote mal', 'usuario': 'u-7'},
+                            headers=INTERNAL)
+        assert r.status_code == 200
+        assert wd.call_args.args == ('acme', 'AgriPhytosanitary', 'op-1', 'lote mal', 'u-7')
+        assert wd.call_args.kwargs == {'seed_use_only': True}
+
+    def test_internal_withdrawal_needs_the_user(self, client, monkeypatch):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        with patch('app.siex_records.withdraw') as wd:
+            r = client.post('/api/modules/cue/tratamientos/op-1/baja', json={'motivo': 'lote mal'}, headers=INTERNAL)
+        assert r.status_code == 400 and r.get_json() == {'error': 'usuario_required'}
+        wd.assert_not_called()
+
+    @pytest.mark.parametrize('method,path', [
+        ('post', '/api/modules/cue/tratamientos/op-1/restore'),
+        ('delete', '/api/modules/cue/tratamientos/op-1'),
+        ('post', '/api/modules/cue/fertilizaciones/op-1/baja'),
+        ('post', '/api/modules/cue/tratamientos/op-1/baja/x'),
+    ])
+    def test_internal_secret_cannot_restore_or_withdraw_anything_else(self, client, monkeypatch, method, path):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        with patch('app.siex_records.withdraw') as wd, patch('app.siex_records.restore') as rs:
+            r = getattr(client, method)(path, json={'motivo': 'm', 'usuario': 'u-7'}, headers=INTERNAL)
+        assert r.status_code in (403, 404, 405)
+        wd.assert_not_called()
+        rs.assert_not_called()
+
+    def test_a_record_manager_withdraws_any_record(self, client, monkeypatch):
+        with patch('app.siex_records.withdraw', return_value=(200, {})) as wd:
+            r = client.post('/api/modules/cue/tratamientos/op-1/baja', json={'motivo': 'm', 'usuario': 'someone'},
+                            headers=user_headers(monkeypatch, tenant='acme', roles=['TenantAdmin'], sub='admin-1'))
+        assert r.status_code == 200
+        assert wd.call_args.args[4] == 'admin-1'  # a user's own call is theirs, whatever the body says
+        assert wd.call_args.kwargs == {}  # every record, as before
+
+    def test_a_farmer_still_cannot_withdraw(self, client, monkeypatch):
+        with patch('app.siex_records.withdraw') as wd:
+            r = client.post('/api/modules/cue/tratamientos/op-1/baja', json={'motivo': 'm'},
+                            headers=user_headers(monkeypatch, tenant='acme'))
+        assert r.status_code == 403
+        wd.assert_not_called()
+
+    @pytest.mark.parametrize('roles,internal,revive', [
+        (None, True, True), (['TenantAdmin'], False, True), (['Farmer'], False, False)])
+    def test_who_may_revive_a_withdrawn_use(self, client, monkeypatch, roles, internal, revive):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        headers = INTERNAL if internal else user_headers(monkeypatch, tenant='acme', roles=roles)
+        with patch('app.siex_records.register', return_value=(200, {'id': 'x'})) as reg:
+            r = client.post('/api/modules/cue/tratamientos', json={'operation_id': OP, 'reemplazar': True,
+                                                                   'motivo': 'm', 'usuario': 'u-7'}, headers=headers)
+        assert r.status_code == 200
+        assert reg.call_args.kwargs == {'revive': revive}
+
+
+    def test_an_internal_correction_names_the_user(self, client, monkeypatch):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        with patch('app.siex_records.register') as reg:
+            r = client.post('/api/modules/cue/tratamientos', json={'operation_id': OP, 'reemplazar': True,
+                                                                   'motivo': 'm'}, headers=INTERNAL)
+        assert r.status_code == 400 and r.get_json() == {'error': 'usuario_required'}
+        reg.assert_not_called()
+        # Negative control: a first registration by field operations needs no user (as before).
+        with patch('app.siex_records.register', return_value=(201, {'id': 'x'})) as reg:
+            r = client.post('/api/modules/cue/tratamientos', json={'operation_id': OP}, headers=INTERNAL)
+        assert r.status_code == 201

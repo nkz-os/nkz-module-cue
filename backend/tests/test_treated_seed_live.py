@@ -188,3 +188,105 @@ def test_a_number_not_in_the_catalogue_is_recorded_and_flagged():
     use = make_use(make_sowing(crop), make_product(number=f'ES-NONE{uuid.uuid4().hex[:4]}'), crop)
     status, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': use})
     assert status == 201 and _ledger(body['id'])['campos_legales']['numero_en_catalogo'] is False
+
+
+def _registered_use(batch='L-2026-11'):
+    crop = make_crop()
+    sowing = make_sowing(crop, batch=batch)
+    use = make_use(sowing, make_product(), crop)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': use})
+    return sowing, use, body['id'], body['id'].rsplit(':', 1)[1]
+
+
+def test_only_a_use_can_be_withdrawn_for_field_operations():
+    _, _, urn, entity_id = _registered_use()
+    assert sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, 'producto quitado', 'u-7', seed_use_only=True)[0] == 200
+    assert sr.state(TENANT, urn)[1]['estado'] == 'anulado' and broker_get(urn)[0] == 404
+    assert _ledger(urn) and db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s',
+                               (urn,))[0]['validacion_detalle']['baja']['por'] == 'u-7'
+
+    # Negative control: a spraying is never withdrawn that way, and stays as it was.
+    spraying = complete_op(treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': spraying})
+    with pytest.raises(sr.RecordError) as e:
+        sr.withdraw(TENANT, 'AgriPhytosanitary', body['id'].rsplit(':', 1)[1], 'm', 'u-7', seed_use_only=True)
+    assert (e.value.status, e.value.code) == (403, 'record_manager_required')
+    assert sr.state(TENANT, body['id'])[1]['estado'] == 'vigente' and broker_get(body['id'])[0] == 200
+
+
+def test_a_withdrawn_use_is_revived_with_todays_data_and_its_history():
+    sowing, use, urn, entity_id = _registered_use()
+    sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, 'producto quitado', 'u-7', seed_use_only=True)
+    requests.post(f'{ORION}/ngsi-ld/v1/entities/{sowing}/attrs', json={'batch': _prop('L-NUEVO')},
+                  headers=_headers(), timeout=10).raise_for_status()
+    body = {'operation_id': use, 'reemplazar': True, 'motivo': 'vuelve el producto'}
+
+    # Without the right, or without a reason, it stays withdrawn (410 as before).
+    for kwargs, request in (({}, body), ({'revive': True}, {**body, 'motivo': None}),
+                            ({'revive': True}, {k: v for k, v in body.items() if k != 'reemplazar'})):
+        with pytest.raises(sr.RecordError) as e:
+            sr.register(TENANT, 'AgriPhytosanitary', {k: v for k, v in request.items() if v is not None}, 'u-7',
+                        **kwargs)
+        assert e.value.status == 410
+    assert sr.state(TENANT, urn)[1]['estado'] == 'anulado' and broker_get(urn)[0] == 404
+
+    status, answer = sr.register(TENANT, 'AgriPhytosanitary', body, 'u-7', revive=True)
+    assert status == 200 and answer['estado'] == 'vigente' and answer['version'] == 2
+    assert _ledger(urn)['campos_legales']['lote'] == 'L-NUEVO'
+    b_status, rec = broker_get(urn)
+    assert b_status == 200 and rec['batch'] == 'L-NUEVO'
+    row = db('SELECT validacion_detalle FROM cue_registro_siex WHERE urn = %s', (urn,))[0]
+    assert 'baja' not in (row['validacion_detalle'] or {})
+    versions = db('SELECT motivo, validacion_detalle FROM cue_registro_siex_version WHERE urn = %s ORDER BY id', (urn,))
+    assert [v['motivo'] for v in versions] == ['baja', 'restauracion']
+    assert versions[-1]['validacion_detalle']['restauracion']['motivo'] == 'vuelve el producto'
+    assert versions[-1]['validacion_detalle']['sustituida_por']['motivo'] == 'vuelve el producto'
+    assert versions[-1]['validacion_detalle']['sustituida_por']['por'] == 'u-7'
+
+
+def test_a_withdrawn_spraying_is_never_revived():
+    spraying = complete_op(treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': spraying})
+    sr.withdraw(TENANT, 'AgriPhytosanitary', body['id'].rsplit(':', 1)[1], 'm', 'admin-1')
+    with pytest.raises(sr.RecordError) as e:
+        sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': spraying, 'reemplazar': True, 'motivo': 'm'},
+                    'u-7', revive=True)
+    assert e.value.status == 410 and broker_get(body['id'])[0] == 404
+
+
+def test_a_use_revived_unchanged_is_current_again():
+    _, use, urn, entity_id = _registered_use()
+    sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, 'por error', 'u-7', seed_use_only=True)
+    status, answer = sr.register(TENANT, 'AgriPhytosanitary',
+                                 {'operation_id': use, 'reemplazar': True, 'motivo': 'era correcto'}, 'u-7', revive=True)
+    assert status == 200 and answer['estado'] == 'vigente' and not answer.get('sin_cambios')
+    assert sr.state(TENANT, urn)[1]['estado'] == 'vigente' and broker_get(urn)[0] == 200
+
+
+def test_a_withdrawn_use_whose_operation_is_no_longer_a_use_stays_withdrawn():
+    _, use, urn, entity_id = _registered_use()
+    sr.withdraw(TENANT, 'AgriPhytosanitary', entity_id, 'm', 'u-7', seed_use_only=True)
+    # Now a plain spraying: reviving would rebuild it as one, so it stays withdrawn.
+    requests.delete(f'{ORION}/ngsi-ld/v1/entities/{use}/attrs/hasSowingOperation', headers=_headers(),
+                    timeout=10).raise_for_status()
+    requests.post(f'{ORION}/ngsi-ld/v1/entities/{use}/attrs', json={'operationType': _prop('spraying')},
+                  headers=_headers(), timeout=10).raise_for_status()
+    with pytest.raises(sr.RecordError) as e:
+        sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': use, 'reemplazar': True, 'motivo': 'm'}, 'u-7',
+                    revive=True)
+    assert e.value.status == 410 and sr.state(TENANT, urn)[1]['estado'] == 'anulado'
+
+
+def test_a_withdrawn_spraying_turned_into_a_use_is_never_revived():
+    crop = make_crop()
+    sowing = make_sowing(crop)
+    spraying = complete_op(treatedAreaHa=1.0)
+    _, body = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': spraying})
+    sr.withdraw(TENANT, 'AgriPhytosanitary', body['id'].rsplit(':', 1)[1], 'm', 'admin-1')
+    requests.post(f'{ORION}/ngsi-ld/v1/entities/{spraying}/attrs', json={
+        'operationType': _prop('pesticide'), 'hasSowingOperation': _rel(sowing),
+        'hasAgriProductType': _rel(make_product())}, headers=_headers(), timeout=10).raise_for_status()
+    with pytest.raises(sr.RecordError) as e:
+        sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': spraying, 'reemplazar': True, 'motivo': 'm'},
+                    'u-7', revive=True)
+    assert e.value.status == 410 and broker_get(body['id'])[0] == 404

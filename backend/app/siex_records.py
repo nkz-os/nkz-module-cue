@@ -535,12 +535,17 @@ def _unchanged(row: dict, attrs: dict, legal: Optional[dict], aplicador_id: Opti
     return row['aplicador_id'] == aplicador_id and row['snapshot'] == json.loads(json.dumps(attrs))
 
 
-def register(tenant: str, record_type: str, body: dict, usuario: Optional[str] = None) -> tuple[int, dict]:
+def register(tenant: str, record_type: str, body: dict, usuario: Optional[str] = None, *,
+             revive: bool = False) -> tuple[int, dict]:
     """Create (or, with ``reemplazar``, replace) the record of one operation.
 
     A replacement that would change nothing keeps the current version (``sin_cambios``). Its reason
     (``motivo``), who (``usuario``) and when are kept on the version it replaces, as ``sustituida_por``:
     why that version was replaced, never why it was made.
+
+    A withdrawn record is gone (410), except a use of treated seed put back by the correction of its sowing:
+    ``revive`` (the caller may), ``reemplazar`` and a ``motivo`` rebuild it from today's sowing and product as
+    a new current version (a ``restauracion`` in the history). Restoring brings back the old copy instead.
     """
     operation_urn = body.get('operation_id')
     if not operation_urn:
@@ -555,8 +560,12 @@ def register(tenant: str, record_type: str, body: dict, usuario: Optional[str] =
         with conn:
             with conn.cursor() as cur:
                 row = _ledger_row(cur, urn, tenant)
+                reviving = False
                 if row and row['estado'] == 'anulado':
-                    raise RecordError(410, 'record_withdrawn', id=urn, estado='anulado')
+                    if not (revive and replace and correction
+                            and (row.get('campos_legales') or {}).get('tipo') == legal_copy.SEED_USE):
+                        raise RecordError(410, 'record_withdrawn', id=urn, estado='anulado')
+                    reviving = True
                 if row and not replace:
                     return 200, {'id': urn, 'estado': row['estado'], 'version': row['version'], 'created': False,
                                  **_summary(row.get('validacion_estado'), row.get('campos_legales'))}
@@ -568,6 +577,8 @@ def register(tenant: str, record_type: str, body: dict, usuario: Optional[str] =
                 op = _read_operation(tenant, operation_urn)
                 _check_operation(op, record_type)
                 seed_use = legal_copy.is_seed_use(op)
+                if reviving and not seed_use:
+                    raise RecordError(410, 'record_withdrawn', id=urn, estado='anulado')
                 # A use has no applicator: it was sown, not sprayed.
                 aplicador_id = None if seed_use else _record_applicator(cur, tenant, body, op, row)
 
@@ -588,20 +599,26 @@ def register(tenant: str, record_type: str, body: dict, usuario: Optional[str] =
                     attrs = BUILDERS[record_type](op, legal)
                 estado_v, detalle_v, validado_en = _verdict_columns(verdict)
 
-                if row and _unchanged(row, attrs, legal, aplicador_id):
+                if row and not reviving and _unchanged(row, attrs, legal, aplicador_id):
                     return 200, {'id': urn, 'estado': 'vigente', 'version': row['version'], 'created': False,
                                  'sin_cambios': True,
                                  **_summary(row.get('validacion_estado'), row.get('campos_legales'))}
                 if row:
-                    stale = set(row['snapshot'] or {}) - set(attrs)
-                    _broker_overwrite(record_type, tenant, entity_id, attrs, stale)
+                    if reviving:  # the withdrawal removed it from the broker
+                        _broker_create(record_type, tenant, entity_id, attrs)
+                    else:
+                        stale = set(row['snapshot'] or {}) - set(attrs)
+                        _broker_overwrite(record_type, tenant, entity_id, attrs, stale)
                     replaced = row
                     if correction:
+                        moved = {'restauracion': correction} if reviving else {}
                         replaced = dict(row, validacion_detalle=dict(row.get('validacion_detalle') or {},
-                                                                     sustituida_por=correction))
-                    _save_version(cur, replaced, 'reemplazo')
+                                                                     sustituida_por=correction, **moved))
+                    # Put back, rebuilt: a restoration in the history (the ledger keeps a closed list of reasons).
+                    _save_version(cur, replaced, 'restauracion' if reviving else 'reemplazo')
                     cur.execute(
-                        'UPDATE cue_registro_siex SET snapshot = %s, aplicador_id = %s, version = version + 1, '
+                        "UPDATE cue_registro_siex SET estado = 'vigente', snapshot = %s, aplicador_id = %s, "
+                        'version = version + 1, '
                         'validacion_estado = %s, validacion_detalle = %s, validado_en = %s, campos_legales = %s '
                         'WHERE urn = %s RETURNING version',
                         (psycopg2.extras.Json(attrs), aplicador_id, estado_v, detalle_v, validado_en,
@@ -977,7 +994,7 @@ def _movement(motivo: Any, usuario: Optional[str]) -> dict:
 
 
 def withdraw(tenant: str, record_type: str, entity_id: str, motivo: Any,
-             usuario: Optional[str]) -> tuple[int, dict]:
+             usuario: Optional[str], *, seed_use_only: bool = False) -> tuple[int, dict]:
     """Withdraw a record: mark it `anulado` and remove it from the broker.
 
     The reason, the user and the moment stay in the ledger row (``validacion_detalle.baja``).
@@ -995,6 +1012,10 @@ def withdraw(tenant: str, record_type: str, entity_id: str, motivo: Any,
                 row = _ledger_row(cur, urn, tenant)
                 if not row:
                     raise RecordError(404, 'record_not_found')
+                if seed_use_only and (row.get('campos_legales') or {}).get('tipo') != legal_copy.SEED_USE:
+                    # Field operations withdraws a use when its sowing is corrected; any other record is the
+                    # record managers' (an adviser or an administrator, in person).
+                    raise RecordError(403, 'record_manager_required')
                 if row['estado'] == 'vigente':
                     locked = _locking_submission(cur, urn)
                     if locked:
