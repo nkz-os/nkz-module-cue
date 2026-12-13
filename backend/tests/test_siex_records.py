@@ -1059,3 +1059,16 @@ class TestSeedUseCorrectionRoutes:
                                                                    'motivo': 'm', 'usuario': 'u-7'}, headers=headers)
         assert r.status_code == 200
         assert reg.call_args.kwargs == {'revive': revive}
+
+
+    def test_an_internal_correction_names_the_user(self, client, monkeypatch):
+        monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
+        with patch('app.siex_records.register') as reg:
+            r = client.post('/api/modules/cue/tratamientos', json={'operation_id': OP, 'reemplazar': True,
+                                                                   'motivo': 'm'}, headers=INTERNAL)
+        assert r.status_code == 400 and r.get_json() == {'error': 'usuario_required'}
+        reg.assert_not_called()
+        # Negative control: a first registration by field operations needs no user (as before).
+        with patch('app.siex_records.register', return_value=(201, {'id': 'x'})) as reg:
+            r = client.post('/api/modules/cue/tratamientos', json={'operation_id': OP}, headers=INTERNAL)
+        assert r.status_code == 201
