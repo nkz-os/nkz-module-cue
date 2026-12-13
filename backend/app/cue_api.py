@@ -1131,11 +1131,16 @@ def create_tratamiento():
     body = request.get_json(silent=True) or {}
     # Field operations names the user it acts for; a user's own call is theirs, whatever it says.
     internal = g.user_id == 'internal-service'
+    if not internal and not _is_record_manager():
+        # Field operations registers for whoever completed the operation (it checks they did); a user registers
+        # or replaces a record directly only as an adviser or administrator of the tenant (PND-732).
+        return jsonify({'error': 'record_manager_required'}), 403
     user = body.get('usuario') if internal else g.user_id
     if internal and body.get('reemplazar') is True and 'motivo' in body and not (isinstance(user, str) and user.strip()):
         # A correction made for a person names them in the history (who replaced or put back the record).
         return jsonify({'error': 'usuario_required'}), 400
-    # Putting back a withdrawn use (the correction of its sowing): field operations or a record manager.
+    # Putting back a withdrawn use (the correction of its sowing): field operations or a record manager. Stated
+    # here too, so loosening who may register never lets anyone else revive a record.
     revive = internal or _is_record_manager()
     return _record_response(functools.partial(siex_records.register, revive=revive), get_current_tenant(),
                             'AgriPhytosanitary', body, user)
@@ -1297,7 +1302,10 @@ def list_fertilizaciones():
 @cue_bp.route('/fertilizaciones', methods=['POST'])
 @require_auth
 def create_fertilizacion():
-    """Register the AgriFertilize record of a completed fertilization operation."""
+    """Register the AgriFertilize record of a completed fertilization operation (field operations, or an adviser
+    or administrator of the tenant: PND-732)."""
+    if g.user_id != 'internal-service' and not _is_record_manager():
+        return jsonify({'error': 'record_manager_required'}), 403
     return _record_response(siex_records.register, get_current_tenant(), 'AgriFertilize',
                             request.get_json(silent=True) or {})
 

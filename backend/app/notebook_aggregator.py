@@ -257,9 +257,11 @@ def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict], inc
 
 
 def _mark_registration(tenant_id: str, rows: List[dict], entity_type: str, bloque: str,
-                       incidencias: List[Dict[str, Any]]) -> None:
+                       incidencias: List[Dict[str, Any]], states: Optional[Dict[str, str]] = None) -> None:
     """Add `registro_siex` to each row; flag operations that were never recorded."""
-    states = _fetch_record_states(tenant_id, entity_type, [r['operation_id'] for r in rows if r.get('operation_id')])
+    if states is None:
+        states = _fetch_record_states(tenant_id, entity_type,
+                                      [r['operation_id'] for r in rows if r.get('operation_id')])
     pending = 0
     for row in rows:
         state = states.get(row.get('operation_id'))
@@ -273,6 +275,38 @@ def _mark_registration(tenant_id: str, rows: List[dict], entity_type: str, bloqu
             'codigo': 'PENDIENTE_REGISTRAR',
             'mensaje': f"{pending} operaciones sin registrar en el CUE: no figuran en el registro.",
         })
+
+
+# The notebook is read by an inspector: the grades as the screens show them. A free text stays as it is.
+EFFICACY_TEXT = {'good': 'Buena', 'fair': 'Regular', 'poor': 'Mala'}
+
+
+def adviser_text(adviser: Optional[dict]) -> str:
+    """The adviser a record names, as printed: name, NIF and ROPO card (what the record holds of them)."""
+    if not isinstance(adviser, dict):
+        return ''
+    parts = [adviser.get('nombre') or '']
+    if adviser.get('nif'):
+        parts.append(f"NIF {adviser['nif']}")
+    if adviser.get('numero_carne_ropo'):
+        parts.append(f"ROPO {adviser['numero_carne_ropo']}")
+    return ' · '.join(p for p in parts if p)
+
+
+def _mark_treatments(tenant_id: str, rows: List[dict], incidencias: List[Dict[str, Any]]) -> None:
+    """Registration state of each treatment and, from its CURRENT record, the efficacy, the observations and the
+    adviser: they are completed in the register after the operation (PND-738). Without a current record the
+    operation's own values stand."""
+    copies = _fetch_record_copies(tenant_id, [r['operation_id'] for r in rows if r.get('operation_id')])
+    _mark_registration(tenant_id, rows, 'AgriPhytosanitary', 'tratamientos_fitosanitarios', incidencias,
+                       states={urn: c.get('estado') for urn, c in copies.items()})
+    for row in rows:
+        record = copies.get(row.get('operation_id')) or {}
+        legal = (record.get('campos_legales') or {}) if record.get('estado') == 'vigente' else {}
+        efficacy = legal.get('eficacia') or row.get('eficacia') or ''
+        row['eficacia'] = EFFICACY_TEXT.get(efficacy, efficacy)
+        row['observaciones'] = legal.get('observaciones') or row.get('notas') or ''
+        row['asesor'] = adviser_text(legal.get('asesor')) or row.get('asesor_gip') or ''
 
 
 def _fetch_legal_masters(tenant_id: str) -> tuple[list[dict], list[dict]]:
@@ -348,7 +382,8 @@ def build_campaign_notebook(
             'cultivo': _unwrap(p.get('cropType')) or _unwrap(p.get('hasCrop')) or '',
             'superficie_ha': round(area, 4),
             'riego': _unwrap(p.get('irrigation')) or _unwrap(p.get('irrigationSystem')) or '',
-            'sigpac': _unwrap(p.get('sigpacReference')) or _unwrap(p.get('category')) or '',
+            # `category` is the kind of land (arable, vineyard…), never a SIGPAC reference: none is better than a false one.
+            'sigpac': _unwrap(p.get('sigpacReference')) or '',
         }
         parcel_map[pid] = row
         parcel_rows.append(row)
@@ -533,7 +568,7 @@ def build_campaign_notebook(
         incidencias.append({'severidad': 'warning', 'bloque': 'fertilizacion', **warn})
 
     # Only current SIEX records are submitted: show which operations are not registered.
-    _mark_registration(tenant_id, tratamientos, 'AgriPhytosanitary', 'tratamientos_fitosanitarios', incidencias)
+    _mark_treatments(tenant_id, tratamientos, incidencias)
     _mark_registration(tenant_id, fertilizaciones, 'AgriFertilize', 'fertilizacion', incidencias)
     _attach_seed_uses(tenant_id, siembras_labores, seed_uses, incidencias)
 
