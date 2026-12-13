@@ -316,6 +316,12 @@ def _linked_crop_text(entity: dict, crops: Dict[str, dict]) -> str:
     return _crop_entity_text(crops.get(relationship(entity, 'hasAgriCrop', 'refAgriCrop') or ''))
 
 
+def _sigpac_text(parcel: dict) -> str:
+    """The parcel's SIGPAC references (PND-770), read as the legal copy reads them; empty when it has none."""
+    from .legal_copy import parcel_enclosures  # legal_copy imports this module
+    return ', '.join(e['referencia'] for e in parcel_enclosures(None, parcel))
+
+
 def _mark_treatments(tenant_id: str, rows: List[dict], incidencias: List[Dict[str, Any]]) -> None:
     """Registration state of each treatment and, from its CURRENT record, the efficacy, the observations and the
     adviser: they are completed in the register after the operation (PND-738). Without a current record the
@@ -412,7 +418,8 @@ def build_campaign_notebook(
             'superficie_ha': round(area, 4),
             'riego': _unwrap(p.get('irrigation')) or _unwrap(p.get('irrigationSystem')) or '',
             # `category` is the kind of land (arable, vineyard…), never a SIGPAC reference: none is better than a false one.
-            'sigpac': _unwrap(p.get('sigpacReference')) or '',
+            # The references as the legal copy reads them: declared ones first, else those computed from the geometry.
+            'sigpac': _sigpac_text(p),
         }
         parcel_map[pid] = row
         parcel_rows.append(row)
