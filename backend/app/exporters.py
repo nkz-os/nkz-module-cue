@@ -25,6 +25,21 @@ def _html_table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
     return f'<table><thead><tr>{th}</tr></thead><tbody>{"".join(body_rows)}</tbody></table>'
 
 
+# Operation types and sowing methods as field operations stores them, printed in Spanish; an unknown value prints
+# as stored (PND-770).
+OPERATION_TEXT = {'sowing': 'Siembra', 'tillage': 'Labor', 'harvesting': 'Cosecha', 'haymaking': 'Henificado',
+                  'baling': 'Empacado'}
+SOWING_METHOD_TEXT = {'direct': 'Siembra directa', 'conventional': 'Siembra tradicional'}
+
+
+def operation_text(value: Any) -> str:
+    return OPERATION_TEXT.get(value, '' if value is None else str(value))
+
+
+def sowing_method_text(value: Any) -> str:
+    return SOWING_METHOD_TEXT.get(value, '' if value is None else str(value))
+
+
 def seed_text(row: Dict[str, Any]) -> str:
     """The treated seed of a sowing: its lot and kilograms, then each product used, "product (number)".
     Empty for anything that is not a sowing or a sowing without treated seed."""
@@ -92,12 +107,12 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
         for r in notebook.get('riegos', [])
     ]
     labor_rows = [
-        [l.get('fecha'), l.get('parcela_nombre'), l.get('tipo'), l.get('detalle'),
-         l.get('dosis_siembra') or l.get('profundidad_cm') or '', l.get('metodo_siembra'), seed_text(l)]
+        [l.get('fecha'), l.get('parcela_nombre'), operation_text(l.get('tipo')), l.get('detalle'),
+         l.get('dosis_siembra') or l.get('profundidad_cm') or '', sowing_method_text(l.get('metodo_siembra')), seed_text(l)]
         for l in notebook.get('siembras_y_labores', [])
     ]
     cos_rows = [
-        [c.get('fecha'), c.get('parcela_nombre'), c.get('tipo'), c.get('cultivo'),
+        [c.get('fecha'), c.get('parcela_nombre'), operation_text(c.get('tipo')), c.get('cultivo'),
          c.get('cantidad_kg'), c.get('destino_lote')]
         for c in notebook.get('cosechas', [])
     ]
@@ -263,11 +278,11 @@ def export_notebook_xlsx(notebook: Dict[str, Any]) -> bytes:
         ]),
         ('Labores_Cosechas', ['Fecha', 'Parcela', 'Tipo', 'Detalle_Cultivo', 'Cantidad_Dosis', 'Metodo_Destino',
                               'Semilla_Tratada'], [
-            [l.get('fecha'), l.get('parcela_nombre'), l.get('tipo'), l.get('detalle'),
-             l.get('dosis_siembra') or l.get('profundidad_cm'), l.get('metodo_siembra'), seed_text(l)]
+            [l.get('fecha'), l.get('parcela_nombre'), operation_text(l.get('tipo')), l.get('detalle'),
+             l.get('dosis_siembra') or l.get('profundidad_cm'), sowing_method_text(l.get('metodo_siembra')), seed_text(l)]
             for l in notebook.get('siembras_y_labores', [])
         ] + [
-            [c.get('fecha'), c.get('parcela_nombre'), c.get('tipo'), c.get('cultivo'),
+            [c.get('fecha'), c.get('parcela_nombre'), operation_text(c.get('tipo')), c.get('cultivo'),
              c.get('cantidad_kg'), c.get('destino_lote'), '']
             for c in notebook.get('cosechas', [])
         ]),

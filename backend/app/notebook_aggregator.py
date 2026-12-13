@@ -293,6 +293,35 @@ def adviser_text(adviser: Optional[dict]) -> str:
     return ' · '.join(p for p in parts if p)
 
 
+def crop_text(name: Optional[str], eppo: Optional[str], variety: Optional[str]) -> str:
+    """The crop as the notebook prints it: «name (EPPO)», the name or the code alone, then « · variety»."""
+    head = f'{name} ({eppo})' if name and eppo else (name or eppo or '')
+    return ' · '.join(part for part in (head, variety) if part)
+
+
+def _crop_entity_text(crop: Optional[dict]) -> str:
+    """An AgriCrop as the legal copy reads it (PND-768): the EPPO code from ``relatedSource`` or ``species``, its
+    name, else a species that is not a code, and its variety. Empty without a crop."""
+    from .legal_copy import _attr, _text, crop_code  # legal_copy imports this module
+    if not crop:
+        return ''
+    eppo, _source = crop_code(crop)
+    name = _text(_attr(crop, 'name')) or (None if eppo else _text(_attr(crop, 'species')))
+    return crop_text(name, eppo, _text(_attr(crop, 'variety')))
+
+
+def _linked_crop_text(entity: dict, crops: Dict[str, dict]) -> str:
+    """The crop an entity links (``hasAgriCrop``, legacy ``refAgriCrop``); empty without a link or a crop."""
+    from .legal_copy import relationship  # legal_copy imports this module
+    return _crop_entity_text(crops.get(relationship(entity, 'hasAgriCrop', 'refAgriCrop') or ''))
+
+
+def _sigpac_text(parcel: dict) -> str:
+    """The parcel's SIGPAC references (PND-770), read as the legal copy reads them; empty when it has none."""
+    from .legal_copy import parcel_enclosures  # legal_copy imports this module
+    return ', '.join(e['referencia'] for e in parcel_enclosures(None, parcel))
+
+
 def _mark_treatments(tenant_id: str, rows: List[dict], incidencias: List[Dict[str, Any]]) -> None:
     """Registration state of each treatment and, from its CURRENT record, the efficacy, the observations and the
     adviser: they are completed in the register after the operation (PND-738). Without a current record the
@@ -307,6 +336,9 @@ def _mark_treatments(tenant_id: str, rows: List[dict], incidencias: List[Dict[st
         row['eficacia'] = EFFICACY_TEXT.get(efficacy, efficacy)
         row['observaciones'] = legal.get('observaciones') or row.get('notas') or ''
         row['asesor'] = adviser_text(legal.get('asesor')) or row.get('asesor_gip') or ''
+        # The crop the record fixed when it was registered is the register's crop.
+        if legal.get('cultivo_nombre') or legal.get('cultivo_eppo'):
+            row['cultivo'] = crop_text(legal.get('cultivo_nombre'), legal.get('cultivo_eppo'), legal.get('cultivo_variedad'))
 
 
 def _fetch_legal_masters(tenant_id: str) -> tuple[list[dict], list[dict]]:
@@ -366,7 +398,10 @@ def build_campaign_notebook(
     farms = query_all('AgriFarm', tenant_id, {'q': ACTIVE_Q})
 
     parcels = query_all('AgriParcel', tenant_id, {'q': ACTIVE_Q})
+    # The crops parcels and operations link: the annex prints the crop of each parcel and treatment (PND-768).
+    crops = {c['id']: c for c in query_all('AgriCrop', tenant_id) if isinstance(c, dict) and c.get('id')}
     parcel_map: Dict[str, dict] = {}
+    legacy_crop: Dict[str, str] = {}
     parcel_rows: List[dict] = []
     total_area_ha = 0.0
 
@@ -379,13 +414,18 @@ def build_campaign_notebook(
         row = {
             'id': pid,
             'nombre': _unwrap(p.get('name')) or pid.split(':')[-1],
-            'cultivo': _unwrap(p.get('cropType')) or _unwrap(p.get('hasCrop')) or '',
+            # The parcel's current cycle; a legacy free-text crop only without one.
+            'cultivo': _linked_crop_text(p, crops) or _unwrap(p.get('cropType')) or _unwrap(p.get('hasCrop')) or '',
             'superficie_ha': round(area, 4),
             'riego': _unwrap(p.get('irrigation')) or _unwrap(p.get('irrigationSystem')) or '',
             # `category` is the kind of land (arable, vineyard…), never a SIGPAC reference: none is better than a false one.
-            'sigpac': _unwrap(p.get('sigpacReference')) or '',
+            # The references as the legal copy reads them: declared ones first, else those computed from the geometry.
+            'sigpac': _sigpac_text(p),
         }
         parcel_map[pid] = row
+        # An operation without its own crop falls back to the legacy free text only: the parcel's link is its
+        # CURRENT cycle, which is not the crop of an operation in a past campaign.
+        legacy_crop[pid] = _unwrap(p.get('cropType')) or _unwrap(p.get('hasCrop')) or ''
         parcel_rows.append(row)
 
     # 2. Legal masters (ROMA + ROPO)
@@ -452,7 +492,7 @@ def build_campaign_notebook(
                 'fecha': day,
                 'parcela_id': parcel_urn,
                 'parcela_nombre': parcel_name,
-                'cultivo': p_info.get('cultivo', ''),
+                'cultivo': _linked_crop_text(op, crops) or legacy_crop.get(parcel_urn, ''),
                 **spraying_fields(op),
             }
             # The applicator the operation names (hasOperator), printed from the master.
@@ -482,7 +522,7 @@ def build_campaign_notebook(
                 'fecha': day,
                 'parcela_id': parcel_urn,
                 'parcela_nombre': parcel_name,
-                'cultivo': p_info.get('cultivo', ''),
+                'cultivo': _linked_crop_text(op, crops) or legacy_crop.get(parcel_urn, ''),
                 **fertilization_fields(op),
             }
             fertilizaciones.append(rec)
@@ -531,7 +571,7 @@ def build_campaign_notebook(
                 'tipo': op_type,
                 'parcela_id': parcel_urn,
                 'parcela_nombre': parcel_name,
-                'cultivo': _unwrap(op.get('cropType')) or p_info.get('cultivo', ''),
+                'cultivo': _linked_crop_text(op, crops) or _unwrap(op.get('cropType')) or legacy_crop.get(parcel_urn, ''),
                 'cantidad_kg': _float_or_none(op.get('harvestedWeight')),
                 'pacas': _float_or_none(op.get('baleCount')),
                 'destino_lote': _unwrap(op.get('harvestBatch')) or _unwrap(op.get('destination')) or '',
