@@ -70,7 +70,7 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
         [t.get('fecha'), t.get('parcela_nombre'), t.get('cultivo'), t.get('producto'),
          t.get('numero_registro'), f"{t.get('dosis') or ''} {t.get('unidad_dosis') or ''}".strip(),
          t.get('plaga_objeto'), t.get('superficie_tratada_ha'), t.get('volumen_caldo_l_ha'),
-         t.get('equipo_roma'), t.get('aplicador_ropo')]
+         t.get('equipo_roma'), t.get('aplicador_ropo'), t.get('eficacia'), t.get('observaciones'), t.get('asesor')]
         for t in notebook.get('tratamientos_fitosanitarios', [])
     ]
     ft_rows = [
@@ -149,7 +149,7 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
   {_html_table(['Nombre', 'NIF', 'Nº Carné ROPO', 'Nivel', 'Caducidad'], ap_rows)}
 
   <h2>3. Tratamientos Fitosanitarios</h2>
-  {_html_table(['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Nº Reg.', 'Dosis', 'Plaga', 'Sup. (ha)', 'Caldo (L/ha)', 'ROMA', 'ROPO'], tr_rows)}
+  {_html_table(['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Nº Reg.', 'Dosis', 'Plaga', 'Sup. (ha)', 'Caldo (L/ha)', 'ROMA', 'ROPO', 'Eficacia', 'Observaciones', 'Asesor'], tr_rows)}
 
   <h2>4. Fertilización (RD 1051/2022) y Plan de Abonado (FaST)</h2>
   {_html_table(['Fecha', 'Parcela', 'Fertilizante', 'Tipo', 'Dosis (kg/ha)', 'N/P₂O₅/K₂O (%)', 'N (kg/ha)', 'P₂O₅ (kg/ha)', 'K₂O (kg/ha)', 'Incorporación', 'Origen REGA'], ft_rows)}
@@ -242,11 +242,11 @@ def export_notebook_xlsx(notebook: Dict[str, Any]) -> bytes:
             ['Personal ROPO', a.get('nombre'), a.get('numero_carne_ropo'), a.get('nivel_capacitacion'), a.get('fecha_caducidad')]
             for a in notebook.get('personal_ropo', [])
         ]),
-        ('Fitosanitarios', ['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Num_Registro', 'Dosis', 'Unidad', 'Plaga', 'Sup_Tratada_ha', 'Caldo_L_ha', 'ROMA', 'ROPO', 'Asesor_GIP', 'Lote'], [
+        ('Fitosanitarios', ['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Num_Registro', 'Dosis', 'Unidad', 'Plaga', 'Sup_Tratada_ha', 'Caldo_L_ha', 'ROMA', 'ROPO', 'Asesor', 'Lote', 'Eficacia', 'Observaciones'], [
             [t.get('fecha'), t.get('parcela_nombre'), t.get('cultivo'), t.get('producto'),
              t.get('numero_registro'), t.get('dosis'), t.get('unidad_dosis'), t.get('plaga_objeto'),
              t.get('superficie_tratada_ha'), t.get('volumen_caldo_l_ha'), t.get('equipo_roma'),
-             t.get('aplicador_ropo'), t.get('asesor_gip'), t.get('lote')]
+             t.get('aplicador_ropo'), t.get('asesor'), t.get('lote'), t.get('eficacia'), t.get('observaciones')]
             for t in notebook.get('tratamientos_fitosanitarios', [])
         ]),
         ('Fertilizacion', ['Fecha', 'Parcela', 'Producto', 'Organico', 'Dosis_kg_ha', 'N_pct', 'P2O5_pct', 'K2O_pct', 'N_kg_ha', 'P2O5_kg_ha', 'K2O_kg_ha', 'Incorporacion', 'Origen_REGA'], [

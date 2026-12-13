@@ -108,6 +108,11 @@ def _phyto_registered(tenant, entity_type, urns):
     return {u: 'vigente' for u in urns} if entity_type == 'AgriPhytosanitary' else {}
 
 
+def _phyto_copies(tenant, urns):
+    """Treatments read their record's copy (state + legal fields): every one current, nothing completed in CUE."""
+    return {u: {'estado': 'vigente', 'campos_legales': {}} for u in urns}
+
+
 class TestCampaignNotebookAggregator:
     def test_aggregates_all_sources_and_flags_zvn_and_expired_iteaf(self):
         farms, parcels, ops = _sample_orion_data()
@@ -137,6 +142,7 @@ class TestCampaignNotebookAggregator:
         with patch('app.orion_client.query_entities', side_effect=_fake_query), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=(equipos, aplicadores)), \
              patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
+             patch('app.notebook_aggregator._fetch_record_copies', side_effect=_phyto_copies), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=fast_plan):
             nb = build_campaign_notebook('acme', 2026, vulnerable_zone=True)
 
@@ -187,6 +193,7 @@ class TestCampaignNotebookAggregator:
         with patch('app.orion_client.query_entities', side_effect=_fake_query), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], aplicadores)), \
              patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
+             patch('app.notebook_aggregator._fetch_record_copies', side_effect=_phyto_copies), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
             nb = build_campaign_notebook('acme', 2026)
         t = nb['tratamientos_fitosanitarios'][0]
@@ -198,6 +205,7 @@ class TestCampaignNotebookAggregator:
         with patch('app.orion_client.query_entities', side_effect=_fake_query), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], aplicadores)), \
              patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
+             patch('app.notebook_aggregator._fetch_record_copies', side_effect=_phyto_copies), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
             t = build_campaign_notebook('acme', 2026)['tratamientos_fitosanitarios'][0]
         assert t['aplicador_ropo'] == '' and t['aplicador_nombre'] == ''
@@ -218,6 +226,7 @@ class TestCampaignNotebookAggregator:
         with patch('app.orion_client.query_entities', side_effect=lambda t, *a: (200, {'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': ops}.get(t, []))), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
              patch('app.notebook_aggregator._fetch_record_states', return_value={}), \
+             patch('app.notebook_aggregator._fetch_record_copies', return_value={}), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
             nb = build_campaign_notebook('acme', 2026, vulnerable_zone=False)
 
