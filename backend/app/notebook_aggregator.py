@@ -23,6 +23,7 @@ from psycopg2.extras import RealDictCursor
 import requests
 
 from .applicator_ref import applicator_id
+from .farm_routes import HolderStoreError, load_holders
 from .common.db import get_postgres_url
 from .orion_client import ACTIVE_Q, SourceReadError, query_all
 from .rules.engine import validate_fertilizacion_campanya
@@ -340,6 +341,32 @@ def _sigpac_text(parcel: dict) -> str:
     return ', '.join(e['referencia'] for e in parcel_enclosures(None, parcel))
 
 
+def _address_text(address: Any) -> str:
+    """«street, postcode town (province)» from an SDM address object; a plain string as it is."""
+    address = _unwrap(address)
+    if not isinstance(address, dict):
+        return str(address or '')
+    town = ' '.join(p for p in (address.get('postalCode'), address.get('addressLocality')) if p)
+    text = ', '.join(p for p in (address.get('streetAddress'), town) if p)
+    region = address.get('addressRegion')
+    return f'{text} ({region})' if text and region else (text or region or '')
+
+
+def _farm_row(farm: dict, holder: dict) -> Dict[str, Any]:
+    """Block 1 (RD 1311/2012 annex III part I.A.1): the farm's name, address and registry code; its holder."""
+    represented = ' '.join(p for p in (holder.get('representante_nombre'), holder.get('representante_nif')) if p)
+    return {
+        'id': farm.get('id', ''),
+        'nombre': _unwrap(farm.get('name')) or '',
+        'regepa': _unwrap(farm.get('regepa')) or '',
+        'direccion': _address_text(farm.get('address')),
+        'titular': ' '.join(p for p in (holder.get('nombre_o_razon_social'), holder.get('apellidos')) if p),
+        'nif_titular': holder.get('nif') or '',
+        'representante': represented,
+        'cif_entidad_habilitada': _unwrap(farm.get('cifEntidadHabilitada')) or '',
+    }
+
+
 def _mark_treatments(tenant_id: str, rows: List[dict], incidencias: List[Dict[str, Any]]) -> None:
     """Registration state of each treatment and, from its CURRENT record, the efficacy, the observations and the
     adviser: they are completed in the register after the operation (PND-738). Without a current record the
@@ -414,6 +441,11 @@ def build_campaign_notebook(
     # A failed read raises OrionReadError: a legal notebook is never built from a
     # partial view of the farm.
     farms = query_all('AgriFarm', tenant_id, {'q': ACTIVE_Q})
+    # The holder of each farm (PND-773): CUE's holder table, never an entity id. Unreadable = no notebook.
+    try:
+        holders = load_holders(tenant_id, [f.get('id') for f in farms if isinstance(f, dict)]) if farms else {}
+    except HolderStoreError:
+        raise SourceReadError('CUE holder table unavailable') from None
 
     parcels = query_all('AgriParcel', tenant_id, {'q': ACTIVE_Q})
     # The crops parcels and operations link: the annex prints the crop of each parcel and treatment (PND-768).
@@ -639,17 +671,7 @@ def build_campaign_notebook(
         'generado_en': datetime.utcnow().isoformat(timespec='seconds') + 'Z',
         'tenant_id': tenant_id,
         'zona_vulnerable_nitratos': vulnerable_zone,
-        'explotaciones': [
-            {
-                'id': f.get('id', ''),
-                'nombre': _unwrap(f.get('name')) or '',
-                'regepa': _unwrap(f.get('regepa')) or '',
-                'nif_titular': str(_unwrap(f.get('ownedBy')) or '').split(':')[-1],
-                'cif_entidad_habilitada': _unwrap(f.get('cifEntidadHabilitada')) or '',
-                'direccion': _unwrap(f.get('address')) or '',
-            }
-            for f in farms if isinstance(f, dict)
-        ],
+        'explotaciones': [_farm_row(f, holders.get(f.get('id')) or {}) for f in farms if isinstance(f, dict)],
         'resumen': {
             'total_parcelas': len(parcel_rows),
             'superficie_total_ha': round(total_area_ha, 4),

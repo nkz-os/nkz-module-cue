@@ -40,6 +40,11 @@ def sowing_method_text(value: Any) -> str:
     return SOWING_METHOD_TEXT.get(value, '' if value is None else str(value))
 
 
+# Block 1: the farm and its holder (RD 1311/2012 annex III part I.A.1).
+FARM_HEADERS = ['Explotación', 'Dirección', 'Código REA / REGEPA', 'Titular', 'NIF Titular', 'Representante',
+                'CIF Entidad Habilitada']
+
+
 # The state of a use's record in the register, as the notebook prints it.
 RECORD_STATE_TEXT = {'vigente': 'Registrado', 'pendiente': 'Sin registrar'}
 
@@ -78,7 +83,8 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
     res = notebook.get('resumen', {})
     exps = notebook.get('explotaciones', [])
     exp_rows = [
-        [e.get('nombre'), e.get('nif_titular'), e.get('regepa'), e.get('cif_entidad_habilitada')]
+        [e.get('nombre'), e.get('direccion'), e.get('regepa'), e.get('titular'), e.get('nif_titular'),
+         e.get('representante'), e.get('cif_entidad_habilitada')]
         for e in exps
     ]
     parcel_rows = [
@@ -169,7 +175,7 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
   </div>
 
   <h2>1. Identificación de la Explotación y Parcelas</h2>
-  {_html_table(['Explotación', 'NIF Titular', 'REGEPA', 'CIF Entidad Habilitada'], exp_rows)}
+  {_html_table(FARM_HEADERS, exp_rows)}
   {_html_table(['Parcela', 'Referencia SIGPAC', 'Cultivo', 'Superficie (ha)', 'Sistema Riego'], parcel_rows)}
 
   <h2>2. Equipos de Aplicación (ROMA / ITEAF) y Personal / Asesores (ROPO)</h2>
@@ -308,6 +314,11 @@ def export_notebook_xlsx(notebook: Dict[str, Any]) -> bytes:
             [i.get('severidad'), i.get('bloque'), i.get('codigo') or i.get('rule', ''), i.get('mensaje') or i.get('message', '')]
             for i in notebook.get('incidencias', [])
         ]),
+        ('Explotacion', FARM_HEADERS, [
+            [e.get('nombre'), e.get('direccion'), e.get('regepa'), e.get('titular'), e.get('nif_titular'),
+             e.get('representante'), e.get('cif_entidad_habilitada')]
+            for e in notebook.get('explotaciones', [])
+        ]),  # block 1; last so the earlier sheets keep their positions
     ]
 
     buf = io.BytesIO()

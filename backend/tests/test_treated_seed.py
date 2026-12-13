@@ -454,6 +454,7 @@ class TestSubmissionRoutes:
                 patch('app.siex_records.without_seed_uses', return_value=([spraying], [use['id']])), \
                 patch('app.siex_records.require_submittable') as gate, \
                 patch('app.cue_api.serialize_explotacion_to_xml', return_value='<x/>') as ser, \
+                patch('app.cue_api._holder_nif', return_value=''), \
                 patch('app.cue_api.validate_against_xsd', return_value=(False, 'stop')):
             r = getattr(client, method)(path, headers=user_headers(monkeypatch, T), json={} if method == 'post' else None)
         return r, current, gate, ser, spraying, use

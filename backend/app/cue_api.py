@@ -27,6 +27,7 @@ from .orion_client import (
     ACTIVE_Q, OrionReadError, SourceReadError, query_all,
 )
 from .orion_sync import process_notification
+from .farm_routes import HolderStoreError, load_holders
 from . import catalogo, siex_records
 from .serializers.siex_serializer import (
     serialize_explotacion_to_xml,
@@ -246,31 +247,6 @@ def _get_iuws_endpoint(codigo_provincia):
 # AgriFarm routes
 # ===========================================================================
 
-@cue_bp.route('/explotaciones', methods=['GET'])
-@require_auth
-def list_explotaciones():
-    """List AgriFarm entities for current tenant with optional filters."""
-    tenant = get_current_tenant()
-    incluir_inactivos = request.args.get('incluir_inactivos', 'false').lower() == 'true'
-    q_parts = [_tenant_filter()]
-    if not incluir_inactivos:
-        q_parts.append(ACTIVE_Q)
-
-    municipio = request.args.get('municipio')
-    if municipio:
-        q_parts.append(f'address.addressLocality=="{municipio}"')
-
-    nombre = request.args.get('nombre')
-    if nombre:
-        q_parts.append(f'name~="{nombre}"')
-
-    q = ';'.join(q_parts)
-    status, data = query_entities('AgriFarm', tenant, {'q': q})
-    if status != 200:
-        return jsonify({'error': data}), status
-    return jsonify(data)
-
-
 # ===========================================================================
 # IUWS endpoint routing (infrastructure configuration)
 # ===========================================================================
@@ -305,154 +281,6 @@ def get_endpoint_autonomico(codigo_provincia):
     if result:
         return jsonify(result), 200
     return jsonify({'error': f'No hay endpoint configurado para la provincia {codigo_provincia}'}), 404
-
-
-@cue_bp.route('/explotaciones', methods=['POST'])
-@require_auth
-def create_explotacion():
-    """Create AgriFarm entity in Orion-LD."""
-    tenant = get_current_tenant()
-    body = request.get_json(silent=True)
-    if not body:
-        return jsonify({'error': 'El cuerpo de la solicitud es obligatorio'}), 400
-
-    farm_id = _generate_id()
-    attributes = {
-        'name': _property(body.get('nombre', '')),
-        'description': _property(body.get('descripcion', '')),
-        'contactPoint': _property(body.get('contacto', '')),
-        'address': _property(body.get('direccion', '')),
-        'version': _property(1),
-        'isActive': _property(True),
-    }
-
-    if body.get('regepa'):
-        attributes['regepa'] = _property(body['regepa'])
-    if body.get('cif_entidad_habilitada'):
-        attributes['cifEntidadHabilitada'] = _property(body['cif_entidad_habilitada'])
-
-    attributes['tenantId'] = _property(tenant)
-
-    municipio = body.get('municipio', '')
-    provincia = body.get('provincia', '')
-    if municipio or provincia:
-        attributes['address'] = _property({
-            'addressLocality': municipio,
-            'addressRegion': provincia,
-        })
-
-    coordenadas = body.get('coordenadas')
-    if coordenadas and len(coordenadas) == 2:
-        attributes['location'] = _geo_property({
-            'type': 'Point',
-            'coordinates': [coordenadas[0], coordenadas[1]],
-        })
-
-    nif = body.get('nif')
-    if nif:
-        attributes['ownedBy'] = _relationship(
-            _entity_uri('Person', tenant, nif)
-        )
-
-    status, resp = create_entity('AgriFarm', tenant, farm_id, attributes)
-    if status not in (201, 204):
-        return jsonify({'error': resp}), status
-
-    _, entity = get_entity('AgriFarm', tenant, farm_id)
-    return jsonify(entity), 201
-
-
-@cue_bp.route('/explotaciones/<farm_id>', methods=['GET'])
-@require_auth
-def get_explotacion(farm_id):
-    """Get single AgriFarm."""
-    tenant = get_current_tenant()
-    status, data = get_entity('AgriFarm', tenant, farm_id)
-    if status != 200:
-        return jsonify({'error': data}), status
-    return jsonify(data)
-
-
-@cue_bp.route('/explotaciones/<farm_id>', methods=['PUT'])
-@require_auth
-def update_explotacion(farm_id):
-    """Update AgriFarm fields."""
-    tenant = get_current_tenant()
-    body = request.get_json(silent=True)
-    if not body:
-        return jsonify({'error': 'El cuerpo de la solicitud es obligatorio'}), 400
-
-    attributes = {}
-
-    if 'nombre' in body:
-        attributes['name'] = _property(body['nombre'])
-    if 'descripcion' in body:
-        attributes['description'] = _property(body['descripcion'])
-    if 'contacto' in body:
-        attributes['contactPoint'] = _property(body['contacto'])
-
-    if 'regepa' in body:
-        attributes['regepa'] = _property(body['regepa'])
-    if 'cif_entidad_habilitada' in body:
-        attributes['cifEntidadHabilitada'] = _property(body['cif_entidad_habilitada'])
-
-    municipio = body.get('municipio')
-    provincia = body.get('provincia')
-    if municipio is not None or provincia is not None:
-        addr_obj = {}
-        if municipio is not None:
-            addr_obj['addressLocality'] = municipio
-        if provincia is not None:
-            addr_obj['addressRegion'] = provincia
-        attributes['address'] = _property(addr_obj)
-
-    coordenadas = body.get('coordenadas')
-    if coordenadas and len(coordenadas) == 2:
-        attributes['location'] = _geo_property({
-            'type': 'Point',
-            'coordinates': [coordenadas[0], coordenadas[1]],
-        })
-
-    if 'nif' in body:
-        nif = body['nif']
-        if nif:
-            attributes['ownedBy'] = _relationship(
-                _entity_uri('Person', tenant, nif)
-            )
-        else:
-            attributes['ownedBy'] = _relationship('')
-
-    if not attributes:
-        return jsonify({'error': 'No hay campos para actualizar'}), 400
-
-    status, resp = update_entity('AgriFarm', tenant, farm_id, attributes)
-    if status not in (200, 204):
-        return jsonify({'error': resp}), status
-
-    _, entity = get_entity('AgriFarm', tenant, farm_id)
-    return jsonify(entity)
-
-
-@cue_bp.route('/explotaciones/<farm_id>', methods=['DELETE'])
-@require_auth
-def delete_explotacion(farm_id):
-    """Soft-delete AgriFarm (isActive=false)."""
-    tenant = get_current_tenant()
-    status, resp = delete_entity('AgriFarm', tenant, farm_id)
-    if status not in (200, 204):
-        return jsonify({'error': resp}), status
-    return jsonify({'status': 'deleted', 'id': farm_id})
-
-
-@cue_bp.route('/explotaciones/<farm_id>/restore', methods=['POST'])
-@require_auth
-def restore_explotacion(farm_id):
-    """Restore a soft-deleted AgriFarm (set isActive=true)."""
-    tenant = get_current_tenant()
-    status, result = update_entity('AgriFarm', tenant, farm_id, {'isActive': _property(True)})
-    if status == 204:
-        return jsonify({'status': 'restored', 'id': farm_id}), 200
-    return jsonify(result), status
 
 
 # ===========================================================================
@@ -1692,11 +1520,16 @@ def serialize_explotacion(farm_id):
         siex_records.require_submittable(tenant, treatments)
 
         # 6. Generate XML
+        try:
+            nif_titular = _holder_nif(tenant, farm, farm_uri)
+        except HolderStoreError:
+            return jsonify({'error': 'holder_store_unavailable'}), 503
         xml_str = serialize_explotacion_to_xml(
             farm, parcelas, enclosures, treatments, fertilizations,
             payload_type=payload_type,
             original_trace_id=trace_id,
             motivo_anulacion=motivo,
+            nif_titular=nif_titular,
         )
 
         # 7. Validate if requested
@@ -1729,6 +1562,12 @@ def serialize_explotacion(farm_id):
 # =========================================================================
 # IUWS SUBMISSION ROUTES
 # =========================================================================
+
+def _holder_nif(tenant: str, farm: dict, farm_uri: str) -> str:
+    """The holder's NIF for the SIEX header (PND-773); HolderStoreError when the holder table cannot be read."""
+    urn = farm.get('id') or farm_uri
+    return (load_holders(tenant, [urn]).get(urn) or {}).get('nif') or ''
+
 
 def _iuws_submission_enabled() -> bool:
     return os.getenv('CUE_IUWS_SUBMIT_ENABLED', 'false').lower() in ('1', 'true', 'yes', 'on')
@@ -1813,11 +1652,16 @@ def submit_to_iuws(farm_id):
                     extra={'tenant': tenant, 'farm': farm_id, 'n': len(seed_uses)})
 
     # 4. Serialize
+    try:
+        nif_titular = _holder_nif(tenant, farm, farm_uri)
+    except HolderStoreError:
+        return jsonify({'error': 'holder_store_unavailable'}), 503
     xml_str = serialize_explotacion_to_xml(
         farm, parcelas, enclosures, treatments, fertilizations,
         payload_type=payload_type,
         original_trace_id=data.get('trace_id'),
         motivo_anulacion=data.get('motivo'),
+        nif_titular=nif_titular,
     )
 
     # 5. Validate
@@ -2193,8 +2037,10 @@ def _orion_read_failed(exc):
 
 from .gestor_routes import gestor_bp
 from .maestros_routes import maestros_bp
+from .farm_routes import farm_bp
 app.register_blueprint(gestor_bp)
 app.register_blueprint(maestros_bp)
+app.register_blueprint(farm_bp)
 
 app.register_blueprint(cue_bp)
 
