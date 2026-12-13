@@ -131,10 +131,18 @@ def _valid_tenant_id(tenant_id) -> bool:
     return isinstance(tenant_id, str) and bool(_TENANT_ID_RE.fullmatch(tenant_id))
 
 
+# Writes on one record: the withdrawal of a use of treated seed when its sowing is corrected (the route
+# refuses any other record and needs the user acted for).
+_INTERNAL_WRITE_PATTERNS = (
+    re.compile(r'^/api/modules/cue/tratamientos/[^/]+/baja$'),
+)
+
+
 def _internal_route_allowed() -> bool:
     if request.method == 'GET':
         return any(p.fullmatch(request.path) for p in _INTERNAL_READ_PATTERNS)
-    return request.method == 'POST' and request.path in _INTERNAL_WRITE_PATHS
+    return request.method == 'POST' and (request.path in _INTERNAL_WRITE_PATHS
+                                          or any(p.fullmatch(request.path) for p in _INTERNAL_WRITE_PATTERNS))
 
 
 def _set_identity(payload, tenant_id, user_id, username, email, roles):

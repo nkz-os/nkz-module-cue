@@ -5,6 +5,7 @@
 # Phase 1 backend-only. Orion-LD source of truth, PostGIS spatial cache.
 # Flask + psycopg2 + Orion-LD client wrappers.
 
+import functools
 import os
 import base64
 import logging
@@ -1129,8 +1130,12 @@ def create_tratamiento():
     """Register the AgriPhytosanitary record of a completed spraying operation."""
     body = request.get_json(silent=True) or {}
     # Field operations names the user it acts for; a user's own call is theirs, whatever it says.
-    user = body.get('usuario') if g.user_id == 'internal-service' else g.user_id
-    return _record_response(siex_records.register, get_current_tenant(), 'AgriPhytosanitary', body, user)
+    internal = g.user_id == 'internal-service'
+    user = body.get('usuario') if internal else g.user_id
+    # Putting back a withdrawn use (the correction of its sowing): field operations or a record manager.
+    revive = internal or _is_record_manager()
+    return _record_response(functools.partial(siex_records.register, revive=revive), get_current_tenant(),
+                            'AgriPhytosanitary', body, user)
 
 
 @cue_bp.route('/tratamientos/valoracion', methods=['POST'])
@@ -1160,7 +1165,18 @@ def get_tratamiento(tratamiento_id):
 @cue_bp.route('/tratamientos/<tratamiento_id>', methods=['DELETE'])
 @require_auth
 def delete_tratamiento(tratamiento_id):
-    """Withdraw a record (history kept in PostgreSQL, entity removed from the broker)."""
+    """Withdraw a record (history kept in PostgreSQL, entity removed from the broker).
+
+    Field operations (internal secret, ``POST .../baja`` only) may withdraw a use of treated seed when the user it
+    names (``usuario``, compulsory) corrects its sowing; never any other record."""
+    if g.user_id == 'internal-service':
+        body = request.get_json(silent=True)
+        body = body if isinstance(body, dict) else {}
+        user = body.get('usuario')
+        if not isinstance(user, str) or not user.strip():
+            return jsonify({'error': 'usuario_required'}), 400
+        return _record_response(functools.partial(siex_records.withdraw, seed_use_only=True), get_current_tenant(),
+                                'AgriPhytosanitary', tratamiento_id, body.get('motivo'), user.strip())
     return _move_record(siex_records.withdraw, 'AgriPhytosanitary', tratamiento_id)
 
 
