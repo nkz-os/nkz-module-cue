@@ -401,6 +401,7 @@ def build_campaign_notebook(
     # The crops parcels and operations link: the annex prints the crop of each parcel and treatment (PND-768).
     crops = {c['id']: c for c in query_all('AgriCrop', tenant_id) if isinstance(c, dict) and c.get('id')}
     parcel_map: Dict[str, dict] = {}
+    legacy_crop: Dict[str, str] = {}
     parcel_rows: List[dict] = []
     total_area_ha = 0.0
 
@@ -422,6 +423,9 @@ def build_campaign_notebook(
             'sigpac': _sigpac_text(p),
         }
         parcel_map[pid] = row
+        # An operation without its own crop falls back to the legacy free text only: the parcel's link is its
+        # CURRENT cycle, which is not the crop of an operation in a past campaign.
+        legacy_crop[pid] = _unwrap(p.get('cropType')) or _unwrap(p.get('hasCrop')) or ''
         parcel_rows.append(row)
 
     # 2. Legal masters (ROMA + ROPO)
@@ -488,7 +492,7 @@ def build_campaign_notebook(
                 'fecha': day,
                 'parcela_id': parcel_urn,
                 'parcela_nombre': parcel_name,
-                'cultivo': _linked_crop_text(op, crops) or p_info.get('cultivo', ''),
+                'cultivo': _linked_crop_text(op, crops) or legacy_crop.get(parcel_urn, ''),
                 **spraying_fields(op),
             }
             # The applicator the operation names (hasOperator), printed from the master.
@@ -518,7 +522,7 @@ def build_campaign_notebook(
                 'fecha': day,
                 'parcela_id': parcel_urn,
                 'parcela_nombre': parcel_name,
-                'cultivo': _linked_crop_text(op, crops) or p_info.get('cultivo', ''),
+                'cultivo': _linked_crop_text(op, crops) or legacy_crop.get(parcel_urn, ''),
                 **fertilization_fields(op),
             }
             fertilizaciones.append(rec)
@@ -567,7 +571,7 @@ def build_campaign_notebook(
                 'tipo': op_type,
                 'parcela_id': parcel_urn,
                 'parcela_nombre': parcel_name,
-                'cultivo': _unwrap(op.get('cropType')) or p_info.get('cultivo', ''),
+                'cultivo': _linked_crop_text(op, crops) or _unwrap(op.get('cropType')) or legacy_crop.get(parcel_urn, ''),
                 'cantidad_kg': _float_or_none(op.get('harvestedWeight')),
                 'pacas': _float_or_none(op.get('baleCount')),
                 'destino_lote': _unwrap(op.get('harvestBatch')) or _unwrap(op.get('destination')) or '',
