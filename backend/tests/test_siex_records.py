@@ -187,14 +187,14 @@ class TestRoutes:
     def test_user_route_calls_register_with_caller_tenant(self, client, monkeypatch):
         with patch('app.siex_records.register', return_value=(201, {'id': 'x'})) as reg:
             r = client.post('/api/modules/cue/fertilizaciones', json={'operation_id': OP},
-                            headers=user_headers(monkeypatch, tenant='acme'))
+                            headers=user_headers(monkeypatch, tenant='acme', roles=['TechnicalConsultant']))
         assert r.status_code == 201
         assert reg.call_args[0][:2] == ('acme', 'AgriFertilize')
 
     def test_record_error_maps_to_status_and_code(self, client, monkeypatch):
         with patch('app.siex_records.register', side_effect=sr.RecordError(410, 'record_withdrawn', estado='anulado')):
             r = client.post('/api/modules/cue/tratamientos', json={'operation_id': OP},
-                            headers=user_headers(monkeypatch, tenant='acme'))
+                            headers=user_headers(monkeypatch, tenant='acme', roles=['TechnicalConsultant']))
         assert r.status_code == 410
         assert r.get_json() == {'error': 'record_withdrawn', 'estado': 'anulado'}
 
@@ -229,7 +229,7 @@ class TestRoutes:
         import psycopg2
         with patch('app.siex_records._conn', side_effect=psycopg2.OperationalError('down')):
             r = client.post('/api/modules/cue/tratamientos', json={'operation_id': OP},
-                            headers=user_headers(monkeypatch, tenant='acme'))
+                            headers=user_headers(monkeypatch, tenant='acme', roles=['TechnicalConsultant']))
         assert r.status_code == 503
         assert r.get_json() == {'error': 'ledger_unavailable'}
 
@@ -885,7 +885,7 @@ class TestCorrection:
     def test_who_corrects_is_the_caller_unless_field_operations_names_them(self, client, monkeypatch):
         url, body = '/api/modules/cue/tratamientos', {'operation_id': OP, 'usuario': 'somebody-else'}
         with patch('app.siex_records.register', return_value=(200, {})) as reg:
-            client.post(url, json=body, headers=user_headers(monkeypatch, tenant='acme'))
+            client.post(url, json=body, headers=user_headers(monkeypatch, tenant='acme', roles=['TechnicalConsultant']))
             assert reg.call_args[0][3] == 'user-1'
             monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
             client.post(url, json=body, headers={'X-Internal-Service-Secret': 's3cr3t', 'X-Tenant-ID': 'acme'})
@@ -1050,13 +1050,16 @@ class TestSeedUseCorrectionRoutes:
         wd.assert_not_called()
 
     @pytest.mark.parametrize('roles,internal,revive', [
-        (None, True, True), (['TenantAdmin'], False, True), (['Farmer'], False, False)])
+        (None, True, True), (['TenantAdmin'], False, True), (['Farmer'], False, None)])
     def test_who_may_revive_a_withdrawn_use(self, client, monkeypatch, roles, internal, revive):
         monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
         headers = INTERNAL if internal else user_headers(monkeypatch, tenant='acme', roles=roles)
         with patch('app.siex_records.register', return_value=(200, {'id': 'x'})) as reg:
             r = client.post('/api/modules/cue/tratamientos', json={'operation_id': OP, 'reemplazar': True,
                                                                    'motivo': 'm', 'usuario': 'u-7'}, headers=headers)
+        if revive is None:  # a farmer does not register at all in cue (PND-732), let alone revive
+            assert r.status_code == 403 and not reg.called
+            return
         assert r.status_code == 200
         assert reg.call_args.kwargs == {'revive': revive}
 
