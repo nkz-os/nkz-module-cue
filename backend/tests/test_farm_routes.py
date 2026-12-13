@@ -189,3 +189,44 @@ def test_a_tenant_the_broker_does_not_know_yet_has_no_farm_and_can_create_one(cl
     # Any other 404 or failure is not an empty list.
     with patch.object(fr, 'query_entities', return_value=(404, {'type': 'x/ResourceNotFound'})):
         assert client.post(URL, json=BODY, headers=h).status_code == 503
+
+
+# --- review of 13-12: the SIEX routes carry the holder's NIF -------------------------------------
+
+SIEX = [('get', '/api/modules/cue/serialize/f1'), ('post', '/api/modules/cue/submit/f1'), ('get', '/api/modules/cue/rea/f1')]
+
+
+@pytest.mark.parametrize('method,path', SIEX)
+@pytest.mark.parametrize('roles', [['Farmer'], ['GestorCUE'], []])
+def test_the_siex_routes_that_carry_the_nif_are_for_farm_managers_only(client, monkeypatch, method, path, roles):
+    import app.cue_api as api
+    with patch.object(api, 'get_entity', side_effect=AssertionError('nothing is read')), \
+         patch.object(api, '_holder_nif', side_effect=AssertionError('the holder is not read')):
+        r = getattr(client, method)(path, json={}, headers=user_headers(monkeypatch, 'acme', roles=roles))
+    assert r.status_code == 403 and r.get_json() == {'error': 'farm_manager_required'}
+
+
+def test_the_rea_download_takes_the_nif_from_the_holder_not_from_owned_by(client, monkeypatch):
+    import app.cue_api as api
+    farm = {'id': FARM, 'regepa': {'type': 'Property', 'value': '31-00001'},
+            'ownedBy': {'type': 'Relationship', 'object': 'urn:ngsi-ld:Person:acme:99999999R'}}
+    with patch.object(api, 'get_entity', return_value=(200, farm)), \
+         patch.object(api, 'resolve_iuws_url', return_value='https://iuws.invalid'), \
+         patch.object(api, '_holder_nif', return_value='12345678Z'), \
+         patch.object(api, 'download_rea', return_value=(200, {'ok': True})) as rea:
+        r = client.get('/api/modules/cue/rea/f1', headers=user_headers(monkeypatch, 'acme', roles=['TenantAdmin']))
+    assert r.status_code == 200 and rea.call_args[0][1] == '12345678Z'
+    with patch.object(api, 'get_entity', return_value=(200, farm)), \
+         patch.object(api, 'resolve_iuws_url', return_value='https://iuws.invalid'), \
+         patch.object(api, '_holder_nif', return_value=''):
+        r = client.get('/api/modules/cue/rea/f1', headers=user_headers(monkeypatch, 'acme', roles=['TenantAdmin']))
+    assert r.status_code == 400 and r.get_json() == {'error': 'titular_sin_nif'}
+
+
+def test_a_nul_character_is_a_field_error_not_a_500(client, monkeypatch, broker):
+    body = dict(BODY, titular=dict(HOLDER, domicilio='Calle\x001'))
+    with patch.object(fr, '_conn', side_effect=AssertionError('nothing is written')):
+        r = client.post(URL, json=body, headers=user_headers(monkeypatch, 'acme', roles=['TenantAdmin']))
+    assert r.status_code == 422 and r.get_json() == {'error': 'domicilio_invalido'}
+    r = client.post(URL, json=dict(BODY, nombre='Fin\x00ca'), headers=user_headers(monkeypatch, 'acme', roles=['TenantAdmin']))
+    assert r.status_code == 422 and r.get_json() == {'error': 'nombre_invalido'}

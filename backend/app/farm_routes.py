@@ -111,6 +111,8 @@ def _farm_attributes(body: dict, creating: bool) -> Dict[str, Any]:
             text = str(body.get(key) or '').strip()
             if len(text) > _MAX_TEXT:
                 raise ValueError(f'{key}_demasiado_largo')
+            if '\x00' in text:
+                raise ValueError(f'{key}_invalido')
             attrs[term] = _property(text)
     if creating and not str(body.get('nombre') or '').strip():
         raise ValueError('nombre_obligatorio')
@@ -120,6 +122,8 @@ def _farm_attributes(body: dict, creating: bool) -> Dict[str, Any]:
             text = str(body.get(key) or '').strip()
             if len(text) > _MAX_TEXT:
                 raise ValueError(f'{key}_demasiado_largo')
+            if '\x00' in text:
+                raise ValueError(f'{key}_invalido')
             if text:
                 address[term] = text
         attrs['address'] = _property(address)

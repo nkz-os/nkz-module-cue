@@ -360,7 +360,7 @@ class TestNotebookReadIntegrity:
         assert r.status_code == 503
 
     def test_serialize_503_when_orion_fails(self, client, monkeypatch):
-        headers = user_headers(monkeypatch, 'acme')
+        headers = user_headers(monkeypatch, 'acme', roles=['TenantAdmin'])
         with patch('app.cue_api.get_entity', return_value=(200, {'id': 'urn:ngsi-ld:AgriFarm:acme:f1'})), \
                 patch('app.orion_client.query_entities', return_value=(500, {'title': 'boom'})):
             r = client.get('/api/modules/cue/serialize/f1', headers=headers)

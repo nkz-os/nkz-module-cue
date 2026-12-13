@@ -456,7 +456,7 @@ class TestSubmissionRoutes:
                 patch('app.cue_api.serialize_explotacion_to_xml', return_value='<x/>') as ser, \
                 patch('app.cue_api._holder_nif', return_value=''), \
                 patch('app.cue_api.validate_against_xsd', return_value=(False, 'stop')):
-            r = getattr(client, method)(path, headers=user_headers(monkeypatch, T), json={} if method == 'post' else None)
+            r = getattr(client, method)(path, headers=user_headers(monkeypatch, T, roles=['TenantAdmin']), json={} if method == 'post' else None)
         return r, current, gate, ser, spraying, use
 
     def test_serialize(self, client, monkeypatch):

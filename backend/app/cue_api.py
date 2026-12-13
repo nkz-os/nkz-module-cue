@@ -27,7 +27,7 @@ from .orion_client import (
     ACTIVE_Q, OrionReadError, SourceReadError, query_all,
 )
 from .orion_sync import process_notification
-from .farm_routes import HolderStoreError, load_holders
+from .farm_routes import HolderStoreError, can_manage_farm, load_holders
 from . import catalogo, siex_records
 from .serializers.siex_serializer import (
     serialize_explotacion_to_xml,
@@ -1449,8 +1449,19 @@ def _fetch_enclosures_for_parcelas(tenant: str, parcelas: list) -> list:
                 enclosures.append(tagged)
     return enclosures
 
+def _farm_manager_only(view):
+    """The SIEX routes carry the holder's NIF (PND-773): only those who may read the holder reach them."""
+    @functools.wraps(view)
+    def wrapper(*args, **kwargs):
+        if not can_manage_farm():
+            return jsonify({'error': 'farm_manager_required'}), 403
+        return view(*args, **kwargs)
+    return wrapper
+
+
 @cue_bp.route('/serialize/<farm_id>', methods=['GET'])
 @require_auth
+@_farm_manager_only
 def serialize_explotacion(farm_id):
     """
     Serialize an entire explotacion (farm + parcels + enclosures + treatments
@@ -1555,8 +1566,9 @@ def serialize_explotacion(farm_id):
     except siex_records.RecordError as e:
         return jsonify(e.body()), e.status
     except Exception as e:
-        logger.error(f"Serialization error for farm {farm_id}: {e}", exc_info=True)
-        return jsonify({'error': f'Error de serialización: {str(e)}'}), 500
+        # Only the exception type: its text may quote a value of the XML, holder NIF included.
+        logger.error("Serialization error for farm %s: %s", farm_id, type(e).__name__)
+        return jsonify({'error': 'serialization_failed'}), 500
 
 
 # =========================================================================
@@ -1583,6 +1595,7 @@ def _transition_or_log(submission_id, new_state, metadata=None):
 
 @cue_bp.route('/submit/<farm_id>', methods=['POST'])
 @require_auth
+@_farm_manager_only
 def submit_to_iuws(farm_id):
     """
     Submit a complete explotacion to the IUWS endpoint.
@@ -1670,16 +1683,14 @@ def submit_to_iuws(farm_id):
         return jsonify({
             'error': 'El XML no supera la validación XSD',
             'xsd_error': err,
-            'xml': xml_str[:1000],
         }), 422
 
     # 6. Extract NIF and CIF
-    nif_urn = _get_ngsi_value(farm.get('ownedBy', ''))
-    nif = str(nif_urn).split(':')[-1] if nif_urn else ''
+    nif = nif_titular
     cif = _get_ngsi_value(farm.get('cifEntidadHabilitada', ''))
 
     if not nif:
-        return jsonify({'error': 'La explotación no tiene NIF del titular (ownedBy)'}), 400
+        return jsonify({'error': 'titular_sin_nif'}), 400
 
     # 7. Read the ephemeral PKCS#12 cert (Vía B) BEFORE recording anything: an
     # invalid certificate must not leave a submission row behind.
@@ -1787,6 +1798,7 @@ def check_submission(id_ticket):
 
 @cue_bp.route('/rea/<farm_id>', methods=['GET'])
 @require_auth
+@_farm_manager_only
 def download_rea_endpoint(farm_id):
     """
     Download REA data for a farm from the IUWS endpoint.
@@ -1809,12 +1821,14 @@ def download_rea_endpoint(farm_id):
     if not iuws_url:
         return jsonify({'error': f'No hay endpoint IUWS para provincia {provincia}'}), 400
 
-    nif_urn = _get_ngsi_value(farm.get('ownedBy', ''))
-    nif = str(nif_urn).split(':')[-1] if nif_urn else ''
+    try:
+        nif = _holder_nif(tenant, farm, _entity_uri('AgriFarm', tenant, farm_id))
+    except HolderStoreError:
+        return jsonify({'error': 'holder_store_unavailable'}), 503
     cif = _get_ngsi_value(farm.get('cifEntidadHabilitada', ''))
 
     if not nif:
-        return jsonify({'error': 'La explotación no tiene NIF del titular'}), 400
+        return jsonify({'error': 'titular_sin_nif'}), 400
 
     status, result = download_rea(iuws_url, nif, cif)
     return jsonify(result), status

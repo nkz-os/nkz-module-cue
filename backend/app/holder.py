@@ -72,6 +72,8 @@ def clean_holder(body: Any) -> Dict[str, Any]:
         text = str(body.get(field) or '').strip()
         if len(text) > _MAX_TEXT:
             raise ValueError(f'{field}_demasiado_largo')
+        if '\x00' in text:
+            raise ValueError(f'{field}_invalido')
         holder[field] = text or None
     if not holder['nombre_o_razon_social']:
         raise ValueError('nombre_o_razon_social_obligatorio')
