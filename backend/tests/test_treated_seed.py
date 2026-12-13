@@ -150,6 +150,16 @@ class TestLegalCopy:
         copy = build(sow=sowing(batch=None, quantity={'type': 'Property', 'value': 0}), crop=None)
         assert copy['faltan'] == ['lote', 'cantidad_semilla_kg', 'cultivo']
 
+    def test_a_crop_cycle_named_only_by_its_eppo_species_has_its_crop(self):
+        # A field-ops crop cycle carries the EPPO code in species, without relatedSource or name.
+        cycle = {'id': CROP, 'type': 'AgriCrop', 'species': {'type': 'Property', 'value': 'TRZDU'}}
+        copy = build(crop=cycle)
+        assert (copy['cultivo_eppo'], copy['cultivo_fuente'], copy['faltan']) == ('TRZDU', 'species', [])
+
+    def test_a_species_that_is_not_a_code_is_still_a_missing_crop(self):
+        cycle = {'id': CROP, 'type': 'AgriCrop', 'species': {'type': 'Property', 'value': 'trigo duro'}}
+        assert build(crop=cycle)['faltan'] == ['cultivo']
+
     @pytest.mark.parametrize('kg', ['lots', True, float('nan')])
     def test_kilograms_that_are_not_a_number_are_missing(self, kg):
         assert build(sow=sowing(quantity={'type': 'Property', 'value': kg}))['cantidad_semilla_kg'] is None
