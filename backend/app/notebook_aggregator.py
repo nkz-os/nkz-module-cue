@@ -348,7 +348,8 @@ def build_campaign_notebook(
             'cultivo': _unwrap(p.get('cropType')) or _unwrap(p.get('hasCrop')) or '',
             'superficie_ha': round(area, 4),
             'riego': _unwrap(p.get('irrigation')) or _unwrap(p.get('irrigationSystem')) or '',
-            'sigpac': _unwrap(p.get('sigpacReference')) or _unwrap(p.get('category')) or '',
+            # `category` is the kind of land (arable, vineyard…), never a SIGPAC reference: none is better than a false one.
+            'sigpac': _unwrap(p.get('sigpacReference')) or '',
         }
         parcel_map[pid] = row
         parcel_rows.append(row)
