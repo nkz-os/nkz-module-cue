@@ -259,6 +259,21 @@ def missing(copy: dict) -> List[str]:
     return out
 
 
+def crop_code(crop: Optional[dict]) -> tuple:
+    """The EPPO code of a crop and where it came from: its ``relatedSource``, else its ``species`` when that
+    is a code (field-ops stores the EPPO code there). ``(None, None)`` without a crop or a code."""
+    if not crop:
+        return None, None
+    eppo = eppo_of(crop)
+    if eppo:
+        return eppo, 'relatedSource'
+    species = _text(_attr(crop, 'species'))
+    # Case-sensitive: field-ops stores the EPPO code in upper case; a lower-case name is not a code.
+    if species and _EPPO_CODE.match(species):
+        return species, 'species'
+    return None, None
+
+
 def build(
     op: dict,
     *,
@@ -281,13 +296,7 @@ def build(
     f = spraying_fields(op)
     zone = parcel_zone(parcel)
     day, hour = day_and_hour(op, zone)
-    eppo = eppo_of(crop) if crop else None
-    species = _text(_attr(crop, 'species')) if crop else None
-    # Case-sensitive: field-ops stores the EPPO code in upper case; a lower-case name is not a code.
-    if not eppo and species and _EPPO_CODE.match(species):
-        eppo, crop_source = species, 'species'
-    else:
-        crop_source = 'relatedSource' if eppo else None
+    eppo, crop_source = crop_code(crop)
     parcel_id = (parcel or {}).get('id') or relationship(op, 'hasAgriParcel', 'refAgriParcel')
     candidates = parcel_enclosures(enclosures, parcel)
     kept = confirmed_enclosures(previous or {}, parcel_id)
@@ -424,7 +433,7 @@ def build_seed_use(
     """
     zone = parcel_zone(parcel)
     day, hour = day_and_hour(op, zone)
-    eppo = eppo_of(crop) if crop else None
+    eppo, crop_source = crop_code(crop)
     parcel_id = (parcel or {}).get('id') or relationship(op, 'hasAgriParcel', 'refAgriParcel')
     candidates = parcel_enclosures(enclosures, parcel)
     kept = confirmed_enclosures(previous or {}, parcel_id)
@@ -451,7 +460,7 @@ def build_seed_use(
         'cultivo_eppo': eppo,
         'cultivo_nombre': _text(_attr(crop, 'name')) if crop else None,
         'cultivo_variedad': _text(_attr(crop, 'variety')) if crop else None,
-        'cultivo_fuente': 'relatedSource' if eppo else None,
+        'cultivo_fuente': crop_source,
     }
     copy['faltan'] = missing(copy)
     return copy
