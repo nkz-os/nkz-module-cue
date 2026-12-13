@@ -23,6 +23,7 @@ from psycopg2.extras import RealDictCursor
 import requests
 
 from .applicator_ref import applicator_id
+from .farm_routes import HolderStoreError, load_holders
 from .common.db import get_postgres_url
 from .orion_client import ACTIVE_Q, SourceReadError, query_all
 from .rules.engine import validate_fertilizacion_campanya
@@ -216,8 +217,11 @@ def _fetch_record_copies(tenant_id: str, operation_urns: List[str]) -> Dict[str,
             conn.close()
 
 
-def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict], incidencias: List[Dict[str, Any]]) -> None:
-    """Put each use of treated seed under its sowing, as its legal copy fixed it (never as a loose spraying)."""
+def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict],
+                      incidencias: List[Dict[str, Any]]) -> List[dict]:
+    """Put each use of treated seed under its sowing, as its legal copy fixed it (never as a loose spraying), and
+    return the uses as rows of their own (Orden APA/204/2023 annex II §II.3): a withdrawn record is not one; a
+    use without a record is printed pending, with the operation's day and the sowing's lot and kilograms."""
     from .legal_copy import relationship  # legal_copy imports this module
     for row in sowings:
         if row['tipo'] == 'sowing':
@@ -225,6 +229,7 @@ def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict], inc
     by_sowing = {row['operation_id']: row for row in sowings if row['tipo'] == 'sowing'}
     copies = _fetch_record_copies(tenant_id, [u.get('id') for u in uses if u.get('id')])
     pending = orphan = 0
+    rows: List[dict] = []
     for use in sorted(uses, key=lambda u: u.get('id') or ''):
         record = copies.get(use.get('id')) or {}
         legal = record.get('campos_legales') or {}
@@ -240,6 +245,19 @@ def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict], inc
             'registro_siex': record.get('estado') or 'pendiente',
         }
         sowing = by_sowing.get(relationship(use, 'hasSowingOperation'))
+        if item['registro_siex'] != 'anulado':
+            sown = sowing or {}
+            rows.append({
+                'operation_id': item['operation_id'],
+                'fecha': legal.get('dia') or _op_date(use),
+                'parcela_nombre': legal.get('parcela_nombre') or sown.get('parcela_nombre') or '',
+                'cultivo': crop_text(legal.get('cultivo_nombre'), legal.get('cultivo_eppo'), legal.get('cultivo_variedad')),
+                'producto': item['producto'],
+                'numero_registro': item['numero_registro'],
+                'lote': item['lote'] if record else sown.get('lote_semilla'),
+                'cantidad_kg': item['cantidad_kg'] if record else sown.get('cantidad_semilla_kg'),
+                'registro_siex': item['registro_siex'],
+            })
         if sowing is None:
             orphan += 1
             continue
@@ -254,6 +272,7 @@ def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict], inc
             'severidad': 'warning', 'bloque': 'siembras_y_labores', 'codigo': 'USO_SEMILLA_SIN_SIEMBRA',
             'mensaje': f"{orphan} usos de semilla tratada cuya siembra no está en la campaña.",
         })
+    return rows
 
 
 def _mark_registration(tenant_id: str, rows: List[dict], entity_type: str, bloque: str,
@@ -320,6 +339,32 @@ def _sigpac_text(parcel: dict) -> str:
     """The parcel's SIGPAC references (PND-770), read as the legal copy reads them; empty when it has none."""
     from .legal_copy import parcel_enclosures  # legal_copy imports this module
     return ', '.join(e['referencia'] for e in parcel_enclosures(None, parcel))
+
+
+def _address_text(address: Any) -> str:
+    """«street, postcode town (province)» from an SDM address object; a plain string as it is."""
+    address = _unwrap(address)
+    if not isinstance(address, dict):
+        return str(address or '')
+    town = ' '.join(p for p in (address.get('postalCode'), address.get('addressLocality')) if p)
+    text = ', '.join(p for p in (address.get('streetAddress'), town) if p)
+    region = address.get('addressRegion')
+    return f'{text} ({region})' if text and region else (text or region or '')
+
+
+def _farm_row(farm: dict, holder: dict) -> Dict[str, Any]:
+    """Block 1 (RD 1311/2012 annex III part I.A.1): the farm's name, address and registry code; its holder."""
+    represented = ' '.join(p for p in (holder.get('representante_nombre'), holder.get('representante_nif')) if p)
+    return {
+        'id': farm.get('id', ''),
+        'nombre': _unwrap(farm.get('name')) or '',
+        'regepa': _unwrap(farm.get('regepa')) or '',
+        'direccion': _address_text(farm.get('address')),
+        'titular': ' '.join(p for p in (holder.get('nombre_o_razon_social'), holder.get('apellidos')) if p),
+        'nif_titular': holder.get('nif') or '',
+        'representante': represented,
+        'cif_entidad_habilitada': _unwrap(farm.get('cifEntidadHabilitada')) or '',
+    }
 
 
 def _mark_treatments(tenant_id: str, rows: List[dict], incidencias: List[Dict[str, Any]]) -> None:
@@ -396,6 +441,11 @@ def build_campaign_notebook(
     # A failed read raises OrionReadError: a legal notebook is never built from a
     # partial view of the farm.
     farms = query_all('AgriFarm', tenant_id, {'q': ACTIVE_Q})
+    # The holder of each farm (PND-773): CUE's holder table, never an entity id. Unreadable = no notebook.
+    try:
+        holders = load_holders(tenant_id, [f.get('id') for f in farms if isinstance(f, dict)]) if farms else {}
+    except HolderStoreError:
+        raise SourceReadError('CUE holder table unavailable') from None
 
     parcels = query_all('AgriParcel', tenant_id, {'q': ACTIVE_Q})
     # The crops parcels and operations link: the annex prints the crop of each parcel and treatment (PND-768).
@@ -610,7 +660,7 @@ def build_campaign_notebook(
     # Only current SIEX records are submitted: show which operations are not registered.
     _mark_treatments(tenant_id, tratamientos, incidencias)
     _mark_registration(tenant_id, fertilizaciones, 'AgriFertilize', 'fertilizacion', incidencias)
-    _attach_seed_uses(tenant_id, siembras_labores, seed_uses, incidencias)
+    usos_semilla = _attach_seed_uses(tenant_id, siembras_labores, seed_uses, incidencias)
 
     # Sort all operational tables chronologically
     for lst in (tratamientos, fertilizaciones, riegos, siembras_labores, cosechas, observaciones):
@@ -621,17 +671,7 @@ def build_campaign_notebook(
         'generado_en': datetime.utcnow().isoformat(timespec='seconds') + 'Z',
         'tenant_id': tenant_id,
         'zona_vulnerable_nitratos': vulnerable_zone,
-        'explotaciones': [
-            {
-                'id': f.get('id', ''),
-                'nombre': _unwrap(f.get('name')) or '',
-                'regepa': _unwrap(f.get('regepa')) or '',
-                'nif_titular': str(_unwrap(f.get('ownedBy')) or '').split(':')[-1],
-                'cif_entidad_habilitada': _unwrap(f.get('cifEntidadHabilitada')) or '',
-                'direccion': _unwrap(f.get('address')) or '',
-            }
-            for f in farms if isinstance(f, dict)
-        ],
+        'explotaciones': [_farm_row(f, holders.get(f.get('id')) or {}) for f in farms if isinstance(f, dict)],
         'resumen': {
             'total_parcelas': len(parcel_rows),
             'superficie_total_ha': round(total_area_ha, 4),
@@ -652,6 +692,7 @@ def build_campaign_notebook(
         'planes_abonado_fast': planes_fast,
         'riegos': riegos,
         'siembras_y_labores': siembras_labores,
+        'usos_semilla_tratada': usos_semilla,
         'cosechas': cosechas,
         'observaciones': observaciones,
         'incidencias': incidencias,

@@ -16,6 +16,7 @@ def _notebook(parcels, ops, crops, copies=None):
     data = {'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': ops, 'AgriCrop': crops}
     with patch('app.orion_client.query_entities', side_effect=lambda t, *a: (200, data.get(t, []))), \
          patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
+         patch('app.notebook_aggregator.load_holders', return_value={}), \
          patch('app.notebook_aggregator._fetch_record_states', return_value={}), \
          patch('app.notebook_aggregator._fetch_record_copies',
                side_effect=lambda tenant, urns: {u: c for u, c in (copies or {}).items() if u in urns}), \
@@ -84,6 +85,7 @@ def test_a_failed_crop_read_fails_the_notebook():
         return (503, {}) if entity_type == 'AgriCrop' else (200, data.get(entity_type, []))
     with patch('app.orion_client.query_entities', side_effect=answer), \
          patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
+         patch('app.notebook_aggregator.load_holders', return_value={}), \
          patch('app.notebook_aggregator._fetch_record_states', return_value={}), \
          patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
         with pytest.raises(SourceReadError):

@@ -141,6 +141,7 @@ class TestCampaignNotebookAggregator:
 
         with patch('app.orion_client.query_entities', side_effect=_fake_query), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=(equipos, aplicadores)), \
+             patch('app.notebook_aggregator.load_holders', return_value={}), \
              patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
              patch('app.notebook_aggregator._fetch_record_copies', side_effect=_phyto_copies), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=fast_plan):
@@ -192,6 +193,7 @@ class TestCampaignNotebookAggregator:
         ]
         with patch('app.orion_client.query_entities', side_effect=_fake_query), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], aplicadores)), \
+             patch('app.notebook_aggregator.load_holders', return_value={}), \
              patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
              patch('app.notebook_aggregator._fetch_record_copies', side_effect=_phyto_copies), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
@@ -204,6 +206,7 @@ class TestCampaignNotebookAggregator:
         spray['hasOperator'] = {'type': 'Relationship', 'object': 'urn:nkz:cue:tenant-b:aplicador:2'}
         with patch('app.orion_client.query_entities', side_effect=_fake_query), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], aplicadores)), \
+             patch('app.notebook_aggregator.load_holders', return_value={}), \
              patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
              patch('app.notebook_aggregator._fetch_record_copies', side_effect=_phyto_copies), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
@@ -215,6 +218,7 @@ class TestCampaignNotebookAggregator:
         farms, parcels, ops = _sample_orion_data()
         with patch('app.orion_client.query_entities', side_effect=lambda t, *a: (200, {'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': ops}.get(t, []))), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
+             patch('app.notebook_aggregator.load_holders', return_value={}), \
              patch('app.notebook_aggregator.psycopg2.connect', side_effect=Exception('down')), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
             with pytest.raises(SourceReadError) as e:
@@ -225,6 +229,7 @@ class TestCampaignNotebookAggregator:
         farms, parcels, ops = _sample_orion_data()
         with patch('app.orion_client.query_entities', side_effect=lambda t, *a: (200, {'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': ops}.get(t, []))), \
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
+             patch('app.notebook_aggregator.load_holders', return_value={}), \
              patch('app.notebook_aggregator._fetch_record_states', return_value={}), \
              patch('app.notebook_aggregator._fetch_record_copies', return_value={}), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
@@ -326,6 +331,7 @@ class TestNotebookReadIntegrity:
 
         with patch('app.orion_client.query_entities', side_effect=fake_query), \
                 patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
+                patch('app.notebook_aggregator.load_holders', return_value={}), \
                 patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
             build_campaign_notebook('acme', 2026)
         qs = dict(calls)
@@ -354,7 +360,7 @@ class TestNotebookReadIntegrity:
         assert r.status_code == 503
 
     def test_serialize_503_when_orion_fails(self, client, monkeypatch):
-        headers = user_headers(monkeypatch, 'acme')
+        headers = user_headers(monkeypatch, 'acme', roles=['TenantAdmin'])
         with patch('app.cue_api.get_entity', return_value=(200, {'id': 'urn:ngsi-ld:AgriFarm:acme:f1'})), \
                 patch('app.orion_client.query_entities', return_value=(500, {'title': 'boom'})):
             r = client.get('/api/modules/cue/serialize/f1', headers=headers)

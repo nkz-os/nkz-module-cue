@@ -40,6 +40,24 @@ def sowing_method_text(value: Any) -> str:
     return SOWING_METHOD_TEXT.get(value, '' if value is None else str(value))
 
 
+# Block 1: the farm and its holder (RD 1311/2012 annex III part I.A.1).
+FARM_HEADERS = ['Explotación', 'Dirección', 'Código REA / REGEPA', 'Titular', 'NIF Titular', 'Representante',
+                'CIF Entidad Habilitada']
+
+
+# The state of a use's record in the register, as the notebook prints it.
+RECORD_STATE_TEXT = {'vigente': 'Registrado', 'pendiente': 'Sin registrar'}
+
+
+def _seed_use_rows(notebook: Dict[str, Any]) -> List[List[Any]]:
+    """The treated seed uses as rows (Orden APA/204/2023 annex II §II.3)."""
+    return [
+        [u.get('fecha'), u.get('parcela_nombre'), u.get('cultivo'), u.get('producto'), u.get('numero_registro'),
+         u.get('lote'), u.get('cantidad_kg'), RECORD_STATE_TEXT.get(u.get('registro_siex'), u.get('registro_siex') or '')]
+        for u in notebook.get('usos_semilla_tratada') or []
+    ]
+
+
 def seed_text(row: Dict[str, Any]) -> str:
     """The treated seed of a sowing: its lot and kilograms, then each product used, "product (number)".
     Empty for anything that is not a sowing or a sowing without treated seed."""
@@ -65,7 +83,8 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
     res = notebook.get('resumen', {})
     exps = notebook.get('explotaciones', [])
     exp_rows = [
-        [e.get('nombre'), e.get('nif_titular'), e.get('regepa'), e.get('cif_entidad_habilitada')]
+        [e.get('nombre'), e.get('direccion'), e.get('regepa'), e.get('titular'), e.get('nif_titular'),
+         e.get('representante'), e.get('cif_entidad_habilitada')]
         for e in exps
     ]
     parcel_rows = [
@@ -156,7 +175,7 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
   </div>
 
   <h2>1. Identificación de la Explotación y Parcelas</h2>
-  {_html_table(['Explotación', 'NIF Titular', 'REGEPA', 'CIF Entidad Habilitada'], exp_rows)}
+  {_html_table(FARM_HEADERS, exp_rows)}
   {_html_table(['Parcela', 'Referencia SIGPAC', 'Cultivo', 'Superficie (ha)', 'Sistema Riego'], parcel_rows)}
 
   <h2>2. Equipos de Aplicación (ROMA / ITEAF) y Personal / Asesores (ROPO)</h2>
@@ -165,6 +184,9 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
 
   <h2>3. Tratamientos Fitosanitarios</h2>
   {_html_table(['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Nº Reg.', 'Dosis', 'Plaga', 'Sup. (ha)', 'Caldo (L/ha)', 'ROMA', 'ROPO', 'Eficacia', 'Observaciones', 'Asesor'], tr_rows)}
+
+  <h3>Uso de semilla tratada</h3>
+  {_html_table(['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Nº Reg.', 'Lote', 'Semilla (kg)', 'Registro CUE'], _seed_use_rows(notebook))}
 
   <h2>4. Fertilización (RD 1051/2022) y Plan de Abonado (FaST)</h2>
   {_html_table(['Fecha', 'Parcela', 'Fertilizante', 'Tipo', 'Dosis (kg/ha)', 'N/P₂O₅/K₂O (%)', 'N (kg/ha)', 'P₂O₅ (kg/ha)', 'K₂O (kg/ha)', 'Incorporación', 'Origen REGA'], ft_rows)}
@@ -276,6 +298,8 @@ def export_notebook_xlsx(notebook: Dict[str, Any]) -> bytes:
              r.get('sistema_riego'), r.get('procedencia_agua'), r.get('origen_dato')]
             for r in notebook.get('riegos', [])
         ]),
+        ('Semilla_Tratada', ['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Num_Registro', 'Lote', 'Semilla_kg',
+                             'Registro_CUE'], _seed_use_rows(notebook)),
         ('Labores_Cosechas', ['Fecha', 'Parcela', 'Tipo', 'Detalle_Cultivo', 'Cantidad_Dosis', 'Metodo_Destino',
                               'Semilla_Tratada'], [
             [l.get('fecha'), l.get('parcela_nombre'), operation_text(l.get('tipo')), l.get('detalle'),
@@ -290,6 +314,11 @@ def export_notebook_xlsx(notebook: Dict[str, Any]) -> bytes:
             [i.get('severidad'), i.get('bloque'), i.get('codigo') or i.get('rule', ''), i.get('mensaje') or i.get('message', '')]
             for i in notebook.get('incidencias', [])
         ]),
+        ('Explotacion', FARM_HEADERS, [
+            [e.get('nombre'), e.get('direccion'), e.get('regepa'), e.get('titular'), e.get('nif_titular'),
+             e.get('representante'), e.get('cif_entidad_habilitada')]
+            for e in notebook.get('explotaciones', [])
+        ]),  # block 1; last so the earlier sheets keep their positions
     ]
 
     buf = io.BytesIO()

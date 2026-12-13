@@ -94,7 +94,7 @@ class TestHmacEnforcement:
         monkeypatch.setenv('HMAC_SECRET', 'super-secret')
         token = _make_jwt('acme')
         sig = _sign_hmac('super-secret', token, 'acme')
-        with patch('app.cue_api.query_entities', return_value=(200, [])):
+        with patch('app.farm_routes.query_entities', return_value=(200, [])):
             r = client.get(
                 '/api/modules/cue/explotaciones',
                 headers={
@@ -267,6 +267,12 @@ class TestBackendBugFixes:
         assert xml_str.count('31:230:0:0:1:2:3') == 1
         assert '<Cultivo>Trigo</Cultivo>' in xml_str
         assert '<Provincia>Navarra</Provincia>' in xml_str
+        # PND-773: the holder's NIF comes from CUE's holder table, never from the farm's ownedBy id.
+        assert '<NIFTitular/>' in xml_str or '<NIFTitular></NIFTitular>' in xml_str
+        assert '12345678Z' not in xml_str
+        with_holder = serialize_explotacion_to_xml(farm, [p1, p2], [e1], [], [], payload_type='Alta',
+                                                   nif_titular='00000000T')
+        assert '<NIFTitular>00000000T</NIFTitular>' in with_holder and validate_against_xsd(with_holder, 'Alta')[0]
 
     def test_extract_pkcs12_in_memory_without_openssl(self):
         import base64
@@ -339,7 +345,7 @@ class TestAuthBoundary:
         headers = user_headers(monkeypatch, 'acme')
         app.config['PROPAGATE_EXCEPTIONS'] = False
         try:
-            with patch('app.cue_api.query_entities', side_effect=ValueError('route bug')):
+            with patch('app.farm_routes.query_entities', side_effect=ValueError('route bug')):
                 r = client.get('/api/modules/cue/explotaciones', headers=headers)
         finally:
             app.config['PROPAGATE_EXCEPTIONS'] = None
@@ -404,7 +410,7 @@ class TestAuthBoundary:
         monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
         headers = user_headers(monkeypatch, 'acme')
         headers['X-Internal-Service-Secret'] = secret.encode('utf-8').decode('latin-1')
-        with patch('app.cue_api.query_entities', return_value=(200, [])):
+        with patch('app.farm_routes.query_entities', return_value=(200, [])):
             r = client.get('/api/modules/cue/explotaciones', headers=headers)
         assert r.status_code == 401
 
@@ -453,7 +459,7 @@ class TestSubmissionIntegrity:
     def test_submit_disabled_by_default(self, client, monkeypatch):
         from tests.auth_helpers import user_headers
         monkeypatch.delenv('CUE_IUWS_SUBMIT_ENABLED', raising=False)
-        headers = user_headers(monkeypatch, 'acme')
+        headers = user_headers(monkeypatch, 'acme', roles=['TenantAdmin'])
         with patch('app.cue_api.get_entity') as mock_get, \
                 patch('app.cue_api.create_submission') as mock_create:
             r = client.post('/api/modules/cue/submit/farm1', json={}, headers=headers)
@@ -464,15 +470,16 @@ class TestSubmissionIntegrity:
     def test_invalid_certificate_leaves_no_submission(self, client, monkeypatch):
         from tests.auth_helpers import user_headers
         monkeypatch.setenv('CUE_IUWS_SUBMIT_ENABLED', 'true')
-        headers = user_headers(monkeypatch, 'acme')
+        headers = user_headers(monkeypatch, 'acme', roles=['TenantAdmin'])
         farm = {'id': 'urn:ngsi-ld:AgriFarm:acme:farm1', 'regepa': '310000000001',
-                'ownedBy': 'urn:ngsi-ld:Person:12345678Z'}
+                }
         with patch('app.cue_api.get_entity', return_value=(200, farm)), \
                 patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
                 patch('app.cue_api.resolve_iuws_url', return_value='https://iuws.example.org'), \
                 patch('app.cue_api.query_all', return_value=[]), \
                 patch('app.cue_api._fetch_enclosures_for_parcelas', return_value=[]), \
                 patch('app.cue_api.serialize_explotacion_to_xml', return_value='<x/>'), \
+                patch('app.cue_api._holder_nif', return_value='12345678Z'), \
                 patch('app.cue_api.validate_against_xsd', return_value=(True, None)), \
                 patch('app.cue_api.create_submission') as mock_create, \
                 patch('app.cue_api.transition_state') as mock_tr, \
@@ -488,9 +495,9 @@ class TestSubmissionIntegrity:
     def test_signed_state_only_after_send_and_failure_recorded(self, client, monkeypatch):
         from tests.auth_helpers import user_headers
         monkeypatch.setenv('CUE_IUWS_SUBMIT_ENABLED', 'true')
-        headers = user_headers(monkeypatch, 'acme')
+        headers = user_headers(monkeypatch, 'acme', roles=['TenantAdmin'])
         farm = {'id': 'urn:ngsi-ld:AgriFarm:acme:farm1', 'regepa': '310000000001',
-                'ownedBy': 'urn:ngsi-ld:Person:12345678Z'}
+                }
         order = []
         with patch('app.cue_api.get_entity', return_value=(200, farm)), \
                 patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
@@ -498,6 +505,7 @@ class TestSubmissionIntegrity:
                 patch('app.cue_api.query_all', return_value=[]), \
                 patch('app.cue_api._fetch_enclosures_for_parcelas', return_value=[]), \
                 patch('app.cue_api.serialize_explotacion_to_xml', return_value='<x/>'), \
+                patch('app.cue_api._holder_nif', return_value='12345678Z'), \
                 patch('app.cue_api.validate_against_xsd', return_value=(True, None)), \
                 patch('app.cue_api.create_submission', return_value=9), \
                 patch('app.cue_api.transition_state',
@@ -551,9 +559,9 @@ class TestSubmitSendFailure:
     def test_send_exception_records_rejection_and_purges_cert(self, client, monkeypatch):
         from tests.auth_helpers import user_headers
         monkeypatch.setenv('CUE_IUWS_SUBMIT_ENABLED', 'true')
-        headers = user_headers(monkeypatch, 'acme')
+        headers = user_headers(monkeypatch, 'acme', roles=['TenantAdmin'])
         farm = {'id': 'urn:ngsi-ld:AgriFarm:acme:farm1', 'regepa': '310000000001',
-                'ownedBy': 'urn:ngsi-ld:Person:12345678Z'}
+                }
         order = []
         with patch('app.cue_api.get_entity', return_value=(200, farm)), \
                 patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
@@ -561,6 +569,7 @@ class TestSubmitSendFailure:
                 patch('app.cue_api.query_all', return_value=[]), \
                 patch('app.cue_api._fetch_enclosures_for_parcelas', return_value=[]), \
                 patch('app.cue_api.serialize_explotacion_to_xml', return_value='<x/>'), \
+                patch('app.cue_api._holder_nif', return_value='12345678Z'), \
                 patch('app.cue_api.validate_against_xsd', return_value=(True, None)), \
                 patch('app.cue_api.create_submission', return_value=9), \
                 patch('app.cue_api.transition_state',
@@ -600,7 +609,7 @@ class TestSubmitGateOnLegalVerdict:
                 patch('app.siex_records.require_submittable', side_effect=blocked) as gate, \
                 patch('app.cue_api.serialize_explotacion_to_xml', return_value='<x/>') as ser, \
                 patch('app.cue_api.create_submission', return_value=9) as create:
-            r = getattr(client, method)(path, headers=user_headers(monkeypatch, 'acme'), json={} if method == 'post' else None)
+            r = getattr(client, method)(path, headers=user_headers(monkeypatch, 'acme', roles=['TenantAdmin']), json={} if method == 'post' else None)
         return r, gate, ser, create
 
     def test_submit_refuses_before_creating_a_submission(self, client, monkeypatch):

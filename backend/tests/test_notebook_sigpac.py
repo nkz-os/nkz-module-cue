@@ -20,6 +20,7 @@ def _notebook(parcels=None, ops=None, copies=None):
             'AgriParcelOperation': ops if ops is not None else sample_ops}
     with patch('app.orion_client.query_entities', side_effect=lambda t, *a: (200, data.get(t, []))), \
          patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
+         patch('app.notebook_aggregator.load_holders', return_value={}), \
          patch('app.notebook_aggregator._fetch_record_states', return_value={}), \
          patch('app.notebook_aggregator._fetch_record_copies',
                side_effect=lambda tenant, urns: {u: c for u, c in (copies or {}).items() if u in urns}), \

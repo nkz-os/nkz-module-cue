@@ -280,5 +280,57 @@
       "notSent": "No se envía al SIEX como tratamiento",
       "pendingLabel": "Uso de semilla tratada"
     }
+  },
+  "farm": {
+    "new": "Nueva explotación",
+    "titleNew": "Nueva explotación",
+    "titleEdit": "Editar explotación",
+    "sectionFarm": "Explotación",
+    "sectionHolder": "Titular",
+    "holderHint": "Datos del titular para el cuaderno (bloque 1) y el envío al SIEX. Solo los ven quienes gestionan la explotación.",
+    "saved": "Explotación guardada",
+    "create": "Crear explotación",
+    "saveChanges": "Guardar cambios",
+    "fields": {
+      "nombre": "Nombre",
+      "descripcion": "Descripción",
+      "calle": "Dirección (calle y número)",
+      "cp": "Código postal",
+      "municipio": "Municipio",
+      "provincia": "Provincia",
+      "regepa": "Código REA / REGEPA",
+      "cif_entidad_habilitada": "CIF de la entidad habilitada",
+      "lng": "Longitud",
+      "lat": "Latitud"
+    },
+    "holder": {
+      "tipo_persona": "Tipo de titular",
+      "fisica": "Persona física",
+      "juridica": "Persona jurídica",
+      "nif": "NIF del titular",
+      "nombre_o_razon_social": "Nombre o razón social",
+      "apellidos": "Apellidos",
+      "domicilio": "Domicilio",
+      "cp": "Código postal",
+      "municipio": "Municipio",
+      "provincia": "Provincia",
+      "telefono": "Teléfono",
+      "email": "Correo electrónico",
+      "representante_nif": "NIF del representante",
+      "representante_nombre": "Nombre del representante"
+    },
+    "errors": {
+      "nif_invalido": "El NIF del titular no es válido.",
+      "representante_nif_invalido": "El NIF del representante no es válido.",
+      "nombre_obligatorio": "El nombre de la explotación es obligatorio.",
+      "nombre_o_razon_social_obligatorio": "Falta el nombre o la razón social del titular.",
+      "coordenadas_invalidas": "Las coordenadas no son válidas.",
+      "explotacion_existente": "Ya hay una explotación en esta cuenta: edítala en lugar de crear otra.",
+      "farm_manager_required": "Solo un administrador, el asesor técnico o una gestoría autorizada pueden cambiar la explotación.",
+      "holder_store_unavailable": "No se han podido guardar los datos del titular: inténtalo en un momento.",
+      "broker_unavailable": "No se ha podido leer la explotación: inténtalo en un momento.",
+      "broker_write_failed": "No se ha podido guardar la explotación: inténtalo en un momento.",
+      "generic": "No se ha podido guardar la explotación."
+    }
   }
 }

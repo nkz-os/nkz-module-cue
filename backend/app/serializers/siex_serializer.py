@@ -332,6 +332,7 @@ def serialize_explotacion_to_xml(
     payload_type: str = 'Alta',
     original_trace_id: Optional[str] = None,
     motivo_anulacion: Optional[str] = None,
+    nif_titular: Optional[str] = None,
 ) -> str:
     """Serialize a complete explotacion into a SIEX-compliant XML document.
 
@@ -379,13 +380,8 @@ def serialize_explotacion_to_xml(
     # -----------------------------------------------------------------------
     cabecera_children: List[str] = []
 
-    # NIFTitular from ownedBy Relationship
-    nif = _get_ngsi_value(farm.get('ownedBy', ''))
-    if nif:
-        nif_str = str(nif).split(':')[-1] if ':' in str(nif) else str(nif)
-        cabecera_children.append(_text('NIFTitular', nif_str))
-    else:
-        cabecera_children.append(_text('NIFTitular', ''))
+    # NIFTitular: the holder's NIF from CUE's holder table (PND-773), never from an entity id.
+    cabecera_children.append(_text('NIFTitular', nif_titular or ''))
 
     # CIFEntidadHabilitada (optional)
     cif = _get_ngsi_value(farm.get('cifEntidadHabilitada', ''))

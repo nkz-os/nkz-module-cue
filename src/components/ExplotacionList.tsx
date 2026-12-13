@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Search, Loader2, AlertCircle, Plus } from 'lucide-react';
+import { useTranslation } from '@nekazari/sdk';
 import { explotacionesApi } from '../services/cueApi';
 
 interface ExplotacionListProps {
@@ -8,6 +9,7 @@ interface ExplotacionListProps {
 }
 
 export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNew }) => {
+  const { t } = useTranslation('cue');
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -68,13 +70,16 @@ export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNe
           onChange: (e: React.ChangeEvent<HTMLInputElement>) => setSearchMunicipio(e.target.value),
         })
       ),
-      React.createElement('button', {
-        className: 'bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 flex items-center gap-1 h-[38px]',
-        onClick: onNew,
-      },
-        React.createElement(Plus, { className: 'h-4 w-4' }),
-        React.createElement('span', null, 'Nueva')
-      ),
+      // One farm per tenant (PND-773): a new one only while there is none (the API refuses a second anyway).
+      !loading && !items.some((i: any) => i.isActive !== false)
+        ? React.createElement('button', {
+            className: 'bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 flex items-center gap-1 h-[38px]',
+            onClick: onNew,
+          },
+            React.createElement(Plus, { className: 'h-4 w-4' }),
+            React.createElement('span', null, t('farm.new'))
+          )
+        : null,
       React.createElement('button', {
         onClick: () => setShowDeleted(!showDeleted),
         className: `px-3 py-1 text-xs rounded h-[38px] ${showDeleted ? 'bg-red-100 text-red-700 border border-red-300' : 'bg-gray-100 text-gray-600 border border-gray-200'}`,
@@ -112,8 +117,11 @@ export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNe
                   React.createElement('div', { className: 'text-sm text-gray-500 mt-1' },
                     [item.municipio, item.provincia].filter(Boolean).join(', ') || null
                   ),
-                  item.nif
-                    ? React.createElement('div', { className: 'text-xs text-gray-400 mt-1' }, 'NIF: ', item.nif)
+                  item.regepa
+                    ? React.createElement('div', { className: 'text-xs text-gray-400 mt-1' }, t('farm.fields.regepa'), ': ', item.regepa)
+                    : null,
+                  item.titular?.nif
+                    ? React.createElement('div', { className: 'text-xs text-gray-400 mt-1' }, t('farm.holder.nif'), ': ', item.titular.nif)
                     : null,
                   isInactive
                     ? React.createElement('button', {

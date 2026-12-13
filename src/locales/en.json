@@ -280,5 +280,57 @@
       "notSent": "Not sent to SIEX as a treatment",
       "pendingLabel": "Use of treated seed"
     }
+  },
+  "farm": {
+    "new": "New farm",
+    "titleNew": "New farm",
+    "titleEdit": "Edit farm",
+    "sectionFarm": "Farm",
+    "sectionHolder": "Holder",
+    "holderHint": "Holder details for the notebook (block 1) and the SIEX submission. Only those who manage the farm can see them.",
+    "saved": "Farm saved",
+    "create": "Create farm",
+    "saveChanges": "Save changes",
+    "fields": {
+      "nombre": "Name",
+      "descripcion": "Description",
+      "calle": "Address (street and number)",
+      "cp": "Postcode",
+      "municipio": "Municipality",
+      "provincia": "Province",
+      "regepa": "REA / REGEPA code",
+      "cif_entidad_habilitada": "Tax ID of the authorised entity",
+      "lng": "Longitude",
+      "lat": "Latitude"
+    },
+    "holder": {
+      "tipo_persona": "Holder type",
+      "fisica": "Natural person",
+      "juridica": "Legal entity",
+      "nif": "Holder's tax ID (NIF)",
+      "nombre_o_razon_social": "Name or company name",
+      "apellidos": "Surnames",
+      "domicilio": "Address",
+      "cp": "Postcode",
+      "municipio": "Municipality",
+      "provincia": "Province",
+      "telefono": "Phone",
+      "email": "Email",
+      "representante_nif": "Representative's tax ID",
+      "representante_nombre": "Representative's name"
+    },
+    "errors": {
+      "nif_invalido": "The holder's tax ID is not valid.",
+      "representante_nif_invalido": "The representative's tax ID is not valid.",
+      "nombre_obligatorio": "The farm name is required.",
+      "nombre_o_razon_social_obligatorio": "The holder's name or company name is missing.",
+      "coordenadas_invalidas": "The coordinates are not valid.",
+      "explotacion_existente": "This account already has a farm: edit it instead of creating another.",
+      "farm_manager_required": "Only an administrator, the technical adviser or an authorised agency can change the farm.",
+      "holder_store_unavailable": "The holder details could not be saved: try again in a moment.",
+      "broker_unavailable": "The farm could not be read: try again in a moment.",
+      "broker_write_failed": "The farm could not be saved: try again in a moment.",
+      "generic": "The farm could not be saved."
+    }
   }
 }
