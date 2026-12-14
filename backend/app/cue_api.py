@@ -28,7 +28,7 @@ from .orion_client import (
 )
 from .orion_sync import process_notification
 from .farm_routes import HolderStoreError, can_manage_farm, load_holders
-from . import catalogo, siex_records
+from . import catalogo, direct_records, siex_records
 from .serializers.siex_serializer import (
     serialize_explotacion_to_xml,
     validate_against_xsd,
@@ -1020,6 +1020,35 @@ def delete_tratamiento(tratamiento_id):
 @require_auth
 def restore_tratamiento(tratamiento_id):
     return _move_record(siex_records.restore, 'AgriPhytosanitary', tratamiento_id)
+
+
+def _direct_response(fn, *args):
+    """A record made in cue reads the broker (facility, farm, crop): unreadable = 503, nothing written."""
+    try:
+        return _record_response(fn, *args)
+    except SourceReadError as e:
+        logger.error('direct record: broker unreadable', extra={'entity_type': e.entity_type, 'error': str(e)})
+        return jsonify({'error': 'broker_unavailable'}), 503
+
+
+@cue_bp.route('/registros-directos', methods=['POST'])
+@require_auth
+def create_registro_directo():
+    """Record a treatment of seed or of a closed space, made in cue (no field operation; PND-747/748).
+
+    Only an adviser or an administrator of the tenant, as for registering a record directly (PND-732);
+    field operations never calls it."""
+    if not _is_record_manager():
+        return jsonify({'error': 'record_manager_required'}), 403
+    return _direct_response(direct_records.register_direct, get_current_tenant(),
+                            request.get_json(silent=True), g.user_id)
+
+
+@cue_bp.route('/registros-directos/opciones', methods=['GET'])
+@require_auth
+def registro_directo_opciones():
+    """Facilities, farms and catalogue crops of the tenant, and the units, for the form."""
+    return _direct_response(direct_records.options, get_current_tenant())
 
 
 @cue_bp.route('/tratamientos/<tratamiento_id>/campos-legales', methods=['POST'])

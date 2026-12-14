@@ -143,6 +143,7 @@ class TestCampaignNotebookAggregator:
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=(equipos, aplicadores)), \
              patch('app.notebook_aggregator.load_holders', return_value={}), \
              patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
+             patch('app.notebook_aggregator._fetch_direct_records', return_value=[]), \
              patch('app.notebook_aggregator._fetch_record_copies', side_effect=_phyto_copies), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=fast_plan):
             nb = build_campaign_notebook('acme', 2026, vulnerable_zone=True)
@@ -195,6 +196,7 @@ class TestCampaignNotebookAggregator:
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], aplicadores)), \
              patch('app.notebook_aggregator.load_holders', return_value={}), \
              patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
+             patch('app.notebook_aggregator._fetch_direct_records', return_value=[]), \
              patch('app.notebook_aggregator._fetch_record_copies', side_effect=_phyto_copies), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
             nb = build_campaign_notebook('acme', 2026)
@@ -208,6 +210,7 @@ class TestCampaignNotebookAggregator:
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], aplicadores)), \
              patch('app.notebook_aggregator.load_holders', return_value={}), \
              patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
+             patch('app.notebook_aggregator._fetch_direct_records', return_value=[]), \
              patch('app.notebook_aggregator._fetch_record_copies', side_effect=_phyto_copies), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
             t = build_campaign_notebook('acme', 2026)['tratamientos_fitosanitarios'][0]
@@ -231,6 +234,7 @@ class TestCampaignNotebookAggregator:
              patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
              patch('app.notebook_aggregator.load_holders', return_value={}), \
              patch('app.notebook_aggregator._fetch_record_states', return_value={}), \
+             patch('app.notebook_aggregator._fetch_direct_records', return_value=[]), \
              patch('app.notebook_aggregator._fetch_record_copies', return_value={}), \
              patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
             nb = build_campaign_notebook('acme', 2026, vulnerable_zone=False)
@@ -332,6 +336,7 @@ class TestNotebookReadIntegrity:
         with patch('app.orion_client.query_entities', side_effect=fake_query), \
                 patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
                 patch('app.notebook_aggregator.load_holders', return_value={}), \
+                patch('app.notebook_aggregator._fetch_direct_records', return_value=[]), \
                 patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
             build_campaign_notebook('acme', 2026)
         qs = dict(calls)

@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 import psycopg2
@@ -273,6 +274,88 @@ def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict],
             'mensaje': f"{orphan} usos de semilla tratada cuya siembra no está en la campaña.",
         })
     return rows
+
+
+# Records made in cue without a field operation (PND-747/748; Reg. (UE) 2023/564 annex rows 3 and 2). Read by
+# the legal copy's ``tipo`` (the names live in direct_records, which imports this module through siex_records).
+DIRECT_SEED = 'tratamiento_semilla'
+DIRECT_SPACE = 'espacio_cerrado'
+_FACILITY_TEXT = {'Building': 'almacén', 'AgriGreenhouse': 'invernadero'}
+
+
+def _fetch_direct_records(tenant_id: str, campaign: int) -> List[dict]:
+    """Current records of seed and closed-space treatments of a campaign (by their day), from cue's ledger."""
+    conn = cur = None
+    try:
+        conn = psycopg2.connect(get_postgres_url())
+        conn.cursor_factory = RealDictCursor
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT urn, campos_legales FROM cue_registro_siex "
+            "WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' AND estado = 'vigente' "
+            "AND campos_legales->>'tipo' = ANY(%s) AND left(campos_legales->>'dia', 4) = %s "
+            "ORDER BY campos_legales->>'dia', urn",
+            (tenant_id, [DIRECT_SEED, DIRECT_SPACE], str(campaign)),
+        )
+        return [dict(r) for r in cur.fetchall()]
+    except Exception as exc:
+        logger.error("Could not load direct records for %s: %s", tenant_id, exc)
+        err = SourceReadError(f"SIEX record ledger unavailable: {exc}")
+        err.entity_type = 'cue_registro_siex'
+        raise err from exc
+    finally:
+        if cur:
+            cur.close()
+        if conn:
+            conn.close()
+
+
+def _amount(value: Any, unit: Optional[str]) -> str:
+    if value is None:
+        return ''
+    # Exactly as recorded: never rounded nor in exponent form (5e+06 would misprint a legal quantity).
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        number = format(Decimal(str(value)).normalize(), 'f')
+    else:
+        number = str(value)
+    return f'{number} {unit}' if unit else number
+
+
+def direct_record_rows(records: List[dict]) -> tuple[List[dict], List[dict]]:
+    """The rows of the two blocks, as each legal copy fixed them."""
+    seed: List[dict] = []
+    spaces: List[dict] = []
+    for record in records:
+        legal = record.get('campos_legales') or {}
+        common = {
+            'id': record.get('urn'),
+            'fecha': legal.get('dia') or '',
+            'cultivo': crop_text(legal.get('cultivo_nombre'), legal.get('cultivo_eppo'), None),
+            'producto': legal.get('producto') or '',
+            'numero_registro': legal.get('numero_registro') or '',
+            'dosis': _amount(legal.get('dosis'), legal.get('unidad_dosis')),
+            'aplicador': adviser_text(legal.get('aplicador')),
+            'observaciones': legal.get('observaciones') or '',
+            'faltan': legal.get('faltan') or [],
+        }
+        if legal.get('tipo') == DIRECT_SEED:
+            seed.append(dict(common, explotacion=(legal.get('explotacion') or {}).get('nombre') or '',
+                             cantidad_tratada=_amount(legal.get('cantidad_tratada'), legal.get('unidad_cantidad')),
+                             lote=legal.get('lote') or ''))
+        elif legal.get('tipo') == DIRECT_SPACE:
+            facility = legal.get('instalacion') or {}
+            kind = _FACILITY_TEXT.get(facility.get('tipo'), '')
+            name = facility.get('nombre') or ''
+            dimension = (_amount(legal.get('volumen_m3'), 'm³') if legal.get('volumen_m3') is not None
+                         else _amount(legal.get('superficie_m2'), 'm²'))
+            spaces.append(dict(common, instalacion=f'{name} ({kind})' if kind else name, dimension=dimension,
+                               cultivo=common['cultivo'] or legal.get('situacion_tierra') or '',
+                               bbch=legal.get('bbch') or ''))
+    return seed, spaces
+
+
+def _direct_blocks(tenant_id: str, campaign: int) -> tuple[List[dict], List[dict]]:
+    return direct_record_rows(_fetch_direct_records(tenant_id, campaign))
 
 
 def _mark_registration(tenant_id: str, rows: List[dict], entity_type: str, bloque: str,
@@ -661,6 +744,7 @@ def build_campaign_notebook(
     _mark_treatments(tenant_id, tratamientos, incidencias)
     _mark_registration(tenant_id, fertilizaciones, 'AgriFertilize', 'fertilizacion', incidencias)
     usos_semilla = _attach_seed_uses(tenant_id, siembras_labores, seed_uses, incidencias)
+    tratamientos_semilla, tratamientos_espacios = _direct_blocks(tenant_id, campaign)
 
     # Sort all operational tables chronologically
     for lst in (tratamientos, fertilizaciones, riegos, siembras_labores, cosechas, observaciones):
@@ -693,6 +777,8 @@ def build_campaign_notebook(
         'riegos': riegos,
         'siembras_y_labores': siembras_labores,
         'usos_semilla_tratada': usos_semilla,
+        'tratamientos_semilla': tratamientos_semilla,
+        'tratamientos_espacios_cerrados': tratamientos_espacios,
         'cosechas': cosechas,
         'observaciones': observaciones,
         'incidencias': incidencias,

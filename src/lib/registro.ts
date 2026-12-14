@@ -58,13 +58,22 @@ export interface RegistroRow {
   asesor_nombre?: string | null;
   asesor_validado_el?: string | null;
   /** Treated seed (RD 1311/2012 annex III I.B.e); absent from older backends. */
-  tipo_registro?: 'tratamiento' | 'uso_semilla_tratada' | null;
+  tipo_registro?: 'tratamiento' | 'uso_semilla_tratada' | 'tratamiento_semilla' | 'espacio_cerrado' | null;
   siembra_id?: string | null;
   semilla_lote?: string | null;
   semilla_kg?: number | null;
   semilla_numero_en_catalogo?: boolean | null;
   /** On a treatment: the treated seed its crop was sown with, "product (number)". */
   semilla_tratada?: string[] | null;
+  /** Records made in cue without an operation (PND-747/748); absent from older backends. */
+  cantidad_tratada?: number | null;
+  cantidad_tratada_unidad?: string | null;
+  volumen_m3?: number | null;
+  superficie_m2?: number | null;
+  instalacion_id?: string | null;
+  instalacion_tipo?: string | null;
+  instalacion_nombre?: string | null;
+  explotacion_nombre?: string | null;
 }
 
 export const SEED_USE = 'uso_semilla_tratada';
@@ -99,7 +108,7 @@ export function efficacyKey(value: string): string | null {
 
 /** The answer comes from a backend that knows the fields added in 2026-12 (they come null when empty). */
 export function statesTheRest(row: RegistroRow): boolean {
-  return row.asesor_nombre !== undefined && !isSeedUse(row);
+  return row.asesor_nombre !== undefined && !isSeedUse(row) && !isDirect(row);
 }
 
 /** What the register asks for and this record does not state: said, never blocking. */
@@ -276,8 +285,9 @@ export function exceedsEnclosures(row: RegistroRow, chosen: string[]): boolean {
 
 /** Same rule as the backend send gate: valid, complete and with a current legal copy. */
 export function isSendable(row: RegistroRow): boolean {
-  // A use of treated seed waits for SIEX `UsoSemillaTratada`: never sent as a treatment.
-  return !isSeedUse(row) && row.estado_registro === 'vigente' && row.copia_legal === 'presente'
+  // A use of treated seed waits for SIEX `UsoSemillaTratada`, a record made in cue for its own SIEX block:
+  // never sent as a treatment.
+  return !isSeedUse(row) && !isDirect(row) && row.estado_registro === 'vigente' && row.copia_legal === 'presente'
     && row.validacion_estado === 'valido' && missingOf(row).length === 0;
 }
 
@@ -319,4 +329,125 @@ export function cropOrSituation(row: RegistroRow): { kind: 'crop' | 'situation' 
   }
   if (row.situacion_tierra) return { kind: 'situation', text: row.situacion_tierra };
   return { kind: 'none', text: '' };
+}
+
+
+// --- records made in cue without an operation (PND-747/748; Reg. (UE) 2023/564 annex rows 3 and 2) ---
+
+export const DIRECT_SEED = 'tratamiento_semilla';
+export const DIRECT_SPACE = 'espacio_cerrado';
+export type DirectKind = 'semilla' | 'espacio';
+
+/** A treatment of seed or of a closed space: a block of its own, never a treatment of a parcel. */
+export function isDirect(row: { tipo_registro?: string | null }): boolean {
+  return row.tipo_registro === DIRECT_SEED || row.tipo_registro === DIRECT_SPACE;
+}
+
+export const SEED_DOSE_UNITS = ['L/kg', 'kg/kg', 'L/t', 'kg/t', 'L/1000 seeds', 'kg/1000 seeds'];
+export const SEED_QUANTITY_UNITS = ['kg', 't', 'semillas'];
+export const SPACE_VOLUME_UNITS = ['L/m3', 'kg/m3'];
+export const SPACE_SURFACE_UNITS = ['L/m2', 'kg/m2'];
+
+export interface DirectForm {
+  kind: DirectKind;
+  /** Made when the form opens: a retry of the same request maps to the same record. */
+  clave: string;
+  dia: string;
+  producto: string;
+  numero_registro: string;
+  dosis: string;
+  unidad_dosis: string;
+  observaciones: string;
+  cultivo_ref: string;
+  cultivo_nombre: string;
+  // seed
+  cantidad_tratada: string;
+  unidad_cantidad: string;
+  lote: string;
+  explotacion_id: string;
+  // closed space
+  instalacion_id: string;
+  medida: 'volumen' | 'superficie';
+  dimension: string;
+  situacion_tierra: string;
+  bbch: string;
+}
+
+export function emptyDirectForm(kind: DirectKind, clave: string): DirectForm {
+  return {
+    kind, clave, dia: '', producto: '', numero_registro: '', dosis: '',
+    unidad_dosis: kind === 'semilla' ? SEED_DOSE_UNITS[0] : SPACE_VOLUME_UNITS[0], observaciones: '',
+    cultivo_ref: '', cultivo_nombre: '', cantidad_tratada: '', unidad_cantidad: SEED_QUANTITY_UNITS[0], lote: '',
+    explotacion_id: '', instalacion_id: '', medida: 'volumen', dimension: '', situacion_tierra: '', bbch: '',
+  };
+}
+
+/** A positive number typed with a dot or a comma; null otherwise. */
+export function positiveNumber(text: string): number | null {
+  const value = Number(String(text ?? '').trim().replace(',', '.'));
+  return String(text ?? '').trim() !== '' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function filled(text: string): boolean {
+  return Boolean((text || '').trim());
+}
+
+/** The fields the backend would refuse, in the form's order; empty when it can be sent. */
+export function directFormErrors(form: DirectForm): string[] {
+  const out: string[] = [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(form.dia)) out.push('dia');
+  if (!filled(form.producto)) out.push('producto');
+  if (positiveNumber(form.dosis) === null) out.push('dosis');
+  if (form.kind === 'semilla') {
+    if (!SEED_DOSE_UNITS.includes(form.unidad_dosis)) out.push('unidad_dosis');
+    if (positiveNumber(form.cantidad_tratada) === null) out.push('cantidad_tratada');
+    if (!filled(form.cultivo_ref) && !filled(form.cultivo_nombre)) out.push('cultivo');
+    if (!filled(form.explotacion_id)) out.push('explotacion');
+  } else {
+    const units = form.medida === 'volumen' ? SPACE_VOLUME_UNITS : SPACE_SURFACE_UNITS;
+    if (!units.includes(form.unidad_dosis)) out.push('unidad_dosis');
+    if (positiveNumber(form.dimension) === null) out.push('dimension');
+    if (!filled(form.cultivo_ref) && !filled(form.cultivo_nombre) && !filled(form.situacion_tierra)) {
+      out.push('cultivo_o_situacion');
+    }
+    if (!filled(form.instalacion_id)) out.push('instalacion');
+  }
+  return out;
+}
+
+/** The request body; empty optional fields are left out. */
+export function directBody(form: DirectForm): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    clave: form.clave, tipo: form.kind, dia: form.dia, producto: form.producto.trim(),
+    dosis: positiveNumber(form.dosis), unidad_dosis: form.unidad_dosis,
+  };
+  const optional = (key: string, value: string) => { if (filled(value)) body[key] = value.trim(); };
+  optional('numero_registro', form.numero_registro);
+  optional('observaciones', form.observaciones);
+  if (filled(form.cultivo_ref)) body.cultivo_ref = form.cultivo_ref;
+  else optional('cultivo_nombre', form.cultivo_nombre);
+  if (form.kind === 'semilla') {
+    body.cantidad_tratada = positiveNumber(form.cantidad_tratada);
+    body.unidad_cantidad = form.unidad_cantidad;
+    optional('lote', form.lote);
+    body.explotacion_id = form.explotacion_id;
+  } else {
+    body[form.medida === 'volumen' ? 'volumen_m3' : 'superficie_m2'] = positiveNumber(form.dimension);
+    body.instalacion_id = form.instalacion_id;
+    optional('situacion_tierra', form.situacion_tierra);
+    optional('bbch', form.bbch);
+  }
+  return body;
+}
+
+const DIRECT_ERRORS = [
+  'record_key_conflict', 'record_withdrawn', 'record_manager_required', 'instalacion_not_found', 'instalacion_invalid',
+  'explotacion_not_found', 'cultivo_not_found', 'broker_unavailable', 'ledger_unavailable', 'unidad_dosis_invalid',
+  'volumen_o_superficie',
+];
+
+/** i18n key of a refusal of the record; a generic one for anything else. */
+export function directErrorKey(err: unknown): string {
+  const code = (err as { error?: unknown } | null)?.error;
+  return typeof code === 'string' && DIRECT_ERRORS.includes(code) ? `registro.direct.error.${code}` : 'registro.direct.error.generic';
 }

@@ -2,11 +2,12 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth, useTranslation } from '@nekazari/sdk';
 import { AlertCircle, AlertTriangle, CheckCircle, Download, FileSpreadsheet, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { getGestorTargetTenant, maestrosApi, registroApi } from '../services/cueApi';
+import { DirectRecordsBlock } from './DirectRecords';
 import {
   LAND_SITUATION_MAX, Pending, PendingTreatment, REASON_MAX, RECORD_MANAGER_ROLES, RecordVersion, RegistroRow, canChooseEnclosures, causeKey, completionErrorKey, confirmedEnclosures,
   cropOrSituation, efficacyKey, enclosuresOf, entityIdOf, exceedsEnclosures, fixedReasonKey, isSendable,
   landSituationError, missingKey, missingOf, needsLandSituation, noticeKeys, pendingOf, reasonError, registerErrorKey, ruleKey, statesTheRest,
-  rowsOf, validationKey, versionChangeKey, versionText, warnBeforeExport, isSeedUse, seedUsesBySowing, seedNoticeKeys,
+  rowsOf, validationKey, versionChangeKey, versionText, warnBeforeExport, isSeedUse, seedUsesBySowing, seedNoticeKeys, isDirect,
 } from '../lib/registro';
 
 const BADGE: Record<string, string> = {
@@ -743,6 +744,16 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
 
       {!loading && pending && <PendingBlock pending={pending} canRegister={canManage} onChanged={load} />}
 
+      {!loading && !error && (
+        <DirectRecordsBlock rows={rows} canManage={canManage} onChanged={load}
+          renderFooter={(row) => (
+            <>
+              <VersionHistory key={`${row.version}-${row.estado_registro}`} row={row} />
+              {canManage && <MoveRecordForm key={row.estado_registro} row={row} onSaved={load} />}
+            </>
+          )} />
+      )}
+
       {loading ? (
         <div className="flex justify-center py-8">
           <Loader2 className="h-6 w-6 animate-spin text-nkz-accent-base" />
@@ -752,7 +763,7 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
       ) : (
         <div className="space-y-4">
           <div className="space-y-2">
-            {rows.filter((row) => !isSeedUse(row)).map((row) => (
+            {rows.filter((row) => !isSeedUse(row) && !isDirect(row)).map((row) => (
               <RegistroCard key={row.registro_id} row={row} canManage={canManage} onChanged={load} />
             ))}
           </div>

@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .notebook_aggregator import spraying_fields
+from .notebook_aggregator import DIRECT_SEED, DIRECT_SPACE, spraying_fields
 
 logger = logging.getLogger(__name__)
 
@@ -234,9 +234,23 @@ def exceeds_enclosures(copy: dict) -> bool:
 
 # --- the copy ----------------------------------------------------------------------------
 
+# Records made in cue without an operation (PND-747/748): their own list (``direct_records`` builds them).
+DIRECT_TYPES = (DIRECT_SEED, DIRECT_SPACE)
+
+
+def missing_direct(copy: dict) -> List[str]:
+    """What a treatment of seed or of a closed space lacks to be sent: a warning, never a block to record."""
+    out = [] if copy.get('numero_registro') else ['numero_registro']
+    if not copy.get('aplicador'):
+        out.append('aplicador')
+    return out
+
+
 def missing(copy: dict) -> List[str]:
     if copy.get('tipo') == SEED_USE:
         return missing_seed_use(copy)
+    if copy.get('tipo') in DIRECT_TYPES:
+        return missing_direct(copy)
     out = []
     if not copy.get('numero_registro'):
         out.append('numero_registro')

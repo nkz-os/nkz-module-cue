@@ -352,9 +352,10 @@ class TestExport:
         assert self._row({'version': 1, 'dia': '2026-12-01'})['semilla_tratada'] is None
 
     def test_columns_are_only_appended(self):
-        assert sr.EXPORT_COLUMNS[-6:] == ('tipo_registro', 'siembra_id', 'semilla_lote', 'semilla_kg',
-                                          'semilla_numero_en_catalogo', 'semilla_tratada')
-        assert sr.EXPORT_COLUMNS.index('asesor_validado_el') == len(sr.EXPORT_COLUMNS) - 7
+        # The treated seed block follows the adviser's; later blocks (PND-747/748) come after it.
+        start = sr.EXPORT_COLUMNS.index('asesor_validado_el') + 1
+        assert sr.EXPORT_COLUMNS[start:start + 6] == ('tipo_registro', 'siembra_id', 'semilla_lote', 'semilla_kg',
+                                                      'semilla_numero_en_catalogo', 'semilla_tratada')
 
 
 class TestUnregistered:
@@ -381,7 +382,7 @@ class TestSubmission:
     def test_uses_are_left_out_by_the_ledger(self, monkeypatch):
         spraying = {'id': 'urn:ngsi-ld:AgriPhytosanitary:acme:op-1'}
         use = {'id': f'urn:ngsi-ld:AgriPhytosanitary:{T}:sow-1-seed-es-00599'}
-        cur = _Cur([{'urn': use['id']}])
+        cur = _Cur([{'urn': use['id'], 'tipo': 'uso_semilla_tratada'}])
 
         class Conn:
             def cursor(self):
@@ -393,7 +394,8 @@ class TestSubmission:
         monkeypatch.setattr(sr, '_conn', Conn)
         kept, left = sr.without_seed_uses(T, [spraying, use])
         assert kept == [spraying] and left == [use['id']]
-        assert cur.sql[0][1] == (T, [spraying['id'], use['id']], 'uso_semilla_tratada')
+        assert cur.sql[0][1] == (T, [spraying['id'], use['id']],
+                                 ['uso_semilla_tratada', 'tratamiento_semilla', 'espacio_cerrado'])
 
     def test_nothing_to_read_without_treatments(self, monkeypatch):
         monkeypatch.setattr(sr, '_conn', lambda: pytest.fail('no read'))

@@ -18,6 +18,7 @@ def _notebook(parcels, ops, crops, copies=None):
          patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
          patch('app.notebook_aggregator.load_holders', return_value={}), \
          patch('app.notebook_aggregator._fetch_record_states', return_value={}), \
+         patch('app.notebook_aggregator._fetch_direct_records', return_value=[]), \
          patch('app.notebook_aggregator._fetch_record_copies',
                side_effect=lambda tenant, urns: {u: c for u, c in (copies or {}).items() if u in urns}), \
          patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):

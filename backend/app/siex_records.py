@@ -25,7 +25,9 @@ import psycopg2.extras
 from . import legal_copy
 from .applicator_ref import applicator_id, applicator_ref
 from .common.db import get_postgres_url
-from .notebook_aggregator import _fetch_record_states, _op_date, _unwrap, fertilization_fields, spraying_fields
+from .notebook_aggregator import (
+    DIRECT_SEED, DIRECT_SPACE, _fetch_record_states, _op_date, _unwrap, fertilization_fields, spraying_fields,
+)
 from .rules.engine import RulesUnavailable, assess_tratamiento
 from .orion_client import (
     OrionReadError,
@@ -560,6 +562,9 @@ def register(tenant: str, record_type: str, body: dict, usuario: Optional[str] =
         with conn:
             with conn.cursor() as cur:
                 row = _ledger_row(cur, urn, tenant)
+                if row and row['operation_urn'] != operation_urn:
+                    # The id is another record's: one made in cue without an operation (migration 013).
+                    raise RecordError(409, 'record_mismatch', id=urn)
                 reviving = False
                 if row and row['estado'] == 'anulado':
                     if not (revive and replace and correction
@@ -1080,7 +1085,7 @@ def state(tenant: str, urn: str, proposed_applicator: Optional[str] = None) -> t
     try:
         with conn.cursor() as cur:
             cur.execute(
-                'SELECT estado, version, operation_urn, aplicador_id, validacion_estado, campos_legales '
+                'SELECT estado, version, operation_urn, origen, aplicador_id, validacion_estado, campos_legales '
                 'FROM cue_registro_siex WHERE urn = %s AND tenant_id = %s',
                 (urn, tenant),
             )
@@ -1097,6 +1102,7 @@ def state(tenant: str, urn: str, proposed_applicator: Optional[str] = None) -> t
     legal = row.get('campos_legales') or {}
     return 200, {'id': urn, 'estado': row['estado'], 'version': row['version'], **proposed,
                  'operation_id': row['operation_urn'],
+                 'origen': row['origen'],
                  'bloqueo_envio': locked,
                  'validacion_estado': row.get('validacion_estado'),
                  'aplicador_ref': applicator_ref(tenant, row['aplicador_id']) if row.get('aplicador_id') else None,
@@ -1195,17 +1201,20 @@ def without_seed_uses(tenant: str, treatments: List[dict]) -> Tuple[List[dict], 
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT urn FROM cue_registro_siex WHERE tenant_id = %s AND urn = ANY(%s) "
-                    "AND campos_legales->>'tipo' = %s",
-                    (tenant, urns, legal_copy.SEED_USE),
+                    "SELECT urn, campos_legales->>'tipo' AS tipo FROM cue_registro_siex "
+                    "WHERE tenant_id = %s AND urn = ANY(%s) AND campos_legales->>'tipo' = ANY(%s)",
+                    (tenant, urns, [legal_copy.SEED_USE, *legal_copy.DIRECT_TYPES]),
                 )
-                uses = {row['urn'] for row in cur.fetchall()}
+                found = cur.fetchall()
+                uses = {row['urn'] for row in found if row['tipo'] == legal_copy.SEED_USE}
+                # A record made in cue (seed or closed space) is no spraying either; never sent from here.
+                direct = {row['urn'] for row in found if row['tipo'] != legal_copy.SEED_USE}
         finally:
             conn.close()
     except psycopg2.Error as e:
         logger.exception('SIEX record ledger read failed')
         raise LedgerReadError(str(e)) from e
-    kept = [r for r in treatments if not (isinstance(r, dict) and r.get('id') in uses)]
+    kept = [r for r in treatments if not (isinstance(r, dict) and r.get('id') in uses | direct)]
     return kept, sorted(uses)
 
 
@@ -1285,6 +1294,11 @@ EXPORT_COLUMNS = (
     # its own (`tipo_registro`), with the sowing, the seed lot and the kilograms; a later treatment of the
     # crop names the treated seed it was sown with (`semilla_tratada`, "product (number)").
     'tipo_registro', 'siembra_id', 'semilla_lote', 'semilla_kg', 'semilla_numero_en_catalogo', 'semilla_tratada',
+    # Appended (2026-12, PND-747/748): records made in cue without an operation, Reg. (UE) 2023/564 annex rows 3
+    # and 2 (`tipo_registro` = `tratamiento_semilla` | `espacio_cerrado`): the quantity of seed treated, the
+    # volume or surface of the space, the facility treated and the farm. Seed lot: `semilla_lote`.
+    'cantidad_tratada', 'cantidad_tratada_unidad', 'volumen_m3', 'superficie_m2',
+    'instalacion_id', 'instalacion_tipo', 'instalacion_nombre', 'explotacion_nombre',
 )
 
 # Dose unit (lower case) -> unit of the total, and how many dose units make one of it.
@@ -1358,7 +1372,16 @@ def _export_row(r: dict) -> dict:
                 'aplicador_carne_ropo': applicator.get('numero_carne_ropo'),
                 'aplicador_nif': applicator.get('nif'), 'cultivo_variedad': legal.get('cultivo_variedad')})
     row['cantidad_total'], row['cantidad_total_unidad'] = total_used(legal)
-    if is_seed_use_copy(legal):
+    if legal.get('tipo') in (DIRECT_SEED, DIRECT_SPACE):
+        facility = legal.get('instalacion') or {}
+        row.update({'tipo_registro': legal['tipo'], 'semilla_lote': legal.get('lote'),
+                    'cantidad_tratada': legal.get('cantidad_tratada'),
+                    'cantidad_tratada_unidad': legal.get('unidad_cantidad'),
+                    'volumen_m3': legal.get('volumen_m3'), 'superficie_m2': legal.get('superficie_m2'),
+                    'instalacion_id': facility.get('id'), 'instalacion_tipo': facility.get('tipo'),
+                    'instalacion_nombre': facility.get('nombre'),
+                    'explotacion_nombre': (legal.get('explotacion') or {}).get('nombre')})
+    elif is_seed_use_copy(legal):
         row.update({'tipo_registro': legal_copy.SEED_USE, 'siembra_id': legal.get('siembra_id'),
                     'semilla_lote': legal.get('lote'), 'semilla_kg': legal.get('cantidad_semilla_kg'),
                     'semilla_numero_en_catalogo': legal.get('numero_en_catalogo')})
