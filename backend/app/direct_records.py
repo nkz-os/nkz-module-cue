@@ -19,7 +19,7 @@ import json
 import logging
 import re
 import uuid
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import psycopg2.extras
@@ -48,6 +48,8 @@ SEED_QUANTITY_UNITS = ('kg', 't', 'semillas')
 FACILITY_TYPES = ('Building', 'AgriGreenhouse')
 TEXT_MAX = 200
 _DAY = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+# ASSUMPTION: no treatment recorded today happened before 2000; an earlier day is a typing mistake.
+EARLIEST_DAY = date(2000, 1, 1)
 # What a request carries that is not the record itself: never part of its fingerprint.
 _REQUEST_ONLY = ('reemplazar', 'motivo', 'usuario')
 
@@ -99,9 +101,12 @@ def _day(body: dict) -> str:
     if not isinstance(raw, str) or not _DAY.match(raw):
         raise _err('dia_invalid')
     try:
-        date.fromisoformat(raw)
+        day = date.fromisoformat(raw)
     except ValueError:
         raise _err('dia_invalid')
+    # A day of margin: the day at the farm may already be the next one in UTC (as complete_adviser).
+    if day < EARLIEST_DAY or day > datetime.now(timezone.utc).date() + timedelta(days=1):
+        raise _err('dia_invalid', earliest=EARLIEST_DAY.isoformat())
     return raw
 
 
@@ -248,7 +253,7 @@ def register_direct(tenant: str, body: Any, usuario: Optional[str]) -> tuple[int
         raise _err('body_invalid', 400)
     key = _key(body)
     kind = body.get('tipo')
-    if kind not in COPY_TYPE:
+    if not isinstance(kind, str) or kind not in COPY_TYPE:
         raise _err('tipo_invalid', 400, allowed=list(COPY_TYPE))
     entity_id = f'{ID_PREFIX[kind]}-{key}'
     urn = sr.record_urn(RECORD_TYPE, tenant, entity_id)
@@ -259,6 +264,9 @@ def register_direct(tenant: str, body: Any, usuario: Optional[str]) -> tuple[int
     try:
         with conn:
             with conn.cursor() as cur:
+                # FOR UPDATE locks nothing while the row does not exist yet: two identical requests at once
+                # would both reach the INSERT. One lock per key, released at commit, puts them in line.
+                cur.execute('SELECT pg_advisory_xact_lock(hashtext(%s))', (urn,))
                 row = sr._ledger_row(cur, urn, tenant)
                 if row and row['estado'] == 'anulado':
                     raise sr.RecordError(410, 'record_withdrawn', id=urn, estado='anulado')

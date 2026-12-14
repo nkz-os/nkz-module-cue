@@ -382,7 +382,7 @@ class TestSubmission:
     def test_uses_are_left_out_by_the_ledger(self, monkeypatch):
         spraying = {'id': 'urn:ngsi-ld:AgriPhytosanitary:acme:op-1'}
         use = {'id': f'urn:ngsi-ld:AgriPhytosanitary:{T}:sow-1-seed-es-00599'}
-        cur = _Cur([{'urn': use['id']}])
+        cur = _Cur([{'urn': use['id'], 'tipo': 'uso_semilla_tratada'}])
 
         class Conn:
             def cursor(self):
@@ -394,7 +394,8 @@ class TestSubmission:
         monkeypatch.setattr(sr, '_conn', Conn)
         kept, left = sr.without_seed_uses(T, [spraying, use])
         assert kept == [spraying] and left == [use['id']]
-        assert cur.sql[0][1] == (T, [spraying['id'], use['id']], 'uso_semilla_tratada')
+        assert cur.sql[0][1] == (T, [spraying['id'], use['id']],
+                                 ['uso_semilla_tratada', 'tratamiento_semilla', 'espacio_cerrado'])
 
     def test_nothing_to_read_without_treatments(self, monkeypatch):
         monkeypatch.setattr(sr, '_conn', lambda: pytest.fail('no read'))

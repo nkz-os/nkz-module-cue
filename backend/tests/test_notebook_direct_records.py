@@ -67,3 +67,10 @@ def test_the_exports_print_both_blocks():
 def test_without_records_the_sections_still_say_so():
     html = exporters.export_notebook_html({})
     assert 'Tratamiento de semillas' in html and 'Tratamiento de espacios cerrados' in html
+
+
+def test_large_quantities_print_exactly():
+    assert na._amount(5000000, 'semillas') == '5000000 semillas'
+    assert na._amount(1234567.5, 'kg') == '1234567.5 kg'
+    assert na._amount(0.25, 'L/kg') == '0.25 L/kg'
+    assert na._amount(2.0, 't') == '2 t'

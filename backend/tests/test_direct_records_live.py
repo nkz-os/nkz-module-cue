@@ -64,7 +64,7 @@ def _versions(urn):
 
 
 def seed_body(**over):
-    body = {'clave': str(uuid.uuid4()), 'tipo': 'semilla', 'dia': '2026-12-20',
+    body = {'clave': str(uuid.uuid4()), 'tipo': 'semilla', 'dia': '2026-12-10',
             'producto': 'PRODUCTO X', 'numero_registro': 'ES-00599',
             'dosis': 2.5, 'unidad_dosis': 'L/t', 'cantidad_tratada': 3, 'unidad_cantidad': 't',
             'lote': 'LOTE-SEM-1', 'cultivo_nombre': 'trigo blando', 'explotacion_id': make_farm()}
@@ -73,7 +73,7 @@ def seed_body(**over):
 
 
 def space_body(facility=None, **over):
-    body = {'clave': str(uuid.uuid4()), 'tipo': 'espacio', 'dia': '2026-12-21',
+    body = {'clave': str(uuid.uuid4()), 'tipo': 'espacio', 'dia': '2026-12-11',
             'producto': 'PRODUCTO X', 'numero_registro': 'ES-00599',
             'dosis': 0.5, 'unidad_dosis': 'L/m3', 'volumen_m3': 800,
             'instalacion_id': facility or make_building(), 'situacion_tierra': 'almacen de grano vacio'}
@@ -96,7 +96,7 @@ def test_a_seed_treatment_is_recorded_with_its_legal_copy_and_only_official_attr
     b_status, rec = broker_get(urn)
     assert b_status == 200 and rec['type'] == 'AgriPhytosanitary'
     assert rec['name'] == 'PRODUCTO X' and rec['subtype'] == {'code': number, 'name': 'PRODUCTO X'}
-    assert rec['dose'] == '2.5' and rec['measure'] == 'L/t' and rec['dt'] == '2026-12-20'
+    assert rec['dose'] == '2.5' and rec['measure'] == 'L/t' and rec['dt'] == '2026-12-10'
     assert rec['batch'] == 'LOTE-SEM-1'
     assert (rec.get('hasAgriCrop') or rec.get('refAgriCrop')) == crop
     # Nothing without an official term: the quantity treated stays in the legal copy.
@@ -110,7 +110,7 @@ def test_a_seed_treatment_is_recorded_with_its_legal_copy_and_only_official_attr
     legal = row['campos_legales']
     assert legal['tipo'] == 'tratamiento_semilla'
     assert (legal['dia'], legal['producto'], legal['numero_registro'], legal['numero_en_catalogo']) == \
-        ('2026-12-20', 'PRODUCTO X', number, True)
+        ('2026-12-10', 'PRODUCTO X', number, True)
     assert (legal['dosis'], legal['unidad_dosis'], legal['cantidad_tratada'], legal['unidad_cantidad']) == \
         (2.5, 'L/t', 3, 't')
     assert legal['lote'] == 'LOTE-SEM-1' and legal['cultivo_ref'] == crop and legal['cultivo_eppo'] == 'TRZAX'
@@ -320,21 +320,21 @@ def test_split_current_keeps_a_current_direct_record():
 
 def test_the_notebook_reads_current_direct_records_of_the_campaign_from_the_ledger():
     from app import notebook_aggregator as na
-    _, seed = dr.register_direct(TENANT, seed_body(dia='2026-12-20'), 'user-1')
-    _, other_year = dr.register_direct(TENANT, seed_body(dia='2027-01-02'), 'user-1')
+    _, seed = dr.register_direct(TENANT, seed_body(dia='2026-12-10'), 'user-1')
+    _, other_year = dr.register_direct(TENANT, seed_body(dia='2025-12-30'), 'user-1')
     _, gone = dr.register_direct(TENANT, space_body(), 'user-1')
     sr.withdraw(TENANT, 'AgriPhytosanitary', gone['id'].rsplit(':', 1)[1], 'error', 'user-1')
     urns = [r['urn'] for r in na._fetch_direct_records(TENANT, 2026)]
     assert seed['id'] in urns and other_year['id'] not in urns and gone['id'] not in urns
-    assert other_year['id'] in [r['urn'] for r in na._fetch_direct_records(TENANT, 2027)]
+    assert other_year['id'] in [r['urn'] for r in na._fetch_direct_records(TENANT, 2025)]
 
 
 def test_the_register_export_prints_a_direct_record_with_its_own_columns():
-    _, seed = dr.register_direct(TENANT, seed_body(dia='2026-12-22'), 'user-1')
+    _, seed = dr.register_direct(TENANT, seed_body(dia='2026-12-12'), 'user-1')
     building = make_building()
-    _, space = dr.register_direct(TENANT, space_body(building, dia='2026-12-22'), 'user-1')
+    _, space = dr.register_direct(TENANT, space_body(building, dia='2026-12-12'), 'user-1')
     from datetime import date
-    rows = {r['registro_id']: r for r in sr.export_register(TENANT, date(2026, 12, 22), date(2026, 12, 22))}
+    rows = {r['registro_id']: r for r in sr.export_register(TENANT, date(2026, 12, 12), date(2026, 12, 12))}
     s, b = rows[seed['id']], rows[space['id']]
     assert (s['tipo_registro'], s['operacion_id'], s['parcela_id'], s['dosis'], s['unidad_dosis']) == \
         ('tratamiento_semilla', None, None, 2.5, 'L/t')
@@ -366,3 +366,62 @@ def test_naming_the_adviser_keeps_what_a_direct_record_lacks_and_other_completio
     with pytest.raises(sr.RecordError) as e:
         sr.complete_enclosures(TENANT, local, {'recintos': ['a', 'b']})
     assert e.value.status == 409
+
+
+def test_two_identical_requests_at_once_give_one_record_and_no_conflict(monkeypatch):
+    import threading
+    import time
+    real = sr._broker_create
+    slow = threading.Event()
+
+    def broker_create(*args):
+        if not slow.is_set():
+            slow.set()
+            time.sleep(1.0)  # the first request holds its uncommitted row while the second arrives
+        return real(*args)
+
+    monkeypatch.setattr(sr, '_broker_create', broker_create)
+    body = seed_body()
+    results = []
+
+    def call():
+        try:
+            results.append(dr.register_direct(TENANT, dict(body), 'user-1')[0])
+        except sr.RecordError as exc:
+            results.append(exc.code)
+
+    threads = [threading.Thread(target=call) for _ in range(2)]
+    threads[0].start()
+    slow.wait(5)
+    threads[1].start()
+    for t in threads:
+        t.join(10)
+    assert sorted(results) == [200, 201]
+
+
+@pytest.mark.parametrize('day', ['2099-01-01', '1999-12-31'])
+def test_a_day_out_of_range_is_refused(day):
+    with pytest.raises(sr.RecordError) as e:
+        dr.register_direct(TENANT, seed_body(dia=day), 'user-1')
+    assert e.value.status == 422 and e.value.code == 'dia_invalid'
+
+
+def test_a_kind_that_is_not_text_is_a_bad_request():
+    with pytest.raises(sr.RecordError) as e:
+        dr.register_direct(TENANT, seed_body(tipo=['semilla']), 'user-1')
+    assert e.value.status == 400 and e.value.code == 'tipo_invalid'
+
+
+def test_a_direct_record_is_neither_a_spraying_nor_a_use_of_treated_seed():
+    _, seed = dr.register_direct(TENANT, seed_body(), 'user-1')
+    _, space = dr.register_direct(TENANT, space_body(), 'user-1')
+    before = {u: _row(u) for u in (seed['id'], space['id'])}
+    status, out = sr.revalidate(TENANT)
+    assert status == 200
+    for urn, row in before.items():
+        after = _row(urn)
+        assert (after['version'], after['validacion_estado']) == (row['version'], None)
+        assert urn not in str(out)
+    sprayings, uses = sr.without_seed_uses(TENANT, [{'id': seed['id']}, {'id': space['id']}, {'id': 'urn:x:spray'}])
+    assert [t['id'] for t in sprayings] == ['urn:x:spray'] and uses == []
+    assert not sr.is_seed_use_copy(_row(seed['id'])['campos_legales'])

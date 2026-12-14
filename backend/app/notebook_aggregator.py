@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 import psycopg2
@@ -312,7 +313,11 @@ def _fetch_direct_records(tenant_id: str, campaign: int) -> List[dict]:
 def _amount(value: Any, unit: Optional[str]) -> str:
     if value is None:
         return ''
-    number = f'{value:g}' if isinstance(value, (int, float)) and not isinstance(value, bool) else str(value)
+    # Exactly as recorded: never rounded nor in exponent form (5e+06 would misprint a legal quantity).
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        number = format(Decimal(str(value)).normalize(), 'f')
+    else:
+        number = str(value)
     return f'{number} {unit}' if unit else number
 
 

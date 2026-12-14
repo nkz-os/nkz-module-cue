@@ -1201,17 +1201,20 @@ def without_seed_uses(tenant: str, treatments: List[dict]) -> Tuple[List[dict], 
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT urn FROM cue_registro_siex WHERE tenant_id = %s AND urn = ANY(%s) "
-                    "AND campos_legales->>'tipo' = %s",
-                    (tenant, urns, legal_copy.SEED_USE),
+                    "SELECT urn, campos_legales->>'tipo' AS tipo FROM cue_registro_siex "
+                    "WHERE tenant_id = %s AND urn = ANY(%s) AND campos_legales->>'tipo' = ANY(%s)",
+                    (tenant, urns, [legal_copy.SEED_USE, *legal_copy.DIRECT_TYPES]),
                 )
-                uses = {row['urn'] for row in cur.fetchall()}
+                found = cur.fetchall()
+                uses = {row['urn'] for row in found if row['tipo'] == legal_copy.SEED_USE}
+                # A record made in cue (seed or closed space) is no spraying either; never sent from here.
+                direct = {row['urn'] for row in found if row['tipo'] != legal_copy.SEED_USE}
         finally:
             conn.close()
     except psycopg2.Error as e:
         logger.exception('SIEX record ledger read failed')
         raise LedgerReadError(str(e)) from e
-    kept = [r for r in treatments if not (isinstance(r, dict) and r.get('id') in uses)]
+    kept = [r for r in treatments if not (isinstance(r, dict) and r.get('id') in uses | direct)]
     return kept, sorted(uses)
 
 
