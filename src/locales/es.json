@@ -286,7 +286,7 @@
       "save": "Guardar en el registro",
       "choose": "Elegir…",
       "noFacilities": "No hay almacenes ni invernaderos dados de alta. Créalos en el asistente de entidades de la plataforma (Edificio o Invernadero).",
-      "cropFreeText": "Otro (escribir)",
+      "cropFreeText": "O escribe el nombre del cultivo si no está en el catálogo",
       "missing": "Falta o no es válido",
       "notSent": "No se envía a SIEX desde aquí: queda en el registro y en el cuaderno.",
       "hint": {
@@ -345,7 +345,12 @@
         "unidad_dosis_invalid": "La unidad de la dosis no corresponde.",
         "volumen_o_superficie": "Indica el volumen o la superficie, solo uno.",
         "generic": "No se ha podido guardar."
-      }
+      },
+      "cropSearch": "Buscar cultivo: escribe 2 letras del nombre o el código EPPO",
+      "cropResults": "Cultivos del catálogo del MAPA",
+      "cropNone": "No está en el catálogo del MAPA: escribe el nombre abajo.",
+      "cropChange": "Cambiar",
+      "lead": "Semilla tratada en la explotación, almacenes e invernaderos permanentes cerrados."
     }
   },
   "farm": {

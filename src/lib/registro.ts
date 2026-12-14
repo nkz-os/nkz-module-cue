@@ -358,7 +358,8 @@ export interface DirectForm {
   dosis: string;
   unidad_dosis: string;
   observaciones: string;
-  cultivo_ref: string;
+  cultivo_mapa: string;
+  cultivo_eppo: string;
   cultivo_nombre: string;
   // seed
   cantidad_tratada: string;
@@ -377,7 +378,7 @@ export function emptyDirectForm(kind: DirectKind, clave: string): DirectForm {
   return {
     kind, clave, dia: '', producto: '', numero_registro: '', dosis: '',
     unidad_dosis: kind === 'semilla' ? SEED_DOSE_UNITS[0] : SPACE_VOLUME_UNITS[0], observaciones: '',
-    cultivo_ref: '', cultivo_nombre: '', cantidad_tratada: '', unidad_cantidad: SEED_QUANTITY_UNITS[0], lote: '',
+    cultivo_mapa: '', cultivo_eppo: '', cultivo_nombre: '', cantidad_tratada: '', unidad_cantidad: SEED_QUANTITY_UNITS[0], lote: '',
     explotacion_id: '', instalacion_id: '', medida: 'volumen', dimension: '', situacion_tierra: '', bbch: '',
   };
 }
@@ -392,6 +393,20 @@ function filled(text: string): boolean {
   return Boolean((text || '').trim());
 }
 
+/** A crop of the MAPA catalogue, one per EPPO code (as the backend offers them). */
+export interface MapaCrop { codigo: string; nombre: string; tipo: string | null; eppo: string | null }
+
+function fold(text: string): string {
+  return (text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+/** The crops whose name or EPPO code holds what was typed (two letters at least), at most ``limit``. */
+export function cropMatches(crops: MapaCrop[], query: string, limit = 50): MapaCrop[] {
+  const wanted = fold(query.trim());
+  if (wanted.length < 2) return [];
+  return crops.filter((c) => fold(c.nombre).includes(wanted) || fold(c.eppo || '').includes(wanted)).slice(0, limit);
+}
+
 /** The fields the backend would refuse, in the form's order; empty when it can be sent. */
 export function directFormErrors(form: DirectForm): string[] {
   const out: string[] = [];
@@ -401,13 +416,13 @@ export function directFormErrors(form: DirectForm): string[] {
   if (form.kind === 'semilla') {
     if (!SEED_DOSE_UNITS.includes(form.unidad_dosis)) out.push('unidad_dosis');
     if (positiveNumber(form.cantidad_tratada) === null) out.push('cantidad_tratada');
-    if (!filled(form.cultivo_ref) && !filled(form.cultivo_nombre)) out.push('cultivo');
+    if (!filled(form.cultivo_mapa) && !filled(form.cultivo_nombre)) out.push('cultivo');
     if (!filled(form.explotacion_id)) out.push('explotacion');
   } else {
     const units = form.medida === 'volumen' ? SPACE_VOLUME_UNITS : SPACE_SURFACE_UNITS;
     if (!units.includes(form.unidad_dosis)) out.push('unidad_dosis');
     if (positiveNumber(form.dimension) === null) out.push('dimension');
-    if (!filled(form.cultivo_ref) && !filled(form.cultivo_nombre) && !filled(form.situacion_tierra)) {
+    if (!filled(form.cultivo_mapa) && !filled(form.cultivo_nombre) && !filled(form.situacion_tierra)) {
       out.push('cultivo_o_situacion');
     }
     if (!filled(form.instalacion_id)) out.push('instalacion');
@@ -424,8 +439,10 @@ export function directBody(form: DirectForm): Record<string, unknown> {
   const optional = (key: string, value: string) => { if (filled(value)) body[key] = value.trim(); };
   optional('numero_registro', form.numero_registro);
   optional('observaciones', form.observaciones);
-  if (filled(form.cultivo_ref)) body.cultivo_ref = form.cultivo_ref;
-  else optional('cultivo_nombre', form.cultivo_nombre);
+  if (filled(form.cultivo_mapa)) {
+    body.cultivo_mapa = form.cultivo_mapa;
+    optional('cultivo_eppo', form.cultivo_eppo);
+  } else optional('cultivo_nombre', form.cultivo_nombre);
   if (form.kind === 'semilla') {
     body.cantidad_tratada = positiveNumber(form.cantidad_tratada);
     body.unidad_cantidad = form.unidad_cantidad;
