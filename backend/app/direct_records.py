@@ -26,7 +26,7 @@ import psycopg2.extras
 
 from . import legal_copy
 from . import siex_records as sr
-from .orion_client import _relationship, get_entity_by_uri, OrionReadError
+from .orion_client import OrionReadError, _relationship, get_entity_by_uri, query_all
 
 logger = logging.getLogger(__name__)
 
@@ -322,3 +322,31 @@ def register_direct(tenant: str, body: Any, usuario: Optional[str]) -> tuple[int
                 return 201, {'id': urn, 'estado': 'vigente', 'version': 1, 'created': True, 'faltan': legal['faltan']}
     finally:
         conn.close()
+
+
+# --- what the form offers ----------------------------------------------------------------------
+
+def _summary_place(entity: dict) -> dict:
+    place = _place(entity)
+    category = legal_copy._plain(legal_copy._attr(entity, 'category'))
+    return {'id': place['id'], 'tipo': place['tipo'], 'nombre': place['nombre'],
+            'categoria': category if isinstance(category, list) else ([category] if category else [])}
+
+
+def options(tenant: str) -> tuple[int, dict]:
+    """The tenant's facilities and farms, and its catalogue crops (one per species, not those of a parcel)."""
+    facilities = [_summary_place(e) for t in FACILITY_TYPES for e in query_all(t, tenant) if isinstance(e, dict)]
+    farms = [{'id': e.get('id'), 'nombre': legal_copy._text(legal_copy._attr(e, 'name'))}
+             for e in query_all('AgriFarm', tenant) if isinstance(e, dict)]
+    crops = []
+    for e in query_all('AgriCrop', tenant):
+        # A catalogue crop is urn:ngsi-ld:AgriCrop:{tenant}:{key}; a parcel's has one more segment.
+        if isinstance(e, dict) and isinstance(e.get('id'), str) and e['id'].count(':') == 4:
+            eppo, _ = legal_copy.crop_code(e)
+            crops.append({'id': e['id'], 'nombre': legal_copy._text(legal_copy._attr(e, 'name')), 'eppo': eppo})
+    by_name = lambda item: (item.get('nombre') or '').lower()  # noqa: E731
+    return 200, {'instalaciones': sorted(facilities, key=by_name), 'explotaciones': sorted(farms, key=by_name),
+                 'cultivos': sorted(crops, key=by_name),
+                 'unidades': {'semilla': {'dosis': list(SEED_UNITS), 'cantidad': list(SEED_QUANTITY_UNITS)},
+                              'espacio': {'volumen': list(SPACE_UNITS_VOLUME),
+                                          'superficie': list(SPACE_UNITS_SURFACE)}}}
