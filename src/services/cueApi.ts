@@ -215,6 +215,12 @@ export const cuadernoApi = {
 };
 
 // Phytosanitary register (Reg. (UE) 2023/564), read from cue's record ledger
+/** Records made in cue without a field operation: treatments of seed and of closed spaces (PND-747/748). */
+export const directApi = {
+  options: () => cueGet('/registros-directos/opciones'),
+  create: (body: Record<string, unknown>) => cuePost('/registros-directos', body),
+};
+
 export const registroApi = {
   listCampaign: (campaign: number) =>
     cueGet('/registro-fitosanitario/export', { formato: 'json', campana: String(campaign) }),

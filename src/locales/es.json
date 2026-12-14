@@ -279,6 +279,73 @@
       "notInCatalogue": "El número de registro no está en el catálogo del MAPA cargado",
       "notSent": "No se envía al SIEX como tratamiento",
       "pendingLabel": "Uso de semilla tratada"
+    },
+    "direct": {
+      "title": "Tratamientos de semillas y de espacios cerrados",
+      "add": "Anotar tratamiento de semilla o de espacio cerrado",
+      "save": "Guardar en el registro",
+      "choose": "Elegir…",
+      "noFacilities": "No hay almacenes ni invernaderos dados de alta. Créalos en el asistente de entidades de la plataforma (Edificio o Invernadero).",
+      "cropFreeText": "Otro (escribir)",
+      "missing": "Falta o no es válido",
+      "notSent": "No se envía a SIEX desde aquí: queda en el registro y en el cuaderno.",
+      "hint": {
+        "semilla": "Semilla tratada en la explotación (Reg. (UE) 2023/564, anexo, 3.ª fila): dosis por kg, t o nº de semillas, cantidad tratada y lote.",
+        "espacio": "Almacén, almacén de grano vacío o invernadero permanente cerrado (Reg. (UE) 2023/564, anexo, 2.ª fila): dosis por m³ o m² y volumen o superficie tratados. Un invernadero no cerrado se anota como un tratamiento de campo, por hectáreas."
+      },
+      "kind": {
+        "semilla": "Tratamiento de semillas",
+        "espacio": "Espacio cerrado"
+      },
+      "facility": {
+        "Building": "almacén / edificio",
+        "AgriGreenhouse": "invernadero"
+      },
+      "measure": {
+        "volumen": "Volumen (m³)",
+        "superficie": "Superficie (m²)"
+      },
+      "quantityUnit": {
+        "kg": "kg",
+        "t": "t",
+        "semillas": "semillas"
+      },
+      "field": {
+        "dia": "Fecha",
+        "explotacion": "Explotación",
+        "instalacion": "Almacén o invernadero",
+        "producto": "Producto",
+        "numero_registro": "Nº de registro",
+        "medida": "Se mide por",
+        "volumen": "Volumen tratado (m³)",
+        "superficie": "Superficie tratada (m²)",
+        "dimension": "Volumen o superficie tratados",
+        "dosis": "Dosis",
+        "unidad_dosis": "Unidad de la dosis",
+        "cantidad_tratada": "Cantidad de semilla tratada",
+        "unidad_cantidad": "Unidad de la cantidad",
+        "lote": "Nº de lote",
+        "cultivo": "Cultivo",
+        "cultivo_nombre": "Nombre del cultivo",
+        "situacion_tierra": "Situación o uso (si no hay cultivo)",
+        "bbch": "BBCH",
+        "observaciones": "Observaciones",
+        "cultivo_o_situacion": "Cultivo o situación"
+      },
+      "error": {
+        "record_key_conflict": "Este registro ya se guardó con otros datos. Cierra el formulario y vuelve a abrirlo.",
+        "record_withdrawn": "Este registro está dado de baja.",
+        "record_manager_required": "Solo un asesor o un administrador puede anotarlo.",
+        "instalacion_not_found": "El almacén o invernadero ya no existe.",
+        "instalacion_invalid": "Elige un almacén o un invernadero.",
+        "explotacion_not_found": "La explotación ya no existe.",
+        "cultivo_not_found": "El cultivo ya no existe.",
+        "broker_unavailable": "No se pueden leer los datos de la plataforma. Prueba de nuevo en un momento.",
+        "ledger_unavailable": "El registro no está disponible. Prueba de nuevo en un momento.",
+        "unidad_dosis_invalid": "La unidad de la dosis no corresponde.",
+        "volumen_o_superficie": "Indica el volumen o la superficie, solo uno.",
+        "generic": "No se ha podido guardar."
+      }
     }
   },
   "farm": {

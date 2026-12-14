@@ -279,6 +279,73 @@
       "notInCatalogue": "The registration number is not in the loaded MAPA catalogue",
       "notSent": "Not sent to SIEX as a treatment",
       "pendingLabel": "Use of treated seed"
+    },
+    "direct": {
+      "title": "Seed and closed-space treatments",
+      "add": "Record a seed or closed-space treatment",
+      "save": "Save to the register",
+      "choose": "Choose…",
+      "noFacilities": "No stores or greenhouses yet. Create them in the platform's entity wizard (Building or Greenhouse).",
+      "cropFreeText": "Other (type it)",
+      "missing": "Missing or not valid",
+      "notSent": "Not sent to SIEX from here: it stays in the register and the notebook.",
+      "hint": {
+        "semilla": "Seed treated on the farm (Reg. (EU) 2023/564, annex, row 3): dose per kg, t or number of seeds, quantity treated and lot.",
+        "espacio": "Store, empty grain store or permanent closed greenhouse (Reg. (EU) 2023/564, annex, row 2): dose per m³ or m² and volume or surface treated. A greenhouse that is not closed is recorded as a field treatment, per hectare."
+      },
+      "kind": {
+        "semilla": "Seed treatment",
+        "espacio": "Closed space"
+      },
+      "facility": {
+        "Building": "store / building",
+        "AgriGreenhouse": "greenhouse"
+      },
+      "measure": {
+        "volumen": "Volume (m³)",
+        "superficie": "Surface (m²)"
+      },
+      "quantityUnit": {
+        "kg": "kg",
+        "t": "t",
+        "semillas": "seeds"
+      },
+      "field": {
+        "dia": "Date",
+        "explotacion": "Farm",
+        "instalacion": "Store or greenhouse",
+        "producto": "Product",
+        "numero_registro": "Registration number",
+        "medida": "Measured by",
+        "volumen": "Volume treated (m³)",
+        "superficie": "Surface treated (m²)",
+        "dimension": "Volume or surface treated",
+        "dosis": "Dose",
+        "unidad_dosis": "Dose unit",
+        "cantidad_tratada": "Quantity of seed treated",
+        "unidad_cantidad": "Quantity unit",
+        "lote": "Lot number",
+        "cultivo": "Crop",
+        "cultivo_nombre": "Crop name",
+        "situacion_tierra": "Situation or use (when there is no crop)",
+        "bbch": "BBCH",
+        "observaciones": "Remarks",
+        "cultivo_o_situacion": "Crop or situation"
+      },
+      "error": {
+        "record_key_conflict": "This record was already saved with other data. Close the form and open it again.",
+        "record_withdrawn": "This record is withdrawn.",
+        "record_manager_required": "Only an adviser or an administrator can record it.",
+        "instalacion_not_found": "The store or greenhouse no longer exists.",
+        "instalacion_invalid": "Choose a store or a greenhouse.",
+        "explotacion_not_found": "The farm no longer exists.",
+        "cultivo_not_found": "The crop no longer exists.",
+        "broker_unavailable": "The platform data cannot be read. Try again in a moment.",
+        "ledger_unavailable": "The register is not available. Try again in a moment.",
+        "unidad_dosis_invalid": "The dose unit does not match.",
+        "volumen_o_superficie": "Give the volume or the surface, only one.",
+        "generic": "It could not be saved."
+      }
     }
   },
   "farm": {
