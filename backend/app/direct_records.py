@@ -26,6 +26,7 @@ import psycopg2.extras
 
 from . import legal_copy
 from . import siex_records as sr
+from .notebook_aggregator import DIRECT_SEED, DIRECT_SPACE
 from .orion_client import OrionReadError, _relationship, get_entity_by_uri, query_all
 
 logger = logging.getLogger(__name__)
@@ -34,7 +35,7 @@ RECORD_TYPE = 'AgriPhytosanitary'
 SEED = 'semilla'
 SPACE = 'espacio'
 # The legal copy's ``tipo`` and the record id's prefix, per kind.
-COPY_TYPE = {SEED: 'tratamiento_semilla', SPACE: 'espacio_cerrado'}
+COPY_TYPE = {SEED: DIRECT_SEED, SPACE: DIRECT_SPACE}
 ID_PREFIX = {SEED: 'seedtreat', SPACE: 'space'}
 COPY_TYPES = frozenset(COPY_TYPE.values())
 

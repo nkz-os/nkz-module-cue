@@ -29,6 +29,7 @@ def _notebook(holders):
     with patch('app.orion_client.query_entities', side_effect=lambda t, *a: (200, data.get(t, []))), \
          patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
          patch('app.notebook_aggregator._fetch_record_states', return_value={}), \
+         patch('app.notebook_aggregator._fetch_direct_records', return_value=[]), \
          patch('app.notebook_aggregator._fetch_record_copies', return_value={}), \
          patch('app.notebook_aggregator.load_holders', side_effect=loader), \
          patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):

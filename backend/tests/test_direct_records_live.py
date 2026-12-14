@@ -316,3 +316,34 @@ def test_split_current_keeps_a_current_direct_record():
     _, out = dr.register_direct(TENANT, seed_body(), 'user-1')
     kept, dangling = sr.split_current(TENANT, [{'id': out['id']}])
     assert [r['id'] for r in kept] == [out['id']] and dangling == []
+
+
+def test_the_notebook_reads_current_direct_records_of_the_campaign_from_the_ledger():
+    from app import notebook_aggregator as na
+    _, seed = dr.register_direct(TENANT, seed_body(dia='2026-12-20'), 'user-1')
+    _, other_year = dr.register_direct(TENANT, seed_body(dia='2027-01-02'), 'user-1')
+    _, gone = dr.register_direct(TENANT, space_body(), 'user-1')
+    sr.withdraw(TENANT, 'AgriPhytosanitary', gone['id'].rsplit(':', 1)[1], 'error', 'user-1')
+    urns = [r['urn'] for r in na._fetch_direct_records(TENANT, 2026)]
+    assert seed['id'] in urns and other_year['id'] not in urns and gone['id'] not in urns
+    assert other_year['id'] in [r['urn'] for r in na._fetch_direct_records(TENANT, 2027)]
+
+
+def test_the_register_export_prints_a_direct_record_with_its_own_columns():
+    _, seed = dr.register_direct(TENANT, seed_body(dia='2026-12-22'), 'user-1')
+    building = make_building()
+    _, space = dr.register_direct(TENANT, space_body(building, dia='2026-12-22'), 'user-1')
+    from datetime import date
+    rows = {r['registro_id']: r for r in sr.export_register(TENANT, date(2026, 12, 22), date(2026, 12, 22))}
+    s, b = rows[seed['id']], rows[space['id']]
+    assert (s['tipo_registro'], s['operacion_id'], s['parcela_id'], s['dosis'], s['unidad_dosis']) == \
+        ('tratamiento_semilla', None, None, 2.5, 'L/t')
+    assert (s['cantidad_tratada'], s['cantidad_tratada_unidad'], s['semilla_lote'], s['explotacion_nombre']) == \
+        (3, 't', 'LOTE-SEM-1', 'Explotacion Ejemplo')
+    assert s['cantidad_total'] is None and s['copia_legal'] == 'presente'
+    assert (b['tipo_registro'], b['volumen_m3'], b['superficie_m2'], b['instalacion_id'], b['instalacion_tipo'],
+            b['instalacion_nombre'], b['situacion_tierra']) == \
+        ('espacio_cerrado', 800, None, building, 'Building', 'Almacen 1', 'almacen de grano vacio')
+    assert len(sr.csv_row(b)) == len(sr.EXPORT_COLUMNS)
+    assert sr.EXPORT_COLUMNS[-8:] == ('cantidad_tratada', 'cantidad_tratada_unidad', 'volumen_m3', 'superficie_m2',
+                                      'instalacion_id', 'instalacion_tipo', 'instalacion_nombre', 'explotacion_nombre')

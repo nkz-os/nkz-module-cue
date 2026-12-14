@@ -352,9 +352,10 @@ class TestExport:
         assert self._row({'version': 1, 'dia': '2026-12-01'})['semilla_tratada'] is None
 
     def test_columns_are_only_appended(self):
-        assert sr.EXPORT_COLUMNS[-6:] == ('tipo_registro', 'siembra_id', 'semilla_lote', 'semilla_kg',
-                                          'semilla_numero_en_catalogo', 'semilla_tratada')
-        assert sr.EXPORT_COLUMNS.index('asesor_validado_el') == len(sr.EXPORT_COLUMNS) - 7
+        # The treated seed block follows the adviser's; later blocks (PND-747/748) come after it.
+        start = sr.EXPORT_COLUMNS.index('asesor_validado_el') + 1
+        assert sr.EXPORT_COLUMNS[start:start + 6] == ('tipo_registro', 'siembra_id', 'semilla_lote', 'semilla_kg',
+                                                      'semilla_numero_en_catalogo', 'semilla_tratada')
 
 
 class TestUnregistered:

@@ -58,6 +58,26 @@ def _seed_use_rows(notebook: Dict[str, Any]) -> List[List[Any]]:
     ]
 
 
+_SEED_HEAD = ['Fecha', 'Explotación', 'Cultivo', 'Producto', 'Nº Reg.', 'Dosis', 'Cantidad tratada', 'Lote',
+              'Aplicador', 'Observaciones']
+_SPACE_HEAD = ['Fecha', 'Instalación', 'Cultivo / situación', 'BBCH', 'Producto', 'Nº Reg.', 'Dosis',
+               'Volumen / superficie', 'Aplicador', 'Observaciones']
+
+
+def _seed_treatment_rows(notebook: Dict[str, Any]) -> List[List[Any]]:
+    """Treatments of seed on the farm (Reg. (UE) 2023/564 annex, row 3)."""
+    return [[r.get('fecha'), r.get('explotacion'), r.get('cultivo'), r.get('producto'), r.get('numero_registro'),
+             r.get('dosis'), r.get('cantidad_tratada'), r.get('lote'), r.get('aplicador'), r.get('observaciones')]
+            for r in notebook.get('tratamientos_semilla') or []]
+
+
+def _space_treatment_rows(notebook: Dict[str, Any]) -> List[List[Any]]:
+    """Treatments of closed spaces: stores and permanent greenhouses (annex, row 2)."""
+    return [[r.get('fecha'), r.get('instalacion'), r.get('cultivo'), r.get('bbch'), r.get('producto'),
+             r.get('numero_registro'), r.get('dosis'), r.get('dimension'), r.get('aplicador'), r.get('observaciones')]
+            for r in notebook.get('tratamientos_espacios_cerrados') or []]
+
+
 def seed_text(row: Dict[str, Any]) -> str:
     """The treated seed of a sowing: its lot and kilograms, then each product used, "product (number)".
     Empty for anything that is not a sowing or a sowing without treated seed."""
@@ -188,6 +208,12 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
   <h3>Uso de semilla tratada</h3>
   {_html_table(['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Nº Reg.', 'Lote', 'Semilla (kg)', 'Registro CUE'], _seed_use_rows(notebook))}
 
+  <h3>Tratamiento de semillas</h3>
+  {_html_table(_SEED_HEAD, _seed_treatment_rows(notebook))}
+
+  <h3>Tratamiento de espacios cerrados</h3>
+  {_html_table(_SPACE_HEAD, _space_treatment_rows(notebook))}
+
   <h2>4. Fertilización (RD 1051/2022) y Plan de Abonado (FaST)</h2>
   {_html_table(['Fecha', 'Parcela', 'Fertilizante', 'Tipo', 'Dosis (kg/ha)', 'N/P₂O₅/K₂O (%)', 'N (kg/ha)', 'P₂O₅ (kg/ha)', 'K₂O (kg/ha)', 'Incorporación', 'Origen REGA'], ft_rows)}
   {_html_table(['Parcela', 'Plan FaST ID', 'Versión', 'Firmado en', 'Asesor / Titular', 'Sello SHA-256'], fast_rows)}
@@ -300,6 +326,8 @@ def export_notebook_xlsx(notebook: Dict[str, Any]) -> bytes:
         ]),
         ('Semilla_Tratada', ['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Num_Registro', 'Lote', 'Semilla_kg',
                              'Registro_CUE'], _seed_use_rows(notebook)),
+        ('Trat_Semillas', _SEED_HEAD, _seed_treatment_rows(notebook)),
+        ('Trat_Espacios', _SPACE_HEAD, _space_treatment_rows(notebook)),
         ('Labores_Cosechas', ['Fecha', 'Parcela', 'Tipo', 'Detalle_Cultivo', 'Cantidad_Dosis', 'Metodo_Destino',
                               'Semilla_Tratada'], [
             [l.get('fecha'), l.get('parcela_nombre'), operation_text(l.get('tipo')), l.get('detalle'),
