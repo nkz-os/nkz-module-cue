@@ -1,0 +1,324 @@
+"""Records made in cue without a field operation (Reg. (UE) 2023/564, annex rows 2 and 3).
+
+Contract PND-747/748 (internal docs, 2026-12-14), approach A:
+- Row 3, treatment of seed on the farm (``semilla``), and row 2, treatment of a closed space (``espacio``: a store,
+  an empty grain store or a permanent greenhouse, Reg. (CE) 1107/2009 art. 3.27). Neither happens on a parcel, so
+  neither is an AgriParcelOperation: cue writes the official AgriPhytosanitary and its ledger row itself
+  (``origen='directo'``, no operation; migration 013).
+- The broker gets only official attributes the platform context already maps, with the meaning they have today.
+  The quantity treated, the volume or surface treated and the greenhouse have no official term: they live in the
+  legal copy only, as the kilograms of a use of treated seed do (``build_seed_use_attrs``).
+- The caller sends a key (``clave``, a UUID made when the form opens): the record id derives from it, so a retry
+  maps to the same record. The same key with another body is a conflict, never a second record.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import uuid
+from datetime import date
+from typing import Any, Dict, List, Optional
+
+import psycopg2.extras
+
+from . import legal_copy
+from . import siex_records as sr
+from .orion_client import _relationship, get_entity_by_uri, OrionReadError
+
+logger = logging.getLogger(__name__)
+
+RECORD_TYPE = 'AgriPhytosanitary'
+SEED = 'semilla'
+SPACE = 'espacio'
+# The legal copy's ``tipo`` and the record id's prefix, per kind.
+COPY_TYPE = {SEED: 'tratamiento_semilla', SPACE: 'espacio_cerrado'}
+ID_PREFIX = {SEED: 'seedtreat', SPACE: 'space'}
+COPY_TYPES = frozenset(COPY_TYPE.values())
+
+# Dose units (annex: kg or l of product per m3 or m2; per kg, t or number of seeds).
+SPACE_UNITS_VOLUME = ('L/m3', 'kg/m3')
+SPACE_UNITS_SURFACE = ('L/m2', 'kg/m2')
+SEED_UNITS = ('L/kg', 'kg/kg', 'L/t', 'kg/t', 'L/1000 seeds', 'kg/1000 seeds')
+SEED_QUANTITY_UNITS = ('kg', 't', 'semillas')
+
+FACILITY_TYPES = ('Building', 'AgriGreenhouse')
+TEXT_MAX = 200
+_DAY = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+# What a request carries that is not the record itself: never part of its fingerprint.
+_REQUEST_ONLY = ('reemplazar', 'motivo', 'usuario')
+
+
+def is_direct_copy(legal: Optional[dict]) -> bool:
+    return (legal or {}).get('tipo') in COPY_TYPES
+
+
+# --- validation --------------------------------------------------------------------------------
+
+def _err(code: str, status: int = 422, **extra) -> sr.RecordError:
+    return sr.RecordError(status, code, **extra)
+
+
+def _text(body: dict, field: str, *, required: bool = False, code: Optional[str] = None) -> Optional[str]:
+    raw = body.get(field)
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        if required:
+            raise _err(code or f'{field}_required')
+        return None
+    if not isinstance(raw, str) or len(raw.strip()) > TEXT_MAX:
+        raise _err(f'{field}_invalid', max_length=TEXT_MAX)
+    return raw.strip()
+
+
+def _positive(body: dict, field: str, *, required: bool = True) -> Optional[float]:
+    raw = body.get(field)
+    if raw is None and not required:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not (0 < raw <= 1e9):
+        raise _err(f'{field}_invalid')
+    return raw
+
+
+def _key(body: dict) -> str:
+    """The caller's key: a UUID in its canonical text form, nothing else."""
+    raw = body.get('clave')
+    try:
+        key = str(uuid.UUID(raw)) if isinstance(raw, str) else None
+    except ValueError:
+        key = None
+    if key is None or key != raw.lower():
+        raise _err('clave_invalid', 400)
+    return key
+
+
+def _day(body: dict) -> str:
+    raw = body.get('dia')
+    if not isinstance(raw, str) or not _DAY.match(raw):
+        raise _err('dia_invalid')
+    try:
+        date.fromisoformat(raw)
+    except ValueError:
+        raise _err('dia_invalid')
+    return raw
+
+
+def fingerprint(body: dict) -> str:
+    """sha256 of the request as the record (sorted keys; request-only fields and empty values left out)."""
+    kept = {k: v for k, v in body.items() if k not in _REQUEST_ONLY and v not in (None, '')}
+    return hashlib.sha256(json.dumps(kept, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+# --- sources -------------------------------------------------------------------------------------
+
+def _read(tenant: str, urn: Any, missing: str) -> dict:
+    """An entity of the tenant by URN: absent = 422 ``missing``, unreadable = 503."""
+    if not isinstance(urn, str) or not urn.startswith('urn:ngsi-ld:'):
+        raise _err(missing)
+    status, entity = get_entity_by_uri(tenant, urn)
+    if status == 404:
+        raise _err(missing)
+    if status != 200 or not isinstance(entity, dict):
+        raise OrionReadError(urn.split(':')[2] if urn.count(':') >= 3 else 'entity', status, entity)
+    return entity
+
+
+def _place(entity: dict) -> dict:
+    """Name, address and point of a facility or farm, frozen (art. 1.2: how the place is determined)."""
+    address = legal_copy._plain(legal_copy._attr(entity, 'address'))
+    location = legal_copy._plain(legal_copy._attr(entity, 'location'))
+    return {'id': entity.get('id'), 'tipo': entity.get('type'),
+            'nombre': legal_copy._text(legal_copy._attr(entity, 'name')),
+            'direccion': address if isinstance(address, dict) else None,
+            'ubicacion': location if isinstance(location, dict) else None}
+
+
+def _facility(tenant: str, urn: Any) -> dict:
+    entity = _read(tenant, urn, 'instalacion_not_found')
+    if entity.get('type') not in FACILITY_TYPES:
+        raise _err('instalacion_invalid', allowed=list(FACILITY_TYPES))
+    place = _place(entity)
+    category = legal_copy._plain(legal_copy._attr(entity, 'category'))
+    place['categoria'] = category if isinstance(category, list) else ([category] if category else None)
+    area = legal_copy._plain(legal_copy._attr(entity, 'area'))
+    place['area_m2'] = area if isinstance(area, (int, float)) and not isinstance(area, bool) else None
+    return place
+
+
+def _crop(tenant: str, body: dict) -> dict:
+    """The crop: an AgriCrop of the tenant (linked) or a name (free text, flagged without a code)."""
+    ref = body.get('cultivo_ref')
+    if ref not in (None, ''):
+        crop = _read(tenant, ref, 'cultivo_not_found')
+        if crop.get('type') != 'AgriCrop':
+            raise _err('cultivo_not_found')
+        eppo, source = legal_copy.crop_code(crop)
+        return {'cultivo_ref': ref, 'cultivo_eppo': eppo, 'cultivo_fuente': source,
+                'cultivo_nombre': legal_copy._text(legal_copy._attr(crop, 'name'))}
+    return {'cultivo_ref': None, 'cultivo_eppo': None, 'cultivo_fuente': None,
+            'cultivo_nombre': _text(body, 'cultivo_nombre')}
+
+
+# --- legal copy -------------------------------------------------------------------------------
+
+def missing(copy: dict) -> List[str]:
+    """What the copy lacks to be sent: a warning in the register, never a block to record."""
+    out = [] if copy.get('numero_registro') else ['numero_registro']
+    if not copy.get('aplicador'):
+        out.append('aplicador')
+    return out
+
+
+def _copy(cur, tenant: str, kind: str, key: str, body: dict, version: int, previous: Optional[dict]) -> dict:
+    number = _text(body, 'numero_registro')
+    copy: Dict[str, Any] = {
+        'tipo': COPY_TYPE[kind],
+        'version': version,
+        'dia': _day(body),
+        'producto': _text(body, 'producto', required=True),
+        'numero_registro': number,
+        'numero_en_catalogo': sr._in_catalogue(cur, number),
+        'dosis': _positive(body, 'dosis'),
+        'unidad_dosis': body.get('unidad_dosis'),
+        'observaciones': _text(body, 'observaciones'),
+        # Kept from the first request through every version: a retry of it is recognised.
+        'clave_alta': key,
+        'huella_alta': (previous or {}).get('huella_alta') or fingerprint(body),
+    }
+    # As in a spraying's copy: the applicator master row (its ROPO card), frozen.
+    copy['aplicador'] = sr._applicator(cur, tenant, sr._check_applicator(cur, tenant, body.get('aplicador_id')))
+
+    if kind == SEED:
+        if copy['unidad_dosis'] not in SEED_UNITS:
+            raise _err('unidad_dosis_invalid', allowed=list(SEED_UNITS))
+        copy['cantidad_tratada'] = _positive(body, 'cantidad_tratada')
+        if body.get('unidad_cantidad') not in SEED_QUANTITY_UNITS:
+            raise _err('unidad_cantidad_invalid', allowed=list(SEED_QUANTITY_UNITS))
+        copy['unidad_cantidad'] = body['unidad_cantidad']
+        copy['lote'] = _text(body, 'lote')
+        crop = _crop(tenant, body)
+        if not (crop['cultivo_ref'] or crop['cultivo_nombre']):
+            raise _err('cultivo_required')
+        copy.update(crop)
+        if body.get('explotacion_id') in (None, ''):
+            raise _err('explotacion_required')
+        farm = _read(tenant, body['explotacion_id'], 'explotacion_not_found')
+        if farm.get('type') != 'AgriFarm':
+            raise _err('explotacion_not_found')
+        copy['explotacion'] = _place(farm)
+    else:
+        volume = _positive(body, 'volumen_m3', required=False)
+        surface = _positive(body, 'superficie_m2', required=False)
+        if (volume is None) == (surface is None):
+            raise _err('volumen_o_superficie')
+        allowed = SPACE_UNITS_VOLUME if volume is not None else SPACE_UNITS_SURFACE
+        if copy['unidad_dosis'] not in allowed:
+            raise _err('unidad_dosis_invalid', allowed=list(allowed))
+        copy['volumen_m3'], copy['superficie_m2'] = volume, surface
+        crop = _crop(tenant, body)
+        copy.update(crop)
+        copy['situacion_tierra'] = _text(body, 'situacion_tierra')
+        if not (crop['cultivo_ref'] or crop['cultivo_nombre'] or copy['situacion_tierra']):
+            raise _err('cultivo_o_situacion_required')
+        copy['bbch'] = _text(body, 'bbch')
+        copy['equipo_roma'] = _text(body, 'equipo_roma')
+        copy['instalacion'] = _facility(tenant, body.get('instalacion_id'))
+    copy['faltan'] = missing(copy)
+    return copy
+
+
+def build_attrs(copy: dict) -> dict:
+    """The official record: only attributes the platform context maps to their official IRI, meaning what they
+    mean on the other AgriPhytosanitary records (``surface`` is hectares there: not used)."""
+    attrs: dict = {}
+    sr._put(attrs, 'name', copy['producto'])
+    sr._put(attrs, 'subtype', sr._subtype({'numero_registro': copy['numero_registro'], 'producto': copy['producto']}))
+    sr._put(attrs, 'dose', sr._num_text(copy['dosis']))
+    sr._put(attrs, 'measure', copy['unidad_dosis'])
+    sr._put(attrs, 'dt', copy['dia'])
+    sr._put(attrs, 'batch', copy.get('lote'))
+    sr._put(attrs, 'detail', copy.get('observaciones'))
+    if copy.get('cultivo_ref'):
+        attrs['hasAgriCrop'] = _relationship(copy['cultivo_ref'])
+    facility = copy.get('instalacion') or {}
+    if facility.get('tipo') == 'Building':
+        attrs['hasBuilding'] = _relationship(facility['id'])
+    return attrs
+
+
+# --- service -----------------------------------------------------------------------------------
+
+def register_direct(tenant: str, body: Any, usuario: Optional[str]) -> tuple[int, dict]:
+    """Record one treatment of seed or of a closed space; with ``reemplazar`` and ``motivo``, replace it."""
+    if not isinstance(body, dict):
+        raise _err('body_invalid', 400)
+    key = _key(body)
+    kind = body.get('tipo')
+    if kind not in COPY_TYPE:
+        raise _err('tipo_invalid', 400, allowed=list(COPY_TYPE))
+    entity_id = f'{ID_PREFIX[kind]}-{key}'
+    urn = sr.record_urn(RECORD_TYPE, tenant, entity_id)
+    replace = body.get('reemplazar') is True
+    correction = sr._movement(body.get('motivo'), usuario) if replace else None
+
+    conn = sr._conn()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                row = sr._ledger_row(cur, urn, tenant)
+                if row and row['estado'] == 'anulado':
+                    raise sr.RecordError(410, 'record_withdrawn', id=urn, estado='anulado')
+                held = (row or {}).get('campos_legales') or {}
+                if row and not replace:
+                    if held.get('huella_alta') != fingerprint(body):
+                        raise sr.RecordError(409, 'record_key_conflict', id=urn)
+                    return 200, {'id': urn, 'estado': row['estado'], 'version': row['version'], 'created': False,
+                                 'faltan': held.get('faltan', [])}
+                if replace and not row:
+                    raise sr.RecordError(404, 'record_not_found', id=urn)
+                if row:
+                    locked = sr._locking_submission(cur, urn)
+                    if locked:
+                        raise sr.RecordError(409, 'record_in_submission', id=urn, estado_envio=locked)
+
+                # Every read and check happens before the first write.
+                version = (row['version'] + 1) if row else 1
+                legal = _copy(cur, tenant, kind, key, body, version, held if row else None)
+                attrs = build_attrs(legal)
+                aplicador_id = (legal.get('aplicador') or {}).get('id')
+
+                if row:
+                    if sr._unchanged(row, attrs, legal, aplicador_id):
+                        return 200, {'id': urn, 'estado': 'vigente', 'version': row['version'], 'created': False,
+                                     'sin_cambios': True, 'faltan': held.get('faltan', [])}
+                    replaced = dict(row, validacion_detalle=dict(row.get('validacion_detalle') or {},
+                                                                 sustituida_por=correction))
+                    sr._save_version(cur, replaced, 'reemplazo')
+                    cur.execute(
+                        'UPDATE cue_registro_siex SET snapshot = %s, aplicador_id = %s, version = version + 1, '
+                        'campos_legales = %s WHERE urn = %s RETURNING version',
+                        (psycopg2.extras.Json(attrs), aplicador_id, sr._json(legal), urn),
+                    )
+                    version = cur.fetchone()['version']
+                    sr._broker_overwrite(RECORD_TYPE, tenant, entity_id, attrs, set(row['snapshot'] or {}) - set(attrs))
+                    logger.info('direct record replaced', extra={'tenant': tenant, 'urn': urn, 'version': version,
+                                                                 'user': usuario})
+                    return 200, {'id': urn, 'estado': 'vigente', 'version': version, 'created': False,
+                                 'faltan': legal['faltan']}
+
+                # The ledger row first, the broker second, one transaction: a broker failure leaves no row,
+                # and a retry with the same key overwrites a broker entity left by a failed commit.
+                cur.execute(
+                    'INSERT INTO cue_registro_siex (urn, tenant_id, entity_type, operation_urn, origen, aplicador_id, '
+                    'snapshot, campos_legales) VALUES (%s, %s, %s, NULL, %s, %s, %s, %s) ON CONFLICT (urn) DO NOTHING',
+                    (urn, tenant, RECORD_TYPE, 'directo', aplicador_id, psycopg2.extras.Json(attrs), sr._json(legal)),
+                )
+                if cur.rowcount == 0:
+                    raise sr.RecordError(409, 'record_key_conflict', id=urn)  # a concurrent request took the key
+                outcome = sr._broker_create(RECORD_TYPE, tenant, entity_id, attrs)
+                logger.info('direct record created', extra={'tenant': tenant, 'urn': urn, 'tipo': legal['tipo'],
+                                                            'broker': outcome, 'user': usuario})
+                return 201, {'id': urn, 'estado': 'vigente', 'version': 1, 'created': True, 'faltan': legal['faltan']}
+    finally:
+        conn.close()

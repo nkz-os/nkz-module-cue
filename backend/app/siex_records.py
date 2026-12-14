@@ -560,6 +560,9 @@ def register(tenant: str, record_type: str, body: dict, usuario: Optional[str] =
         with conn:
             with conn.cursor() as cur:
                 row = _ledger_row(cur, urn, tenant)
+                if row and row['operation_urn'] != operation_urn:
+                    # The id is another record's: one made in cue without an operation (migration 013).
+                    raise RecordError(409, 'record_mismatch', id=urn)
                 reviving = False
                 if row and row['estado'] == 'anulado':
                     if not (revive and replace and correction
@@ -1080,7 +1083,7 @@ def state(tenant: str, urn: str, proposed_applicator: Optional[str] = None) -> t
     try:
         with conn.cursor() as cur:
             cur.execute(
-                'SELECT estado, version, operation_urn, aplicador_id, validacion_estado, campos_legales '
+                'SELECT estado, version, operation_urn, origen, aplicador_id, validacion_estado, campos_legales '
                 'FROM cue_registro_siex WHERE urn = %s AND tenant_id = %s',
                 (urn, tenant),
             )
@@ -1097,6 +1100,7 @@ def state(tenant: str, urn: str, proposed_applicator: Optional[str] = None) -> t
     legal = row.get('campos_legales') or {}
     return 200, {'id': urn, 'estado': row['estado'], 'version': row['version'], **proposed,
                  'operation_id': row['operation_urn'],
+                 'origen': row['origen'],
                  'bloqueo_envio': locked,
                  'validacion_estado': row.get('validacion_estado'),
                  'aplicador_ref': applicator_ref(tenant, row['aplicador_id']) if row.get('aplicador_id') else None,
