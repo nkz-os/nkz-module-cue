@@ -347,3 +347,22 @@ def test_the_register_export_prints_a_direct_record_with_its_own_columns():
     assert len(sr.csv_row(b)) == len(sr.EXPORT_COLUMNS)
     assert sr.EXPORT_COLUMNS[-8:] == ('cantidad_tratada', 'cantidad_tratada_unidad', 'volumen_m3', 'superficie_m2',
                                       'instalacion_id', 'instalacion_tipo', 'instalacion_nombre', 'explotacion_nombre')
+
+
+def test_naming_the_adviser_keeps_what_a_direct_record_lacks_and_other_completions_are_refused():
+    db("INSERT INTO cue_aplicador_ropo (tenant_id, nombre, numero_carne_ropo, nivel_capacitacion) "
+       "VALUES (%s, 'Asesora', %s, 'asesor_gip')", (TENANT, f'A-{uuid.uuid4().hex[:6]}'))
+    adviser = db("SELECT id FROM cue_aplicador_ropo WHERE tenant_id = %s AND nombre = 'Asesora' ORDER BY id DESC LIMIT 1",
+                 (TENANT,))[0]['id']
+    _, out = dr.register_direct(TENANT, space_body(), 'user-1')
+    local = out['id'].rsplit(':', 1)[1]
+    status, body = sr.complete_adviser(TENANT, local, {'asesor_id': adviser, 'asesor_validado_el': '2026-12-10'}, 'user-1')
+    assert status == 200 and body['faltan'] == ['aplicador']  # never the spraying's own list
+    legal = _row(out['id'])['campos_legales']
+    assert legal['asesor']['nombre'] == 'Asesora' and legal['faltan'] == ['aplicador']
+    with pytest.raises(sr.RecordError) as e:
+        sr.complete_land_situation(TENANT, local, {'situacion_tierra': 'x'})
+    assert e.value.status == 409
+    with pytest.raises(sr.RecordError) as e:
+        sr.complete_enclosures(TENANT, local, {'recintos': ['a', 'b']})
+    assert e.value.status == 409

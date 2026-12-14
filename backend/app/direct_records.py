@@ -163,14 +163,6 @@ def _crop(tenant: str, body: dict) -> dict:
 
 # --- legal copy -------------------------------------------------------------------------------
 
-def missing(copy: dict) -> List[str]:
-    """What the copy lacks to be sent: a warning in the register, never a block to record."""
-    out = [] if copy.get('numero_registro') else ['numero_registro']
-    if not copy.get('aplicador'):
-        out.append('aplicador')
-    return out
-
-
 def _copy(cur, tenant: str, kind: str, key: str, body: dict, version: int, previous: Optional[dict]) -> dict:
     number = _text(body, 'numero_registro')
     copy: Dict[str, Any] = {
@@ -225,7 +217,7 @@ def _copy(cur, tenant: str, kind: str, key: str, body: dict, version: int, previ
         copy['bbch'] = _text(body, 'bbch')
         copy['equipo_roma'] = _text(body, 'equipo_roma')
         copy['instalacion'] = _facility(tenant, body.get('instalacion_id'))
-    copy['faltan'] = missing(copy)
+    copy['faltan'] = legal_copy.missing(copy)
     return copy
 
 
