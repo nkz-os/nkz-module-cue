@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DIRECT_SEED, DIRECT_SPACE, emptyDirectForm, directBody, directErrorKey, directFormErrors, isDirect, isSendable,
+  cropMatches, DIRECT_SEED, DIRECT_SPACE, emptyDirectForm, directBody, directErrorKey, directFormErrors, isDirect, isSendable,
   isSeedUse, statesTheRest,
 } from './registro';
 
@@ -38,8 +38,10 @@ describe('records made in cue (PND-747/748)', () => {
   });
 
   it('sends a chosen crop instead of its name, and the volume or the surface of a space', () => {
-    expect(directBody(seedForm({ cultivo_ref: 'urn:crop' }))).toMatchObject({ cultivo_ref: 'urn:crop' });
-    expect(directBody(seedForm({ cultivo_ref: 'urn:crop' }))).not.toHaveProperty('cultivo_nombre');
+    const mapa = directBody(seedForm({ cultivo_mapa: '9902000000000000', cultivo_eppo: 'HORVW' }));
+    expect(mapa).toMatchObject({ cultivo_mapa: '9902000000000000', cultivo_eppo: 'HORVW' });
+    expect(mapa).not.toHaveProperty('cultivo_nombre');
+    expect(directBody(seedForm())).not.toHaveProperty('cultivo_mapa');
     expect(directBody(spaceForm())).toMatchObject({ tipo: 'espacio', volumen_m3: 800, instalacion_id: 'urn:building',
       situacion_tierra: 'almacen vacio' });
     expect(directBody(spaceForm())).not.toHaveProperty('superficie_m2');
@@ -65,5 +67,22 @@ describe('records made in cue (PND-747/748)', () => {
     expect(directErrorKey({ error: 'instalacion_not_found' })).toBe('registro.direct.error.instalacion_not_found');
     expect(directErrorKey({ error: 'something_new' })).toBe('registro.direct.error.generic');
     expect(directErrorKey(null)).toBe('registro.direct.error.generic');
+  });
+});
+
+describe('crop search', () => {
+  const crops = [
+    { codigo: '1', nombre: 'Trigo blando', tipo: 'Vegetal', eppo: 'TRZAX' },
+    { codigo: '2', nombre: 'Cebada', tipo: 'Vegetal', eppo: 'HORVX' },
+    { codigo: '3', nombre: 'Judía', tipo: 'Vegetal', eppo: 'PHSVX' },
+  ];
+  it('finds by name without accents or case, and by EPPO code', () => {
+    expect(cropMatches(crops, 'trigo').map((c) => c.codigo)).toEqual(['1']);
+    expect(cropMatches(crops, 'JUDIA').map((c) => c.codigo)).toEqual(['3']);
+    expect(cropMatches(crops, 'horv').map((c) => c.codigo)).toEqual(['2']);
+  });
+  it('shows nothing before two letters, and at most the limit', () => {
+    expect(cropMatches(crops, 't')).toEqual([]);
+    expect(cropMatches([...crops, ...crops, ...crops], 'ceb', 2)).toHaveLength(2);
   });
 });

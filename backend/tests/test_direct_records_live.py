@@ -425,3 +425,42 @@ def test_a_direct_record_is_neither_a_spraying_nor_a_use_of_treated_seed():
     sprayings, uses = sr.without_seed_uses(TENANT, [{'id': seed['id']}, {'id': space['id']}, {'id': 'urn:x:spray'}])
     assert [t['id'] for t in sprayings] == ['urn:x:spray'] and uses == []
     assert not sr.is_seed_use_copy(_row(seed['id'])['campos_legales'])
+
+
+def _mapa_crop(code, name, eppo, tipo='Vegetal'):
+    db('INSERT INTO cue_cultivo_mapa (codigo_cultivo, nombre, tipo, eppo, version_catalogo) VALUES (%s, %s, %s, %s, %s) '
+       'ON CONFLICT (codigo_cultivo) DO UPDATE SET nombre = EXCLUDED.nombre, eppo = EXCLUDED.eppo',
+       (code, name, tipo, eppo, '2026-12-04'))
+
+
+def test_the_form_offers_the_mapa_crops_by_name_and_eppo_and_no_parcel_crop():
+    _mapa_crop('9901000000000000', 'Trigo blando', ['TRZAX'])
+    _mapa_crop('9902000000000000', 'Cebada', ['HORVX', 'HORVW'])
+    status, out = dr.options(TENANT)
+    crops = [c for c in out['cultivos'] if c['codigo'].startswith('99')]
+    assert status == 200
+    assert {(c['codigo'], c['nombre'], c['eppo']) for c in crops} == {
+        ('9901000000000000', 'Trigo blando', 'TRZAX'),
+        ('9902000000000000', 'Cebada', 'HORVX'), ('9902000000000000', 'Cebada', 'HORVW')}
+    assert not any(str(c.get('codigo', '')).startswith('urn:') for c in out['cultivos'])
+
+
+def test_a_mapa_crop_is_recorded_with_its_name_and_eppo():
+    _mapa_crop('9902000000000000', 'Cebada', ['HORVX', 'HORVW'])
+    _, out = dr.register_direct(TENANT, seed_body(cultivo_nombre=None, cultivo_mapa='9902000000000000',
+                                                  cultivo_eppo='HORVW'), 'user-1')
+    legal = _row(out['id'])['campos_legales']
+    assert (legal['cultivo_nombre'], legal['cultivo_eppo'], legal['cultivo_codigo_mapa'], legal['cultivo_fuente'],
+            legal['cultivo_ref']) == ('Cebada', 'HORVW', '9902000000000000', 'catalogo_mapa', None)
+
+
+@pytest.mark.parametrize('over', [
+    {'cultivo_mapa': '0000000000000000', 'cultivo_eppo': 'TRZAX'},   # not in the catalogue
+    {'cultivo_mapa': '9902000000000000', 'cultivo_eppo': 'TRZAX'},   # an EPPO code of another crop
+    {'cultivo_mapa': ['9902000000000000']},                           # not text
+])
+def test_a_mapa_crop_that_does_not_hold_is_refused(over):
+    _mapa_crop('9902000000000000', 'Cebada', ['HORVX', 'HORVW'])
+    with pytest.raises(sr.RecordError) as e:
+        dr.register_direct(TENANT, seed_body(cultivo_nombre=None, **over), 'user-1')
+    assert (e.value.status, e.value.code) == (422, 'cultivo_not_found')

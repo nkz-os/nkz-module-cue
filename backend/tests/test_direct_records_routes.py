@@ -54,22 +54,22 @@ def test_an_unreadable_broker_is_a_503_and_never_a_500(client, monkeypatch):
     assert r.status_code == 503
 
 
-def test_the_options_list_facilities_farms_and_catalogue_crops_only(client, monkeypatch):
+def test_the_options_list_facilities_farms_and_the_mapa_crops(client, monkeypatch):
     def fake(etype, tenant, params=None):
         return {
             'Building': [{'id': 'urn:ngsi-ld:Building:acme:b1', 'type': 'Building', 'name': 'Almacen',
                           'category': ['warehouse']}],
             'AgriGreenhouse': [{'id': 'urn:ngsi-ld:AgriGreenhouse:acme:g1', 'type': 'AgriGreenhouse', 'name': 'Inv'}],
             'AgriFarm': [{'id': 'urn:ngsi-ld:AgriFarm:acme:f1', 'type': 'AgriFarm', 'name': 'Finca'}],
-            'AgriCrop': [{'id': 'urn:ngsi-ld:AgriCrop:acme:trzax', 'type': 'AgriCrop', 'name': 'trigo', 'species': 'TRZAX'},
-                         {'id': 'urn:ngsi-ld:AgriCrop:acme:p-1:declared-1', 'type': 'AgriCrop', 'name': 'trigo'}],
         }[etype]
-    with patch('app.direct_records.query_all', side_effect=fake):
+    mapa = [{'codigo_cultivo': '1', 'nombre': 'Trigo blando', 'tipo': 'Vegetal', 'eppo': ['TRZAX']}]
+    with patch('app.direct_records.query_all', side_effect=fake), \
+            patch('app.direct_records._mapa_crops', return_value=mapa):
         r = client.get(f'{PATH}/opciones', headers=user_headers(monkeypatch, tenant='acme', roles=['Farmer']))
     body = r.get_json()
     assert r.status_code == 200
     assert [i['id'] for i in body['instalaciones']] == ['urn:ngsi-ld:Building:acme:b1', 'urn:ngsi-ld:AgriGreenhouse:acme:g1']
     assert body['instalaciones'][0]['categoria'] == ['warehouse']
     assert body['explotaciones'] == [{'id': 'urn:ngsi-ld:AgriFarm:acme:f1', 'nombre': 'Finca'}]
-    assert body['cultivos'] == [{'id': 'urn:ngsi-ld:AgriCrop:acme:trzax', 'nombre': 'trigo', 'eppo': 'TRZAX'}]
     assert 'L/t' in body['unidades']['semilla']['dosis']
+    assert body['cultivos'] == [{'codigo': '1', 'nombre': 'Trigo blando', 'tipo': 'Vegetal', 'eppo': 'TRZAX'}]

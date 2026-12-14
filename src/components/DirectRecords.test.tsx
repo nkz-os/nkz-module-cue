@@ -8,7 +8,8 @@ vi.mock('@nekazari/sdk', () => ({
 }));
 vi.mock('../services/cueApi', () => ({ directApi: {}, registroApi: {}, maestrosApi: {}, getGestorTargetTenant: () => null }));
 
-const { DirectRecordCard, DirectRecordsBlock, DirectRecordForm } = await import('./DirectRecords');
+const { DirectRecordCard, DirectRecordsBlock, DirectRecordForm, CropPicker } = await import('./DirectRecords');
+const { emptyDirectForm } = await import('../lib/registro');
 
 const row = (over: any = {}): any => ({
   registro_id: 'urn:ngsi-ld:AgriPhytosanitary:acme:seedtreat-1', estado_registro: 'vigente', copia_legal: 'presente',
@@ -21,7 +22,7 @@ const row = (over: any = {}): any => ({
 const OPTIONS = {
   instalaciones: [{ id: 'urn:b', tipo: 'Building', nombre: 'Almacen 1' }],
   explotaciones: [{ id: 'urn:f', nombre: 'Explotacion Ejemplo' }],
-  cultivos: [{ id: 'urn:c', nombre: 'trigo', eppo: 'TRZAX' }],
+  cultivos: [{ codigo: '9901000000000000', nombre: 'Trigo blando', tipo: 'Vegetal', eppo: 'TRZAX' }],
 };
 
 describe('records made in cue', () => {
@@ -51,6 +52,8 @@ describe('records made in cue', () => {
     expect(reader).not.toContain('registro.direct.add');
     const manager = renderToStaticMarkup(<DirectRecordsBlock rows={[]} canManage onChanged={() => {}} renderFooter={() => null} />);
     expect(manager).toContain('registro.direct.add'); // negative control: a manager sees it even with no record
+    expect(manager).toContain('bg-nkz-accent-base'); // the entry point is a primary button
+    expect(manager).toContain('registro.direct.lead');
     expect(renderToStaticMarkup(<DirectRecordsBlock rows={[]} canManage={false} onChanged={() => {}} renderFooter={() => null} />)).toBe('');
   });
 
@@ -58,8 +61,19 @@ describe('records made in cue', () => {
     const html = renderToStaticMarkup(<DirectRecordForm options={OPTIONS} onSaved={() => {}} onClose={() => {}} />);
     expect(html).toContain('registro.direct.hint.semilla');
     expect(html).toContain('Explotacion Ejemplo');
-    expect(html).toContain('trigo (TRZAX)');
+    expect(html).toContain('registro.direct.cropSearch');
+    expect(html).not.toContain('AgriCrop');
     expect(html).toContain('L/1000 seeds');
     expect(html).not.toContain('Almacen 1');
+  });
+});
+
+describe('crop picker', () => {
+  it('shows a chosen MAPA crop by name and EPPO code, never by an id', () => {
+    const form = { ...emptyDirectForm('semilla', 'k'), cultivo_mapa: '9901000000000000', cultivo_eppo: 'TRZAX' };
+    const html = renderToStaticMarkup(<CropPicker crops={OPTIONS.cultivos} form={form} set={() => {}} inputId="c" />);
+    expect(html).toContain('Trigo blando (TRZAX)');
+    expect(html).toContain('registro.direct.cropChange');
+    expect(html).not.toContain('registro.direct.cropSearch');
   });
 });

@@ -152,8 +152,37 @@ def _facility(tenant: str, urn: Any) -> dict:
     return place
 
 
+def _mapa_crops(code: Optional[str] = None) -> List[dict]:
+    """Crops of the MAPA catalogue (name and EPPO codes); one code, or all of them by name."""
+    conn = sr._conn()
+    try:
+        with conn.cursor() as cur:
+            if code is None:
+                cur.execute('SELECT codigo_cultivo, nombre, tipo, eppo FROM cue_cultivo_mapa ORDER BY nombre, codigo_cultivo')
+            else:
+                cur.execute('SELECT codigo_cultivo, nombre, tipo, eppo FROM cue_cultivo_mapa WHERE codigo_cultivo = %s',
+                            (code,))
+            return [dict(r) for r in cur.fetchall()]
+    except psycopg2.Error as exc:
+        logger.exception('MAPA crop read failed')
+        raise sr.RecordError(503, 'ledger_unavailable') from exc
+    finally:
+        conn.close()
+
+
 def _crop(tenant: str, body: dict) -> dict:
-    """The crop: an AgriCrop of the tenant (linked) or a name (free text, flagged without a code)."""
+    """The crop: one of the MAPA catalogue (its name and the EPPO code chosen), an AgriCrop of the tenant
+    (linked), or a name (free text, flagged without a code)."""
+    code = body.get('cultivo_mapa')
+    if code not in (None, ''):
+        found = _mapa_crops(code) if isinstance(code, str) else []
+        eppo = body.get('cultivo_eppo')
+        codes = (found[0]['eppo'] or []) if found else []
+        if not found or (eppo not in (None, '') and eppo not in codes) or (eppo in (None, '') and len(codes) > 1):
+            raise _err('cultivo_not_found')
+        chosen = eppo if eppo not in (None, '') else (codes[0] if codes else None)
+        return {'cultivo_ref': None, 'cultivo_eppo': chosen, 'cultivo_fuente': 'catalogo_mapa',
+                'cultivo_codigo_mapa': code, 'cultivo_nombre': found[0]['nombre']}
     ref = body.get('cultivo_ref')
     if ref not in (None, ''):
         crop = _read(tenant, ref, 'cultivo_not_found')
@@ -339,12 +368,10 @@ def options(tenant: str) -> tuple[int, dict]:
     facilities = [_summary_place(e) for t in FACILITY_TYPES for e in query_all(t, tenant) if isinstance(e, dict)]
     farms = [{'id': e.get('id'), 'nombre': legal_copy._text(legal_copy._attr(e, 'name'))}
              for e in query_all('AgriFarm', tenant) if isinstance(e, dict)]
-    crops = []
-    for e in query_all('AgriCrop', tenant):
-        # A catalogue crop is urn:ngsi-ld:AgriCrop:{tenant}:{key}; a parcel's has one more segment.
-        if isinstance(e, dict) and isinstance(e.get('id'), str) and e['id'].count(':') == 4:
-            eppo, _ = legal_copy.crop_code(e)
-            crops.append({'id': e['id'], 'nombre': legal_copy._text(legal_copy._attr(e, 'name')), 'eppo': eppo})
+    # The MAPA crop list (the one the authorisations name), one entry per EPPO code: a parcel's AgriCrop is a
+    # season of one parcel, never the crop of a seed lot or of a store.
+    crops = [{'codigo': c['codigo_cultivo'], 'nombre': c['nombre'], 'tipo': c['tipo'], 'eppo': eppo}
+             for c in _mapa_crops() for eppo in (c['eppo'] or [None])]
     by_name = lambda item: (item.get('nombre') or '').lower()  # noqa: E731
     return 200, {'instalaciones': sorted(facilities, key=by_name), 'explotaciones': sorted(farms, key=by_name),
                  'cultivos': sorted(crops, key=by_name),

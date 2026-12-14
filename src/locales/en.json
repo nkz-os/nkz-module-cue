@@ -286,7 +286,7 @@
       "save": "Save to the register",
       "choose": "Choose…",
       "noFacilities": "No stores or greenhouses yet. Create them in the platform's entity wizard (Building or Greenhouse).",
-      "cropFreeText": "Other (type it)",
+      "cropFreeText": "Or type the crop name if it is not in the catalogue",
       "missing": "Missing or not valid",
       "notSent": "Not sent to SIEX from here: it stays in the register and the notebook.",
       "hint": {
@@ -345,7 +345,12 @@
         "unidad_dosis_invalid": "The dose unit does not match.",
         "volumen_o_superficie": "Give the volume or the surface, only one.",
         "generic": "It could not be saved."
-      }
+      },
+      "cropSearch": "Search crop: type 2 letters of the name or the EPPO code",
+      "cropResults": "Crops of the MAPA catalogue",
+      "cropNone": "Not in the MAPA catalogue: type the name below.",
+      "cropChange": "Change",
+      "lead": "Seed treated on the farm, stores and permanent closed greenhouses."
     }
   },
   "farm": {

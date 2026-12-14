@@ -1,18 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from '@nekazari/sdk';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { AlertCircle, Loader2, Plus } from 'lucide-react';
 import { directApi } from '../services/cueApi';
 import {
   DirectForm, DirectKind, RegistroRow, SEED_DOSE_UNITS, SEED_QUANTITY_UNITS, SPACE_SURFACE_UNITS, SPACE_VOLUME_UNITS,
   directBody, directErrorKey, directFormErrors, emptyDirectForm, isDirect, missingKey, missingOf, DIRECT_SEED,
+  MapaCrop, cropMatches,
 } from '../lib/registro';
 
 const BUTTON = 'px-2.5 py-1.5 text-xs border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50';
 const INPUT = 'border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-white';
 
 interface Place { id: string; tipo?: string; nombre: string | null; categoria?: string[] }
-interface Crop { id: string; nombre: string | null; eppo: string | null }
-export interface DirectOptions { instalaciones: Place[]; explotaciones: Place[]; cultivos: Crop[] }
+const PRIMARY = 'px-3 py-1.5 text-sm font-medium bg-nkz-accent-base text-white rounded hover:bg-nkz-accent-strong flex items-center gap-1.5 disabled:opacity-50';
+
+export interface DirectOptions { instalaciones: Place[]; explotaciones: Place[]; cultivos: MapaCrop[] }
 
 function newKey(): string {
   return crypto.randomUUID();
@@ -24,6 +26,50 @@ const Field: React.FC<{ id: string; label: string; children: React.ReactNode }> 
     {children}
   </div>
 );
+
+const cropLabel = (c: { nombre: string; eppo: string | null }) => (c.eppo ? `${c.nombre} (${c.eppo})` : c.nombre);
+
+/** The crop: searched in the MAPA catalogue by name or EPPO code; a name typed by hand when it is not there. */
+export const CropPicker: React.FC<{
+  crops: MapaCrop[]; form: DirectForm; set: (patch: Partial<DirectForm>) => void; inputId: string;
+}> = ({ crops, form, set, inputId }) => {
+  const { t } = useTranslation('cue');
+  const [query, setQuery] = useState('');
+  if (form.cultivo_mapa) {
+    const chosen = crops.find((c) => c.codigo === form.cultivo_mapa && (c.eppo || '') === form.cultivo_eppo);
+    return (
+      <div className="flex items-center gap-2">
+        <span className="text-sm font-medium text-gray-900">{chosen ? cropLabel(chosen) : form.cultivo_mapa}</span>
+        <button type="button" className={BUTTON} onClick={() => set({ cultivo_mapa: '', cultivo_eppo: '' })}>
+          {t('registro.direct.cropChange')}
+        </button>
+      </div>
+    );
+  }
+  const matches = cropMatches(crops, query);
+  return (
+    <div className="flex flex-col gap-1">
+      <input id={inputId} type="search" value={query} onChange={(e) => setQuery(e.target.value)} className={INPUT}
+        placeholder={t('registro.direct.cropSearch')} autoComplete="off" />
+      {matches.length > 0 && (
+        <select size={Math.min(matches.length, 8)} aria-label={t('registro.direct.cropResults')} className={INPUT} value=""
+          onChange={(e) => {
+            const [codigo, eppo] = e.target.value.split('|');
+            set({ cultivo_mapa: codigo, cultivo_eppo: eppo || '', cultivo_nombre: '' });
+          }}>
+          {matches.map((c) => (
+            <option key={`${c.codigo}|${c.eppo || ''}`} value={`${c.codigo}|${c.eppo || ''}`}>{cropLabel(c)}</option>
+          ))}
+        </select>
+      )}
+      {query.trim().length >= 2 && matches.length === 0 && (
+        <span className="text-xs text-gray-600">{t('registro.direct.cropNone')}</span>
+      )}
+      <input aria-label={t('registro.direct.field.cultivo_nombre')} type="text" maxLength={200} value={form.cultivo_nombre}
+        onChange={(e) => set({ cultivo_nombre: e.target.value })} className={INPUT} placeholder={t('registro.direct.cropFreeText')} />
+    </div>
+  );
+};
 
 /** Records a treatment of seed or of a closed space (Reg. (UE) 2023/564 annex rows 3 and 2). Nothing is sent until
  * every field the backend asks for is filled; the key made when the form opens makes a retry safe. */
@@ -141,14 +187,7 @@ export const DirectRecordForm: React.FC<{ options: DirectOptions; onSaved: () =>
           </Field>
         )}
         <Field id={id('cultivo')} label={t('registro.direct.field.cultivo')}>
-          <select id={id('cultivo')} value={form.cultivo_ref} onChange={(e) => set({ cultivo_ref: e.target.value })} className={INPUT}>
-            <option value="">{t('registro.direct.cropFreeText')}</option>
-            {options.cultivos.map((c) => <option key={c.id} value={c.id}>{c.eppo ? `${c.nombre || c.eppo} (${c.eppo})` : (c.nombre || c.id)}</option>)}
-          </select>
-          {!form.cultivo_ref && (
-            <input aria-label={t('registro.direct.field.cultivo_nombre')} type="text" maxLength={200} value={form.cultivo_nombre}
-              onChange={(e) => set({ cultivo_nombre: e.target.value })} className={INPUT} placeholder={t('registro.direct.field.cultivo_nombre')} />
-          )}
+          <CropPicker crops={options.cultivos} form={form} set={set} inputId={id('cultivo')} />
         </Field>
         {form.kind === 'espacio' && (
           <Field id={id('situacion')} label={t('registro.direct.field.situacion_tierra')}>
@@ -261,10 +300,16 @@ export const DirectRecordsBlock: React.FC<{
   if (!canManage && direct.length === 0) return null;
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-sm font-semibold text-gray-900">{t('registro.direct.title')}</div>
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-nkz-border rounded-lg p-3">
+        <div>
+          <div className="text-sm font-semibold text-gray-900">{t('registro.direct.title')}</div>
+          <div className="text-xs text-gray-600">{t('registro.direct.lead')}</div>
+        </div>
         {canManage && !open && (
-          <button type="button" onClick={() => setOpen(true)} className={BUTTON}>{t('registro.direct.add')}</button>
+          <button type="button" onClick={() => setOpen(true)} className={PRIMARY}>
+            <Plus className="h-4 w-4" />
+            {t('registro.direct.add')}
+          </button>
         )}
       </div>
       {open && error && <div className="text-xs text-nkz-danger-strong">{error}</div>}
