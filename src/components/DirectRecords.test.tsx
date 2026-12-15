@@ -6,10 +6,10 @@ vi.mock('@nekazari/sdk', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
   useAuth: () => ({ hasAnyRole: () => false }),
 }));
-vi.mock('../services/cueApi', () => ({ directApi: {}, registroApi: {}, maestrosApi: {}, getGestorTargetTenant: () => null }));
+vi.mock('../services/cueApi', () => ({ directApi: {}, registroApi: {}, maestrosApi: {}, catalogosApi: {}, getGestorTargetTenant: () => null }));
 
-const { DirectRecordCard, DirectRecordsBlock, DirectRecordForm, CropPicker } = await import('./DirectRecords');
-const { emptyDirectForm } = await import('../lib/registro');
+const { CompleteDirectForm, DirectRecordCard, DirectRecordsBlock, DirectRecordForm, CropPicker } = await import('./DirectRecords');
+const { emptyDirectForm, LOADING_MASTERS } = await import('../lib/registro');
 
 const row = (over: any = {}): any => ({
   registro_id: 'urn:ngsi-ld:AgriPhytosanitary:acme:seedtreat-1', estado_registro: 'vigente', copia_legal: 'presente',
@@ -25,10 +25,15 @@ const OPTIONS = {
   cultivos: [{ codigo: '9901000000000000', nombre: 'Trigo blando', tipo: 'Vegetal', eppo: 'TRZAX' }],
 };
 
+const noDraft: any = { form: null, setForm: () => {}, openMasters: () => {} };
+const READY: any = { applicators: { state: 'ready', items: [{ id: 7, nombre: 'Ana', activo: true }] }, equipment: { state: 'ready', items: [{ numero: 'R-1', nombre: 'Barra' }] } };
+const show = (over: any = {}) => renderToStaticMarkup(<DirectRecordForm options={OPTIONS} form={emptyDirectForm('semilla', 'k')} setForm={() => {}}
+  masters={READY} onOpenMasters={() => {}} onSaved={() => {}} onClose={() => {}} {...over} />);
+
 describe('records made in cue', () => {
   it('prints a seed treatment with its lot, quantity and farm', () => {
     const html = renderToStaticMarkup(<DirectRecordCard row={row()} />);
-    for (const text of ['PRODUCTO X', 'LOTE-1', 'Explotacion Ejemplo', '2.5 L/t', 'trigo (TRZAX)', 'registro.missing.aplicador',
+    for (const text of ['PRODUCTO X', 'LOTE-1', 'Explotacion Ejemplo', '2.5 L/t', 'trigo (TRZAX)', 'registro.direct.field.aplicador',
       'registro.direct.notSent']) {
       expect(html).toContain(text);
     }
@@ -46,19 +51,19 @@ describe('records made in cue', () => {
 
   it('lists only direct records, and offers the form only to who may record', () => {
     const rows = [row(), row({ registro_id: 't', tipo_registro: 'tratamiento', producto: 'SPRAYED' })];
-    const reader = renderToStaticMarkup(<DirectRecordsBlock rows={rows} canManage={false} onChanged={() => {}} renderFooter={() => null} />);
+    const reader = renderToStaticMarkup(<DirectRecordsBlock draft={noDraft} rows={rows} canManage={false} onChanged={() => {}} renderFooter={() => null} />);
     expect(reader).toContain('PRODUCTO X');
     expect(reader).not.toContain('SPRAYED');
     expect(reader).not.toContain('registro.direct.add');
-    const manager = renderToStaticMarkup(<DirectRecordsBlock rows={[]} canManage onChanged={() => {}} renderFooter={() => null} />);
+    const manager = renderToStaticMarkup(<DirectRecordsBlock draft={noDraft} rows={[]} canManage onChanged={() => {}} renderFooter={() => null} />);
     expect(manager).toContain('registro.direct.add'); // negative control: a manager sees it even with no record
     expect(manager).toContain('bg-nkz-accent-base'); // the entry point is a primary button
     expect(manager).toContain('registro.direct.lead');
-    expect(renderToStaticMarkup(<DirectRecordsBlock rows={[]} canManage={false} onChanged={() => {}} renderFooter={() => null} />)).toBe('');
+    expect(renderToStaticMarkup(<DirectRecordsBlock draft={noDraft} rows={[]} canManage={false} onChanged={() => {}} renderFooter={() => null} />)).toBe('');
   });
 
   it('opens on a seed treatment with the farms and crops to choose', () => {
-    const html = renderToStaticMarkup(<DirectRecordForm options={OPTIONS} onSaved={() => {}} onClose={() => {}} />);
+    const html = show();
     expect(html).toContain('registro.direct.hint.semilla');
     expect(html).toContain('Explotacion Ejemplo');
     expect(html).toContain('registro.direct.cropSearch');
@@ -75,5 +80,38 @@ describe('crop picker', () => {
     expect(html).toContain('Trigo blando (TRZAX)');
     expect(html).toContain('registro.direct.cropChange');
     expect(html).not.toContain('registro.direct.cropSearch');
+  });
+});
+
+describe('applicator, pest, equipment and efficacy', () => {
+  const campos = ['plaga', 'equipo_roma', 'equipo_descripcion', 'eficacia', 'completar'];
+
+  it('offers them to a backend that takes them, and only the applicator to an older one', () => {
+    const now = show({ options: { ...OPTIONS, campos } });
+    for (const id of ['direct-aplicador', 'direct-plaga', 'direct-equipo', 'direct-eficacia']) expect(now).toContain(`id="${id}"`);
+    expect(now).toContain('registro.direct.equipmentMissing');
+    expect(show({ options: { ...OPTIONS, campos }, form: { ...emptyDirectForm('semilla', 'k'), equipo: 'R-1' } })).not.toContain('registro.direct.equipmentMissing');
+    const older = show();
+    expect(older).toContain('id="direct-aplicador"');
+    for (const id of ['direct-plaga', 'direct-equipo', 'direct-eficacia']) expect(older).not.toContain(`id="${id}"`);
+  });
+
+  it('tells an empty master, which leads to the masters, from one that could not be read', () => {
+    const empty = show({ masters: { ...READY, applicators: { state: 'ready', items: [] } } });
+    expect(empty).toContain('registro.direct.noApplicators');
+    expect(empty).toContain('registro.direct.openMasters');
+    const unreadable = show({ masters: { ...READY, applicators: { state: 'error', items: [] } } });
+    expect(unreadable).toContain('registro.direct.applicatorsUnreadable');
+    expect(unreadable).not.toContain('registro.direct.openMasters');
+    const loading = show({ masters: LOADING_MASTERS });
+    expect(loading).not.toContain('registro.direct.noApplicators');
+    expect(loading).not.toContain('registro.direct.applicatorsUnreadable');
+  });
+
+  it('offers to complete what is missing, then only the efficacy, and nothing on an older backend', () => {
+    const button = (over: any) => renderToStaticMarkup(<CompleteDirectForm row={row(over)} onSaved={() => {}} />);
+    expect(button({ equipo_descripcion: null })).toContain('registro.direct.complete');
+    expect(button({ aplicador_nombre: 'Ana', plaga: 'x', equipo_roma: 'R', equipo_descripcion: null })).toContain('registro.direct.stateEfficacy');
+    expect(button({})).toBe('');
   });
 });

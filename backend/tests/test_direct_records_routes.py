@@ -68,8 +68,19 @@ def test_the_options_list_facilities_farms_and_the_mapa_crops(client, monkeypatc
         r = client.get(f'{PATH}/opciones', headers=user_headers(monkeypatch, tenant='acme', roles=['Farmer']))
     body = r.get_json()
     assert r.status_code == 200
+    assert set(body['campos']) == {'plaga', 'equipo_roma', 'equipo_descripcion', 'eficacia', 'completar'}
     assert [i['id'] for i in body['instalaciones']] == ['urn:ngsi-ld:Building:acme:b1', 'urn:ngsi-ld:AgriGreenhouse:acme:g1']
     assert body['instalaciones'][0]['categoria'] == ['warehouse']
     assert body['explotaciones'] == [{'id': 'urn:ngsi-ld:AgriFarm:acme:f1', 'nombre': 'Finca'}]
     assert 'L/t' in body['unidades']['semilla']['dosis']
     assert body['cultivos'] == [{'codigo': '1', 'nombre': 'Trigo blando', 'tipo': 'Vegetal', 'eppo': 'TRZAX'}]
+
+
+@pytest.mark.parametrize('roles,status', [(['Farmer'], 403), (['TechnicalConsultant'], 200)])
+def test_only_a_record_manager_completes_a_record(client, monkeypatch, roles, status):
+    with patch('app.direct_records.complete_direct', return_value=(200, {'id': 'x'})) as complete:
+        r = client.post(f'{PATH}/seedtreat-1/completar', json={'version': 1, 'plaga': 'x'},
+                        headers=user_headers(monkeypatch, tenant='acme', roles=roles))
+    assert r.status_code == status and complete.called is (status == 200)
+    if status == 200:
+        assert complete.call_args[0][:2] == ('acme', 'seedtreat-1')

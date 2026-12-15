@@ -920,6 +920,28 @@ class TestRestOfTheRegister:
     def test_the_total_is_never_guessed(self, dose, unit, area, expected):
         assert sr.total_used({'dosis': dose, 'unidad_dosis': unit, 'superficie_tratada_ha': area}) == expected
 
+    @pytest.mark.parametrize('dose,unit,fields,expected', [
+        (0.5, 'L/m3', {'volumen_m3': 800}, (400.0, 'L')), (0.02, 'kg/m2', {'superficie_m2': 1200}, (24.0, 'kg')),
+        (0.002, 'L/kg', {'cantidad_tratada': 3, 'unidad_cantidad': 't'}, (6.0, 'L')),
+        (0.002, 'kg/kg', {'cantidad_tratada': 500, 'unidad_cantidad': 'kg'}, (1.0, 'kg')),
+        (2, 'L/t', {'cantidad_tratada': 500, 'unidad_cantidad': 'kg'}, (1.0, 'L')),
+        (2, 'kg/t', {'cantidad_tratada': 3, 'unidad_cantidad': 't'}, (6.0, 'kg')),
+        (0.1, 'L/1000 seeds', {'cantidad_tratada': 50000, 'unidad_cantidad': 'semillas'}, (5.0, 'L')),
+        # What does not multiply has no total, never a zero nor a guess.
+        (2, 'L/t', {'cantidad_tratada': 50000, 'unidad_cantidad': 'semillas'}, (None, None)),
+        (0.1, 'kg/1000 seeds', {'cantidad_tratada': 3, 'unidad_cantidad': 't'}, (None, None)),
+        (0.5, 'L/m3', {'superficie_m2': 800}, (None, None)), (2, 'L/t', {'unidad_cantidad': 't'}, (None, None)),
+        (2, 'mL/t', {'cantidad_tratada': 3, 'unidad_cantidad': 't'}, (None, None)),
+        (2, 'g/m3', {'volumen_m3': 800}, (None, None)), (2, 'mL/m2', {'superficie_m2': 8}, (None, None)),
+        (2, 'L/ha', {'volumen_m3': 800, 'superficie_tratada_ha': 1}, (None, None)),
+    ])
+    def test_the_total_of_seed_and_spaces_is_never_guessed(self, dose, unit, fields, expected):
+        assert sr.total_used({'tipo': 'espacio_cerrado', 'dosis': dose, 'unidad_dosis': unit, **fields}) == expected
+
+    def test_every_unit_the_direct_form_takes_has_a_total_with_some_quantity(self):
+        from app import direct_records as dr
+        assert {u.lower() for u in dr.SEED_UNITS + dr.SPACE_UNITS_VOLUME + dr.SPACE_UNITS_SURFACE} == set(sr._DIRECT_TOTALS)
+
     def test_the_export_carries_it(self):
         legal = {'version': 1, 'cultivo_variedad': 'V', 'dosis': 2.0, 'unidad_dosis': 'kg/ha', 'superficie_tratada_ha': 3.0,
                  'aplicador': {'nombre': 'A', 'nif': 'N1'}, 'asesor': {'nombre': 'B', 'nif': 'N2', 'numero_carne_ropo': 'R'},

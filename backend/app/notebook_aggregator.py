@@ -401,6 +401,10 @@ def direct_record_rows(register: List[dict]) -> tuple[List[dict], List[dict]]:
             'producto': r.get('producto') or '',
             'numero_registro': r.get('numero_registro') or '',
             'dosis': _amount(r.get('dosis'), r.get('unidad_dosis')),
+            'plaga': r.get('plaga') or '',
+            'total': _amount(r.get('cantidad_total'), r.get('cantidad_total_unidad')),
+            'equipo': r.get('equipo_roma') or (f"{r['equipo_descripcion']} (sin ROMA)" if r.get('equipo_descripcion') else ''),
+            'eficacia': EFFICACY_TEXT.get(r.get('eficacia'), r.get('eficacia') or ''),
             'aplicador': _row_applicator(r),
             'observaciones': r.get('observaciones') or '',
             'faltan': r.get('faltan') or [],
@@ -418,7 +422,7 @@ def direct_record_rows(register: List[dict]) -> tuple[List[dict], List[dict]]:
             spaces.append(dict(common, instalacion=f'{name} ({facility})' if facility else name, dimension=dimension,
                                direccion=r.get('instalacion_direccion') or '',
                                cultivo=common['cultivo'] or r.get('situacion_tierra') or '',
-                               bbch=r.get('bbch') or '', equipo_roma=r.get('equipo_roma') or ''))
+                               bbch=r.get('bbch') or ''))
     return seed, spaces
 
 

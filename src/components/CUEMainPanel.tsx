@@ -4,6 +4,7 @@ import { SlotShell } from '@nekazari/viewer-kit';
 import { Loader2, AlertCircle, Plus, Search } from 'lucide-react';
 import { CuadernoCampanyaPanel } from './CuadernoCampanyaPanel';
 import { RegistroFitosanitarioPanel } from './RegistroFitosanitarioPanel';
+import type { DirectForm } from '../lib/registro';
 import { MaestrosPanel } from './MaestrosPanel';
 import { ExplotacionList } from './ExplotacionList';
 import { ExplotacionForm } from './ExplotacionForm';
@@ -24,6 +25,8 @@ export const CUEMainPanel: React.FC = () => {
   const { t } = useTranslation('cue');
   const [activeTab, setActiveTab] = useState<TabId>('cuaderno');
   const [selectedEntity, setSelectedEntity] = useState<any>(null);
+  // Kept here so that going to the masters and back loses nothing typed.
+  const [directForm, setDirectForm] = useState<DirectForm | null>(null);
   const [mode, setMode] = useState<ViewMode>('list');
   const [farmsForSubmit, setFarmsForSubmit] = useState<any[]>([]);
 
@@ -390,7 +393,9 @@ export const CUEMainPanel: React.FC = () => {
       case 'cuaderno':
         return React.createElement(CuadernoCampanyaPanel, null);
       case 'registro':
-        return React.createElement(RegistroFitosanitarioPanel, null);
+        return React.createElement(RegistroFitosanitarioPanel, {
+          draft: { form: directForm, setForm: setDirectForm, openMasters: () => setActiveTab('maestros') },
+        });
       case 'maestros':
         return React.createElement(MaestrosPanel, null);
       case 'explotaciones':

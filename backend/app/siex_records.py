@@ -818,11 +818,15 @@ def last_enclosures(tenant: str, parcel_urn: str) -> List[str]:
     return row['recintos'] if row and isinstance(row['recintos'], list) else []
 
 
-def _complete(tenant: str, entity_id: str, change, what: str, trace: Optional[dict] = None) -> tuple[int, dict]:
+def _complete(tenant: str, entity_id: str, change, what: str, trace: Optional[dict] = None, *,
+              seen: Optional[int] = None, attrs_of=None) -> tuple[int, dict]:
     """Complete the legal copy of a record with what ``change`` returns (None = nothing to change).
 
     A new version, the previous one kept; the missing fields are worked out again from the whole copy.
     ``trace`` (who, when and why) is kept on the previous version, as ``sustituida_por``.
+    ``seen``: the version the caller completes; another one is a conflict, so two people never overwrite each other.
+    ``attrs_of`` (records whose broker attributes come from the copy alone): the broker record and the applicator
+    of the ledger row follow the completed copy, in the same transaction.
     """
     urn = record_urn('AgriPhytosanitary', tenant, entity_id)
     conn = _conn()
@@ -846,6 +850,8 @@ def _complete(tenant: str, entity_id: str, change, what: str, trace: Optional[di
                 if changes is None:
                     return 200, {'id': urn, 'estado': 'vigente', 'version': row['version'],
                                  **_summary(row.get('validacion_estado'), legal)}
+                if seen is not None and seen != row['version']:
+                    raise RecordError(409, 'record_changed', id=urn, version=row['version'])
                 updated = dict(legal, **changes, version=row['version'] + 1)
                 updated['faltan'] = legal_copy.missing(updated)
                 replaced = row
@@ -858,6 +864,11 @@ def _complete(tenant: str, entity_id: str, change, what: str, trace: Optional[di
                     (psycopg2.extras.Json(updated), urn),
                 )
                 version = cur.fetchone()['version']
+                if attrs_of is not None:
+                    attrs = attrs_of(updated)
+                    cur.execute('UPDATE cue_registro_siex SET snapshot = %s, aplicador_id = %s WHERE urn = %s',
+                                (psycopg2.extras.Json(attrs), (updated.get('aplicador') or {}).get('id'), urn))
+                    _broker_overwrite('AgriPhytosanitary', tenant, entity_id, attrs, set(row['snapshot'] or {}) - set(attrs))
                 logger.info('siex record completed',
                             extra={'tenant': tenant, 'urn': urn, 'version': version, 'campo': what})
                 return 200, {'id': urn, 'estado': 'vigente', 'version': version,
@@ -1114,7 +1125,7 @@ def state(tenant: str, urn: str, proposed_applicator: Optional[str] = None) -> t
 _VERSION_FIELDS = ('dia', 'hora_inicio', 'producto', 'numero_registro', 'dosis', 'unidad_dosis',
                    'superficie_tratada_ha', 'plaga', 'bbch', 'cultivo_nombre', 'cultivo_eppo', 'situacion_tierra',
                    'recintos_sigpac', 'equipo_roma', 'cultivo_variedad', 'eficacia', 'observaciones',
-                   'tipo', 'lote', 'cantidad_semilla_kg')
+                   'tipo', 'lote', 'cantidad_semilla_kg', 'equipo_descripcion')
 # Per kind of change, where the reason of the change that ended the version is kept.
 _VERSION_REASON = {'reemplazo': 'sustituida_por', 'complecion': 'sustituida_por', 'restauracion': 'restauracion'}
 
@@ -1303,15 +1314,32 @@ EXPORT_COLUMNS = (
     # Appended (2026-12, PND-581): where the facility or the farm is (art. 1.2), and what the record should state
     # and does not, worked out on reading (`plaga`, `cultivo_sin_eppo`); unlike `faltan` it holds nothing back.
     'instalacion_direccion', 'explotacion_direccion', 'avisos_registro',
+    # Appended (2026-12, PND-581): the equipment of a record made in cue, when it has no ROMA number.
+    'equipo_descripcion',
 )
 
 # Dose unit (lower case) -> unit of the total, and how many dose units make one of it.
 _TOTAL_UNITS = {'l/ha': ('L', 1), 'ml/ha': ('L', 1000), 'kg/ha': ('kg', 1), 'g/ha': ('kg', 1000)}
+# Seed and closed spaces: dose unit -> unit of the total, the field it multiplies and, for seed, what one unit of each
+# quantity is worth in it. A pair not listed (a dose by weight of a number of seeds) has no total.
+_DIRECT_TOTALS = {f'{name.lower()}/{per}': (name, field, worth) for name in ('L', 'kg') for per, field, worth in (
+    ('m3', 'volumen_m3', None), ('m2', 'superficie_m2', None),
+    ('kg', 'cantidad_tratada', {'kg': Decimal(1), 't': Decimal(1000)}),
+    ('t', 'cantidad_tratada', {'kg': Decimal('0.001'), 't': Decimal(1)}),
+    ('1000 seeds', 'cantidad_tratada', {'semillas': Decimal('0.001')}))}
 
 
 def total_used(legal: dict) -> Tuple[Optional[float], Optional[str]]:
-    """Kilograms or litres used in the whole treatment; (None, None) unless the dose is per hectare."""
-    unit, divisor = _TOTAL_UNITS.get(str(legal.get('unidad_dosis') or '').strip().lower(), (None, 1))
+    """Kilograms or litres used in the whole treatment; (None, None) when the dose and the quantity do not multiply."""
+    dose_unit = str(legal.get('unidad_dosis') or '').strip().lower()
+    if legal.get('tipo') in (DIRECT_SEED, DIRECT_SPACE):
+        unit, field, worth = _DIRECT_TOTALS.get(dose_unit, (None, None, None))
+        factor = Decimal(1) if worth is None else worth.get(legal.get('unidad_cantidad'))
+        dose, quantity = legal.get('dosis'), legal.get(field) if field else None
+        if unit is None or factor is None or not dose or not quantity:
+            return None, None
+        return float(Decimal(str(dose)) * Decimal(str(quantity)) * factor), unit
+    unit, divisor = _TOTAL_UNITS.get(dose_unit, (None, 1))
     dose, area = legal.get('dosis'), legal.get('superficie_tratada_ha')
     if unit is None or not dose or not area:
         return None, None
@@ -1389,7 +1417,8 @@ def _export_row(r: dict) -> dict:
                     'instalacion_nombre': facility.get('nombre'),
                     'instalacion_direccion': place_text(facility) or None,
                     'explotacion_nombre': (legal.get('explotacion') or {}).get('nombre'),
-                    'explotacion_direccion': place_text(legal.get('explotacion')) or None})
+                    'explotacion_direccion': place_text(legal.get('explotacion')) or None,
+                    'equipo_descripcion': legal.get('equipo_descripcion')})
     elif is_seed_use_copy(legal):
         row.update({'tipo_registro': legal_copy.SEED_USE, 'siembra_id': legal.get('siembra_id'),
                     'semilla_lote': legal.get('lote'), 'semilla_kg': legal.get('cantidad_semilla_kg'),

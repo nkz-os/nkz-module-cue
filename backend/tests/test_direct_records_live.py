@@ -13,7 +13,7 @@ import requests
 from app import direct_records as dr
 from app import siex_records as sr
 from tests.test_siex_records_live import (  # noqa: F401  (live_env is an autouse fixture)
-    CTX, ORION, PG, TENANT, VALIDATIONS, _headers, broker_get, db, live_env, make_crop, make_op,
+    CTX, ORION, PG, TENANT, VALIDATIONS, _applicator, _headers, broker_get, db, live_env, make_crop, make_op,
 )
 
 pytestmark = pytest.mark.skipif(not (PG and ORION and CTX), reason='live services not configured')
@@ -342,12 +342,13 @@ def test_the_register_export_prints_a_direct_record_with_its_own_columns():
         ('tratamiento_semilla', None, None, 2.5, 'L/t')
     assert (s['cantidad_tratada'], s['cantidad_tratada_unidad'], s['semilla_lote'], s['explotacion_nombre']) == \
         (3, 't', 'LOTE-SEM-1', 'Explotacion Ejemplo')
-    assert s['cantidad_total'] is None and s['copia_legal'] == 'presente'
+    assert (s['cantidad_total'], s['cantidad_total_unidad'], s['copia_legal']) == (7.5, 'L', 'presente')
+    assert (b['cantidad_total'], b['cantidad_total_unidad']) == (400, 'L')
     assert (b['tipo_registro'], b['volumen_m3'], b['superficie_m2'], b['instalacion_id'], b['instalacion_tipo'],
             b['instalacion_nombre'], b['situacion_tierra']) == \
         ('espacio_cerrado', 800, None, building, 'Building', 'Almacen 1', 'almacen de grano vacio')
     assert len(sr.csv_row(b)) == len(sr.EXPORT_COLUMNS)
-    assert sr.EXPORT_COLUMNS[-11:-3] == ('cantidad_tratada', 'cantidad_tratada_unidad', 'volumen_m3', 'superficie_m2',
+    assert sr.EXPORT_COLUMNS[-12:-4] == ('cantidad_tratada', 'cantidad_tratada_unidad', 'volumen_m3', 'superficie_m2',
                                       'instalacion_id', 'instalacion_tipo', 'instalacion_nombre', 'explotacion_nombre')
 
 
@@ -466,3 +467,137 @@ def test_a_mapa_crop_that_does_not_hold_is_refused(over):
     with pytest.raises(sr.RecordError) as e:
         dr.register_direct(TENANT, seed_body(cultivo_nombre=None, **over), 'user-1')
     assert (e.value.status, e.value.code) == (422, 'cultivo_not_found')
+
+
+# --- applicator, pest, equipment and efficacy (PND-581) --------------------------------------------
+
+def _local(out):
+    return out['id'].rsplit(':', 1)[1]
+
+
+def _complete(out, **body):
+    return dr.complete_direct(TENANT, _local(out), body, 'user-2')
+
+
+def _refusal(call, *args, **kw):
+    with pytest.raises(sr.RecordError) as e:
+        call(*args, **kw)
+    return e.value.status, e.value.code
+
+
+@pytest.mark.parametrize('make', [seed_body, space_body])
+def test_the_four_facts_are_in_the_copy_and_in_the_official_attributes(make):
+    who = _applicator()
+    _, out = dr.register_direct(TENANT, make(aplicador_id=who, plaga='Carbon', equipo_roma='ROMA-1', eficacia='good',
+                                             observaciones='nota'), 'user-1')
+    row = _row(out['id'])
+    legal = row['campos_legales']
+    assert (legal['plaga'], legal['equipo_roma'], legal['eficacia'], legal['aplicador']['id'], row['aplicador_id']) == \
+        ('Carbon', 'ROMA-1', 'good', who, who)
+    assert out['faltan'] == [] and 'cantidad_total' not in legal  # worked out on reading, never stored
+    _, rec = broker_get(out['id'])
+    machine = rec['machine'] if isinstance(rec['machine'], dict) else rec['machine'][0]
+    assert (rec['infection'], machine, rec['efficacy'], rec['detail']) == \
+        ('Carbon', {'idmachine': 'ROMA-1'}, {'name': 'good'}, 'nota')
+
+
+def test_the_api_still_takes_a_record_without_them():
+    status, out = dr.register_direct(TENANT, space_body(), 'user-1')
+    assert status == 201 and out['faltan'] == ['aplicador']
+
+
+def test_equipment_without_a_roma_number_stays_in_the_copy():
+    _, out = dr.register_direct(TENANT, space_body(equipo_descripcion='Mochila manual'), 'user-1')
+    assert _row(out['id'])['campos_legales']['equipo_descripcion'] == 'Mochila manual'
+    assert 'machine' not in broker_get(out['id'])[1]
+    assert _refusal(dr.register_direct, TENANT, space_body(equipo_roma='R', equipo_descripcion='M'), 'u') == \
+        (422, 'equipo_roma_o_descripcion')
+    assert _refusal(dr.register_direct, TENANT, space_body(eficacia='great'), 'u') == (422, 'eficacia_invalid')
+
+
+def test_completing_fills_the_gaps_in_a_new_version_and_keeps_the_previous_one():
+    left = _applicator(activo=False)  # made the treatment and left since
+    body = seed_body()
+    _, out = dr.register_direct(TENANT, body, 'user-1')
+    before = _row(out['id'])['campos_legales']
+    status, done = _complete(out, version=1, aplicador_id=left, plaga='Carbon', equipo_descripcion='Mezcladora')
+    assert (status, done['version'], done['faltan']) == (200, 2, [])
+    row = _row(out['id'])
+    assert (row['version'], row['aplicador_id'], row['campos_legales']['aplicador']['id']) == (2, left, left)
+    changed = {'version', 'aplicador', 'plaga', 'equipo_descripcion', 'faltan'}
+    assert {k: v for k, v in row['campos_legales'].items() if k not in changed} == \
+        {k: v for k, v in before.items() if k not in changed}
+    rec = broker_get(out['id'])[1]
+    assert rec['infection'] == 'Carbon' and rec['name'] == 'PRODUCTO X'
+    [kept] = db('SELECT version, motivo, aplicador_id, campos_legales, validacion_detalle FROM cue_registro_siex_version '
+                'WHERE urn = %s', (out['id'],))
+    assert (kept['version'], kept['motivo'], kept['aplicador_id'], kept['campos_legales']) == (1, 'complecion', None, before)
+    assert (kept['validacion_detalle']['sustituida_por']['motivo'],
+            kept['validacion_detalle']['sustituida_por']['por']) == ('completado', 'user-2')
+    # The request that made the record is still recognised.
+    assert dr.register_direct(TENANT, body, 'user-1')[1]['version'] == 2
+
+
+def test_only_gaps_are_filled_and_the_efficacy_may_be_corrected():
+    _, out = dr.register_direct(TENANT, space_body(plaga='Gorgojo', equipo_roma='ROMA-1', aplicador_id=_applicator()), 'u')
+    for over in ({'plaga': 'Otra'}, {'equipo_roma': 'ROMA-2'}, {'equipo_descripcion': 'Mochila'},
+                 {'aplicador_id': _applicator()}):
+        assert _refusal(_complete, out, version=1, **over) == (409, 'field_already_stated')
+    assert _row(out['id'])['version'] == 1
+    assert _complete(out, version=1, eficacia='good')[1]['version'] == 2
+    assert _complete(out, version=2, eficacia='poor')[1]['version'] == 3
+    assert broker_get(out['id'])[1]['efficacy'] == {'name': 'poor'}
+    # The same answer sent again changes nothing, whatever version it names.
+    assert _complete(out, version=2, eficacia='poor')[1]['version'] == 3
+
+
+def test_what_cannot_be_completed_is_refusal():
+    _, out = dr.register_direct(TENANT, seed_body(), 'user-1')
+    assert _refusal(_complete, out, plaga='x') == (400, 'version_invalid')
+    assert _refusal(_complete, out, version=1) == (400, 'nothing_to_complete')
+    assert _refusal(_complete, out, version=1, aplicador_id=_applicator(tenant='tenant-b')) == (422, 'aplicador_not_found')
+    _, use = sr.register(TENANT, 'AgriPhytosanitary', {'operation_id': make_op()})
+    assert _refusal(dr.complete_direct, TENANT, _local(use), {'version': 1, 'plaga': 'x'}, 'u') == (422, 'not_a_direct_record')
+    assert _refusal(dr.complete_direct, 'tenant-b', _local(out), {'version': 1, 'plaga': 'x'}, 'u') == (404, 'record_not_found')
+    sr.withdraw(TENANT, 'AgriPhytosanitary', _local(out), 'duplicado', 'u')
+    assert _refusal(_complete, out, version=1, plaga='x') == (410, 'record_withdrawn')
+
+
+@pytest.mark.parametrize('second', [{'plaga': 'Otra'}, {'equipo_roma': 'ROMA-2'}])
+def test_two_people_completing_at_once_never_overwrite_each_other(monkeypatch, second):
+    import threading
+    import time
+    _, out = dr.register_direct(TENANT, seed_body(), 'user-1')
+    real, slow, results = sr._broker_overwrite, threading.Event(), {}
+
+    def overwrite(*args):
+        slow.set()
+        time.sleep(1.0)  # the first holds its uncommitted version while the second arrives
+        return real(*args)
+
+    monkeypatch.setattr(sr, '_broker_overwrite', overwrite)
+
+    def call(name, body):
+        try:
+            results[name] = dr.complete_direct(TENANT, _local(out), dict(body, version=1), name)[0]
+        except sr.RecordError as exc:
+            results[name] = (exc.status, exc.code)
+
+    threads = [threading.Thread(target=call, args=a) for a in (('first', {'plaga': 'Carbon'}), ('second', second))]
+    threads[0].start()
+    assert slow.wait(5)
+    threads[1].start()
+    for t in threads:
+        t.join(10)
+    assert results['first'] == 200 and results['second'][0] == 409
+    legal = _row(out['id'])['campos_legales']
+    assert (legal['version'], legal['plaga'], legal['equipo_roma']) == (2, 'Carbon', None)
+    assert 'machine' not in broker_get(out['id'])[1]
+
+
+def test_a_broker_failure_while_completing_leaves_nothing_half_done(monkeypatch):
+    _, out = dr.register_direct(TENANT, seed_body(), 'user-1')
+    before = _row(out['id'])
+    monkeypatch.setattr(sr, 'append_attrs', lambda *a: (502, {}))
+    assert _refusal(_complete, out, version=1, plaga='Carbon', aplicador_id=_applicator()) == (502, 'broker_write_failed')
+    assert _row(out['id']) == before and _versions(out['id']) == []

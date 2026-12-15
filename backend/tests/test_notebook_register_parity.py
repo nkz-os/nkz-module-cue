@@ -188,7 +188,8 @@ def test_notices_are_worked_out_on_reading_and_hold_nothing_back():
     assert sr._export_row(row)['avisos_registro'] == ['plaga', 'cultivo_sin_eppo']
     assert sr.not_submittable(row) == []  # `faltan` alone holds a submission back
     assert sr._export_row(env.record(OP + 'x', legal={'cultivo_nombre': 'Trigo', 'cultivo_eppo': 'TRZAX'}))['avisos_registro'] is None
-    # A treatment of seed has no field for the pest: it is not asked for what it cannot state.
     seed = _direct('seed', tipo='tratamiento_semilla')
-    seed['campos_legales']['plaga'] = None
+    seed['campos_legales'].update(plaga=None, equipo_roma=None)
+    assert sr._export_row(seed)['avisos_registro'] == ['plaga', 'equipo']
+    seed['campos_legales'].update(plaga='Carbon', equipo_descripcion='Mezcladora')  # no ROMA number, but identified
     assert sr._export_row(seed)['avisos_registro'] is None
