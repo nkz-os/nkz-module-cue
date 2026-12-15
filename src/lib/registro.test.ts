@@ -2,7 +2,7 @@ import { efficacyKey, noticeKeys } from './registro';
 import { describe, expect, it } from 'vitest';
 import {
   RegistroRow, canChooseEnclosures, completionErrorKey, confirmedEnclosures, cropOrSituation, entityIdOf,
-  exceedsEnclosures, causeKey, isSendable, landSituationError,
+  exceedsEnclosures, causeKey, isSendable, shownMissing, landSituationError,
   missingKey, needsLandSituation, pendingOf, reasonError, registerErrorKey, ruleKey, rowsOf, validationKey,
   warnBeforeExport,
 } from './registro';
@@ -18,6 +18,14 @@ const row = (over: Partial<RegistroRow> = {}): RegistroRow => ({
 });
 
 describe('registro', () => {
+  it('lists what the record should also state without holding it back', () => {
+    const r = row({ avisos_registro: ['plaga', 'cultivo_sin_eppo'] });
+    expect(shownMissing(r)).toEqual(['plaga', 'cultivo_sin_eppo']);
+    expect(shownMissing(r).map(missingKey)).toEqual(['registro.missing.plaga', 'registro.missing.cultivo_sin_eppo']);
+    expect(isSendable(r)).toBe(true);
+    expect(shownMissing(row({ faltan: ['dosis'] }))).toEqual(['dosis']); // an older backend
+  });
+
   it('takes the entity id from the record urn', () => {
     expect(entityIdOf('urn:ngsi-ld:AgriPhytosanitary:acme:op-1')).toBe('op-1');
   });

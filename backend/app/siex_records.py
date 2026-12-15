@@ -26,7 +26,8 @@ from . import legal_copy
 from .applicator_ref import applicator_id, applicator_ref
 from .common.db import get_postgres_url
 from .notebook_aggregator import (
-    DIRECT_SEED, DIRECT_SPACE, _fetch_record_states, _op_date, _unwrap, fertilization_fields, spraying_fields,
+    DIRECT_SEED, DIRECT_SPACE, _fetch_record_states, _op_date, _unwrap, fertilization_fields, place_text,
+    spraying_fields,
 )
 from .rules.engine import RulesUnavailable, assess_tratamiento
 from .orion_client import (
@@ -1299,6 +1300,9 @@ EXPORT_COLUMNS = (
     # volume or surface of the space, the facility treated and the farm. Seed lot: `semilla_lote`.
     'cantidad_tratada', 'cantidad_tratada_unidad', 'volumen_m3', 'superficie_m2',
     'instalacion_id', 'instalacion_tipo', 'instalacion_nombre', 'explotacion_nombre',
+    # Appended (2026-12, PND-581): where the facility or the farm is (art. 1.2), and what the record should state
+    # and does not, worked out on reading (`plaga`, `cultivo_sin_eppo`); unlike `faltan` it holds nothing back.
+    'instalacion_direccion', 'explotacion_direccion', 'avisos_registro',
 )
 
 # Dose unit (lower case) -> unit of the total, and how many dose units make one of it.
@@ -1366,6 +1370,9 @@ def _export_row(r: dict) -> dict:
         'recintos_avisos': ['superficie_mayor_que_recintos'] if legal_copy.exceeds_enclosures(legal) else None,
         # JSON only (not a column): what the screen shows to choose the treated ones.
         'recintos_parcela_detalle': candidates,
+        # JSON only, for the notebook's workbook: what the broker record was written with.
+        'volumen_caldo_l_ha': _snap(snap, 'soup'), 'producto_lote': _snap(snap, 'batch'),
+        'avisos_registro': legal_copy.notices(legal) or None,
     })
     row.update({'copia_legal': 'presente' if legal.get('version') == r['version'] else 'desfasada',
                 'fecha': legal.get('dia'), 'aplicador_nombre': applicator.get('nombre'),
@@ -1380,7 +1387,9 @@ def _export_row(r: dict) -> dict:
                     'volumen_m3': legal.get('volumen_m3'), 'superficie_m2': legal.get('superficie_m2'),
                     'instalacion_id': facility.get('id'), 'instalacion_tipo': facility.get('tipo'),
                     'instalacion_nombre': facility.get('nombre'),
-                    'explotacion_nombre': (legal.get('explotacion') or {}).get('nombre')})
+                    'instalacion_direccion': place_text(facility) or None,
+                    'explotacion_nombre': (legal.get('explotacion') or {}).get('nombre'),
+                    'explotacion_direccion': place_text(legal.get('explotacion')) or None})
     elif is_seed_use_copy(legal):
         row.update({'tipo_registro': legal_copy.SEED_USE, 'siembra_id': legal.get('siembra_id'),
                     'semilla_lote': legal.get('lote'), 'semilla_kg': legal.get('cantidad_semilla_kg'),

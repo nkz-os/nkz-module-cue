@@ -54,7 +54,20 @@
     "colCrop": "Crop",
     "colArea": "Area",
     "fastPlansTitle": "Signed Fertilization Plans (FaST — RD 1051/2022)",
-    "noIssues": "No inspection issues detected for this campaign."
+    "noIssues": "No inspection issues detected for this campaign.",
+    "colState": "State",
+    "unregisteredTitle": "Not registered in CUE: not part of the register",
+    "unregisteredKind": {
+      "tratamiento": "Treatment",
+      "uso_semilla_tratada": "Use of treated seed",
+      "fertilizacion": "Fertilization"
+    },
+    "unregisteredState": {
+      "sin_registrar": "Completed, not registered",
+      "sin_completar": "Finished, not completed"
+    },
+    "kpiSprayingRegistered": "Registered treatments",
+    "kpiFertilizationRegistered": "Registered fertilizations"
   },
   "masters": {
     "romaTab": "ROMA Equipment (ITEAF)",
@@ -149,6 +162,8 @@
       "lote": "lot of the seed sown",
       "cantidad_semilla_kg": "kilograms of seed sown",
       "cultivo": "crop sown",
+      "plaga": "target pest",
+      "cultivo_sin_eppo": "EPPO code of the crop",
       "other": "another required field"
     },
     "legalCopy": {
@@ -350,7 +365,8 @@
       "cropResults": "Crops of the MAPA catalogue",
       "cropNone": "Not in the MAPA catalogue: type the name below.",
       "cropChange": "Change",
-      "lead": "Seed treated on the farm, stores and permanent closed greenhouses."
+      "lead": "Seed treated on the farm, stores and permanent closed greenhouses.",
+      "address": "Address"
     }
   },
   "farm": {

@@ -16,6 +16,7 @@ from app.cue_api import app
 from tests.auth_helpers import user_headers
 from app.exporters import export_notebook_html, export_notebook_pdf, export_notebook_xlsx
 from app.notebook_aggregator import build_campaign_notebook
+from tests import notebook_env
 from app.rules.engine import validate_fertilizacion_campanya
 
 
@@ -104,27 +105,13 @@ def _sample_orion_data():
     return farms, parcels, ops
 
 
-def _phyto_registered(tenant, entity_type, urns):
-    return {u: 'vigente' for u in urns} if entity_type == 'AgriPhytosanitary' else {}
-
-
-def _phyto_copies(tenant, urns):
-    """Treatments read their record's copy (state + legal fields): every one current, nothing completed in CUE."""
-    return {u: {'estado': 'vigente', 'campos_legales': {}} for u in urns}
+SPRAY = 'urn:ngsi-ld:AgriParcelOperation:acme:op-spray'
+FERT = 'urn:ngsi-ld:AgriParcelOperation:acme:op-fert'
 
 
 class TestCampaignNotebookAggregator:
     def test_aggregates_all_sources_and_flags_zvn_and_expired_iteaf(self):
         farms, parcels, ops = _sample_orion_data()
-
-        def _fake_query(etype, tenant, params=None):
-            if etype == 'AgriFarm':
-                return 200, farms
-            if etype == 'AgriParcel':
-                return 200, parcels
-            if etype == 'AgriParcelOperation':
-                return 200, ops
-            return 200, []
 
         expired = date.today() - timedelta(days=10)
         equipos = [{'id': 1, 'nombre': 'Pulverizador 1', 'numero_roma': '31/12345', 'fecha_proxima_iteaf': expired}]
@@ -139,14 +126,9 @@ class TestCampaignNotebookAggregator:
             'sheets': [],
         }
 
-        with patch('app.orion_client.query_entities', side_effect=_fake_query), \
-             patch('app.notebook_aggregator._fetch_legal_masters', return_value=(equipos, aplicadores)), \
-             patch('app.notebook_aggregator.load_holders', return_value={}), \
-             patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
-             patch('app.notebook_aggregator._fetch_direct_records', return_value=[]), \
-             patch('app.notebook_aggregator._fetch_record_copies', side_effect=_phyto_copies), \
-             patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=fast_plan):
-            nb = build_campaign_notebook('acme', 2026, vulnerable_zone=True)
+        sources = {'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': ops}
+        nb = notebook_env.build(sources, [notebook_env.record(SPRAY)], {FERT: 'vigente'}, masters=(equipos, aplicadores),
+                                fast_plan=fast_plan, vulnerable_zone=True)
 
         assert nb['resumen']['total_parcelas'] == 1
         assert nb['resumen']['tratamientos'] == 1
@@ -161,12 +143,19 @@ class TestCampaignNotebookAggregator:
         assert 'ITEAF_CADUCADA' in codes
         assert 'ZVN_LIMITE_N_ORGANICO_EXCEDIDO' in codes
         assert 'SIN_PLAN_ABONADO_FIRMADO' not in codes
-        # Only current SIEX records are submitted: the unregistered fertilization is flagged.
         assert nb['tratamientos_fitosanitarios'][0]['registro_siex'] == 'vigente'
-        assert nb['fertilizaciones'][0]['registro_siex'] == 'pendiente'
+        assert 'PENDIENTE_REGISTRAR' not in codes
+        # Never recorded: out of the table, in the list of what the register lacks; its nitrogen still counts.
+        nb = notebook_env.build(sources, [notebook_env.record(SPRAY)], vulnerable_zone=True)
+        assert nb['fertilizaciones'] == [] and [p['operation_id'] for p in nb['sin_registrar']] == [FERT]
         pending = [i for i in nb['incidencias'] if i.get('codigo') == 'PENDIENTE_REGISTRAR']
-        assert [i['bloque'] for i in pending] == ['fertilizacion']
-        assert 'SIEX' not in pending[0]['mensaje']
+        assert [i['bloque'] for i in pending] == ['fertilizacion'] and 'SIEX' not in pending[0]['mensaje']
+        assert 'ZVN_LIMITE_N_ORGANICO_EXCEDIDO' in {i.get('codigo') for i in nb['incidencias']}
+        # Withdrawn: not printed, only counted.
+        nb = notebook_env.build(sources, [notebook_env.record(SPRAY)], {FERT: 'anulado'}, vulnerable_zone=True)
+        assert nb['fertilizaciones'] == [] and nb['sin_registrar'] == []
+        assert nb['resumen']['fertilizaciones_anuladas'] == 1
+        assert 'Fertilizaciones anuladas en la campaña: 1' in export_notebook_html(nb)
 
     def test_a_withdrawn_record_is_not_pending(self):
         from app import notebook_aggregator as na
@@ -175,46 +164,19 @@ class TestCampaignNotebookAggregator:
             na._mark_registration('acme', rows, 'AgriPhytosanitary', 'x', found)
         assert found == [] and [r['registro_siex'] for r in rows] == ['anulado', 'vigente']
 
-    def test_the_applicator_the_operation_names_is_printed_from_the_master(self):
+    def test_the_applicator_is_the_one_the_record_froze(self):
         farms, parcels, ops = _sample_orion_data()
-        spray = dict(ops[0])
-        spray.pop('applicatorRopo')
-        spray['operator'] = '6f1c2a9e-0000-4000-8000-000000000001'  # the user who recorded it, not the applicator
-        spray['hasOperator'] = {'type': 'Relationship', 'object': 'urn:nkz:cue:acme:aplicador:2'}
-        spray['machine'] = {'type': 'Property', 'value': {'idmachine': 'ROMA-77'}}  # one-item list, collapsed
-
-        def _fake_query(etype, tenant, params=None):
-            return 200, {'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': [spray]}.get(etype, [])
-
-        later = date.today() + timedelta(days=365)
-        aplicadores = [
-            {'id': 1, 'nombre': 'Ana', 'numero_carne_ropo': 'NA-1', 'activo': True, 'fecha_caducidad': later},
-            # No longer active: still the one who made this treatment, not listed as current staff.
-            {'id': 2, 'nombre': 'Bea', 'numero_carne_ropo': 'NA-2', 'activo': False, 'fecha_caducidad': later},
-        ]
-        with patch('app.orion_client.query_entities', side_effect=_fake_query), \
-             patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], aplicadores)), \
-             patch('app.notebook_aggregator.load_holders', return_value={}), \
-             patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
-             patch('app.notebook_aggregator._fetch_direct_records', return_value=[]), \
-             patch('app.notebook_aggregator._fetch_record_copies', side_effect=_phyto_copies), \
-             patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
-            nb = build_campaign_notebook('acme', 2026)
-        t = nb['tratamientos_fitosanitarios'][0]
-        assert (t['aplicador_ropo'], t['aplicador_nombre'], t['equipo_roma']) == ('NA-2', 'Bea', 'ROMA-77')
-        assert [a['numero_carne_ropo'] for a in nb['personal_ropo']] == ['NA-1']
-        # Control: a reference to another tenant's applicator resolves to nobody, and the user who recorded
-        # the operation is never printed as its applicator.
-        spray['hasOperator'] = {'type': 'Relationship', 'object': 'urn:nkz:cue:tenant-b:aplicador:2'}
-        with patch('app.orion_client.query_entities', side_effect=_fake_query), \
-             patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], aplicadores)), \
-             patch('app.notebook_aggregator.load_holders', return_value={}), \
-             patch('app.notebook_aggregator._fetch_record_states', side_effect=_phyto_registered), \
-             patch('app.notebook_aggregator._fetch_direct_records', return_value=[]), \
-             patch('app.notebook_aggregator._fetch_record_copies', side_effect=_phyto_copies), \
-             patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
-            t = build_campaign_notebook('acme', 2026)['tratamientos_fitosanitarios'][0]
-        assert t['aplicador_ropo'] == '' and t['aplicador_nombre'] == ''
+        ops[0]['operator'] = '6f1c2a9e-0000-4000-8000-000000000001'  # the user who recorded it, not the applicator
+        sources = {'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': ops}
+        # The record names someone who is no longer in the master: still who made this treatment.
+        legal = {'aplicador': {'id': 2, 'nombre': 'Bea', 'nif': '12345678Z', 'numero_carne_ropo': 'NA-2'},
+                 'equipo_roma': 'ROMA-77'}
+        [t] = notebook_env.build(sources, [notebook_env.record(SPRAY, legal=legal)])['tratamientos_fitosanitarios']
+        assert (t['aplicador_ropo'], t['aplicador'], t['equipo_roma']) == \
+            ('NA-2', 'Bea · NIF 12345678Z · ROPO NA-2', 'ROMA-77')
+        # Control: a record without one has none, whatever the operation says today.
+        [t] = notebook_env.build(sources, [notebook_env.record(SPRAY)])['tratamientos_fitosanitarios']
+        assert t['aplicador_ropo'] == '' and t['aplicador'] == '' and t['equipo_roma'] == ''
 
     def test_record_ledger_failure_aborts_notebook(self):
         from app.orion_client import SourceReadError
@@ -230,14 +192,8 @@ class TestCampaignNotebookAggregator:
 
     def test_exports_html_xlsx_and_pdf(self):
         farms, parcels, ops = _sample_orion_data()
-        with patch('app.orion_client.query_entities', side_effect=lambda t, *a: (200, {'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': ops}.get(t, []))), \
-             patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
-             patch('app.notebook_aggregator.load_holders', return_value={}), \
-             patch('app.notebook_aggregator._fetch_record_states', return_value={}), \
-             patch('app.notebook_aggregator._fetch_direct_records', return_value=[]), \
-             patch('app.notebook_aggregator._fetch_record_copies', return_value={}), \
-             patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
-            nb = build_campaign_notebook('acme', 2026, vulnerable_zone=False)
+        nb = notebook_env.build({'AgriFarm': farms, 'AgriParcel': parcels, 'AgriParcelOperation': ops},
+                                [notebook_env.record(SPRAY)])
 
         html = export_notebook_html(nb)
         assert 'Cuaderno de Explotación Agrícola' in html
@@ -333,12 +289,7 @@ class TestNotebookReadIntegrity:
             calls.append((entity_type, (params or {}).get('q')))
             return 200, []
 
-        with patch('app.orion_client.query_entities', side_effect=fake_query), \
-                patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
-                patch('app.notebook_aggregator.load_holders', return_value={}), \
-                patch('app.notebook_aggregator._fetch_direct_records', return_value=[]), \
-                patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
-            build_campaign_notebook('acme', 2026)
+        notebook_env.build({}, query=fake_query)
         qs = dict(calls)
         assert qs.get('AgriFarm') == ACTIVE_Q
         assert qs.get('AgriParcel') == ACTIVE_Q

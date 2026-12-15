@@ -54,7 +54,20 @@
     "colCrop": "Cultivo",
     "colArea": "Superficie",
     "fastPlansTitle": "Planes de Abonado firmados (FaST — RD 1051/2022)",
-    "noIssues": "Sin incidencias detectadas para inspección en esta campaña."
+    "noIssues": "Sin incidencias detectadas para inspección en esta campaña.",
+    "colState": "Estado",
+    "unregisteredTitle": "Sin registrar en el CUE: no forman parte del registro",
+    "unregisteredKind": {
+      "tratamiento": "Tratamiento",
+      "uso_semilla_tratada": "Uso de semilla tratada",
+      "fertilizacion": "Fertilización"
+    },
+    "unregisteredState": {
+      "sin_registrar": "Completado, sin registrar",
+      "sin_completar": "Terminado, sin completar"
+    },
+    "kpiSprayingRegistered": "Fitosanitarios registrados",
+    "kpiFertilizationRegistered": "Fertilizaciones registradas"
   },
   "masters": {
     "romaTab": "Equipos ROMA (ITEAF)",
@@ -149,6 +162,8 @@
       "lote": "lote de la semilla sembrada",
       "cantidad_semilla_kg": "kilos de semilla sembrada",
       "cultivo": "cultivo sembrado",
+      "plaga": "plaga a controlar",
+      "cultivo_sin_eppo": "código EPPO del cultivo",
       "other": "otro dato obligatorio"
     },
     "legalCopy": {
@@ -350,7 +365,8 @@
       "cropResults": "Cultivos del catálogo del MAPA",
       "cropNone": "No está en el catálogo del MAPA: escribe el nombre abajo.",
       "cropChange": "Cambiar",
-      "lead": "Semilla tratada en la explotación, almacenes e invernaderos permanentes cerrados."
+      "lead": "Semilla tratada en la explotación, almacenes e invernaderos permanentes cerrados.",
+      "address": "Dirección"
     }
   },
   "farm": {

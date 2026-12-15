@@ -4,7 +4,7 @@ import { AlertCircle, Loader2, Plus } from 'lucide-react';
 import { directApi } from '../services/cueApi';
 import {
   DirectForm, DirectKind, RegistroRow, SEED_DOSE_UNITS, SEED_QUANTITY_UNITS, SPACE_SURFACE_UNITS, SPACE_VOLUME_UNITS,
-  directBody, directErrorKey, directFormErrors, emptyDirectForm, isDirect, missingKey, missingOf, DIRECT_SEED,
+  directBody, directErrorKey, directFormErrors, emptyDirectForm, isDirect, missingKey, shownMissing, DIRECT_SEED,
   MapaCrop, cropMatches,
 } from '../lib/registro';
 
@@ -231,7 +231,7 @@ export const DirectRecordCard: React.FC<{ row: RegistroRow; footer?: React.React
   const { t } = useTranslation('cue');
   const seed = row.tipo_registro === DIRECT_SEED;
   const withdrawn = row.estado_registro === 'anulado';
-  const missing = missingOf(row);
+  const missing = shownMissing(row);
   const crop = row.cultivo_nombre ? `${row.cultivo_nombre}${row.cultivo_eppo ? ` (${row.cultivo_eppo})` : ''}` : (row.situacion_tierra || '—');
   const dimension = row.volumen_m3 != null ? `${row.volumen_m3} m³` : row.superficie_m2 != null ? `${row.superficie_m2} m²` : '—';
   return (
@@ -251,12 +251,14 @@ export const DirectRecordCard: React.FC<{ row: RegistroRow; footer?: React.React
         {seed ? (
           <>
             <div>{t('registro.direct.field.explotacion')}: {row.explotacion_nombre || '—'}</div>
+            {row.explotacion_direccion && <div>{t('registro.direct.address')}: {row.explotacion_direccion}</div>}
             <div>{t('registro.direct.field.lote')}: {row.semilla_lote || '—'}</div>
             <div>{t('registro.direct.field.cantidad_tratada')}: {row.cantidad_tratada != null ? `${row.cantidad_tratada} ${t(`registro.direct.quantityUnit.${row.cantidad_tratada_unidad}`)}` : '—'}</div>
           </>
         ) : (
           <>
             <div>{t('registro.direct.field.instalacion')}: {row.instalacion_nombre || '—'}{row.instalacion_tipo ? ` · ${t(`registro.direct.facility.${row.instalacion_tipo}`)}` : ''}</div>
+            {row.instalacion_direccion && <div>{t('registro.direct.address')}: {row.instalacion_direccion}</div>}
             <div>{t('registro.direct.field.dimension')}: {dimension}</div>
             {row.bbch && <div>{t('registro.bbch')}: {row.bbch}</div>}
           </>

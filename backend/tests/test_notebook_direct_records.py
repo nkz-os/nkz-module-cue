@@ -5,6 +5,8 @@ import zipfile
 
 from app import exporters
 from app import notebook_aggregator as na
+from app import siex_records as sr
+from tests import notebook_env
 
 T = 'acme'
 
@@ -23,10 +25,14 @@ GREENHOUSE = dict(SPACE, volumen_m3=None, superficie_m2=1100, unidad_dosis='L/m2
                   instalacion={'tipo': 'AgriGreenhouse', 'nombre': 'Invernadero 3', 'area_m2': 1200})
 
 
+def _rows(*copies):
+    """Ledger rows of these legal copies, as the export reads them."""
+    return [sr._export_row(dict(notebook_env.record(None), urn=f'u{i}', campos_legales=dict(c, version=1)))
+            for i, c in enumerate(copies, 1)]
+
+
 def test_direct_records_become_rows_of_their_own_blocks():
-    seed, spaces = na.direct_record_rows([
-        {'urn': 'u1', 'campos_legales': SEED}, {'urn': 'u2', 'campos_legales': SPACE},
-        {'urn': 'u3', 'campos_legales': GREENHOUSE}])
+    seed, spaces = na.direct_record_rows(_rows(SEED, SPACE, GREENHOUSE))
     [s] = seed
     assert (s['fecha'], s['explotacion'], s['cultivo'], s['producto'], s['numero_registro']) == \
         ('2026-12-20', 'Explotacion Ejemplo', 'trigo blando (TRZAX)', 'PRODUCTO X', 'ES-00599')
@@ -39,19 +45,31 @@ def test_direct_records_become_rows_of_their_own_blocks():
     assert store['faltan'] == ['aplicador']
 
 
-def test_the_notebook_reads_only_current_direct_records_of_the_campaign(monkeypatch):
-    seen = {}
+def test_only_current_direct_records_are_rows():
+    rows = _rows(SEED, SPACE)
+    rows[1]['estado_registro'] = 'anulado'
+    seed, spaces = na.direct_record_rows(rows)
+    assert len(seed) == 1 and spaces == []
 
-    def fake_fetch(tenant, campaign):
-        seen['args'] = (tenant, campaign)
-        return [{'urn': 'u1', 'campos_legales': SEED}]
-    monkeypatch.setattr(na, '_fetch_direct_records', fake_fetch)
-    seed, spaces = na._direct_blocks(T, 2026)
-    assert seen['args'] == (T, 2026) and len(seed) == 1 and spaces == []
+
+def test_the_place_is_its_address_else_its_point_else_nothing():
+    address = {'streetAddress': 'Camino 2', 'postalCode': '31001', 'addressLocality': 'Villa', 'addressRegion': 'Navarra'}
+    point = {'type': 'Point', 'coordinates': [-1.6, 42.8]}
+    assert na.place_text({'direccion': address, 'ubicacion': point}) == 'Camino 2, 31001 Villa (Navarra)'
+    assert na.place_text({'direccion': None, 'ubicacion': point}) == '42.8, -1.6'
+    assert na.place_text({'nombre': 'Almacen 1'}) == '' and na.place_text(None) == ''
+    space = dict(SPACE, instalacion=dict(SPACE['instalacion'], direccion=address), equipo_roma='ROMA-9')
+    [seed_row, space_row] = _rows(dict(SEED, explotacion={'nombre': 'E', 'ubicacion': point}), space)
+    assert (seed_row['explotacion_direccion'], space_row['instalacion_direccion']) == \
+        ('42.8, -1.6', 'Camino 2, 31001 Villa (Navarra)')
+    seed, spaces = na.direct_record_rows([seed_row, space_row])
+    html = exporters.export_notebook_html({'tratamientos_semilla': seed, 'tratamientos_espacios_cerrados': spaces})
+    assert '<td>42.8, -1.6</td>' in html and '<td>Camino 2, 31001 Villa (Navarra)</td>' in html
+    assert '<td>ROMA-9</td>' in html
 
 
 def test_the_exports_print_both_blocks():
-    seed, spaces = na.direct_record_rows([{'urn': 'u1', 'campos_legales': SEED}, {'urn': 'u2', 'campos_legales': SPACE}])
+    seed, spaces = na.direct_record_rows(_rows(SEED, SPACE))
     nb = {'tratamientos_semilla': seed, 'tratamientos_espacios_cerrados': spaces}
     html = exporters.export_notebook_html(nb)
     assert 'Tratamiento de semillas' in html and 'Tratamiento de espacios cerrados' in html
