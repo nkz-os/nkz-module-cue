@@ -324,9 +324,11 @@ def test_the_notebook_reads_current_direct_records_of_the_campaign_from_the_ledg
     _, other_year = dr.register_direct(TENANT, seed_body(dia='2025-12-30'), 'user-1')
     _, gone = dr.register_direct(TENANT, space_body(), 'user-1')
     sr.withdraw(TENANT, 'AgriPhytosanitary', gone['id'].rsplit(':', 1)[1], 'error', 'user-1')
-    urns = [r['urn'] for r in na._fetch_direct_records(TENANT, 2026)]
-    assert seed['id'] in urns and other_year['id'] not in urns and gone['id'] not in urns
-    assert other_year['id'] in [r['urn'] for r in na._fetch_direct_records(TENANT, 2025)]
+    def printed(year):
+        seed_rows, space_rows = na.direct_record_rows(na._read_register(TENANT, year)[0])
+        return [r['id'] for r in seed_rows + space_rows]
+    assert seed['id'] in printed(2026) and other_year['id'] not in printed(2026) and gone['id'] not in printed(2026)
+    assert other_year['id'] in printed(2025)
 
 
 def test_the_register_export_prints_a_direct_record_with_its_own_columns():
@@ -345,7 +347,7 @@ def test_the_register_export_prints_a_direct_record_with_its_own_columns():
             b['instalacion_nombre'], b['situacion_tierra']) == \
         ('espacio_cerrado', 800, None, building, 'Building', 'Almacen 1', 'almacen de grano vacio')
     assert len(sr.csv_row(b)) == len(sr.EXPORT_COLUMNS)
-    assert sr.EXPORT_COLUMNS[-8:] == ('cantidad_tratada', 'cantidad_tratada_unidad', 'volumen_m3', 'superficie_m2',
+    assert sr.EXPORT_COLUMNS[-11:-3] == ('cantidad_tratada', 'cantidad_tratada_unidad', 'volumen_m3', 'superficie_m2',
                                       'instalacion_id', 'instalacion_tipo', 'instalacion_nombre', 'explotacion_nombre')
 
 

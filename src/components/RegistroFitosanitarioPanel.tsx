@@ -6,7 +6,7 @@ import { DirectRecordsBlock } from './DirectRecords';
 import {
   LAND_SITUATION_MAX, Pending, PendingTreatment, REASON_MAX, RECORD_MANAGER_ROLES, RecordVersion, RegistroRow, canChooseEnclosures, causeKey, completionErrorKey, confirmedEnclosures,
   cropOrSituation, efficacyKey, enclosuresOf, entityIdOf, exceedsEnclosures, fixedReasonKey, isSendable,
-  landSituationError, missingKey, missingOf, needsLandSituation, noticeKeys, pendingOf, reasonError, registerErrorKey, ruleKey, statesTheRest,
+  landSituationError, missingKey, shownMissing, needsLandSituation, noticeKeys, pendingOf, reasonError, registerErrorKey, ruleKey, statesTheRest,
   rowsOf, validationKey, versionChangeKey, versionText, warnBeforeExport, isSeedUse, seedUsesBySowing, seedNoticeKeys, isDirect,
 } from '../lib/registro';
 
@@ -443,7 +443,7 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
   const state = row.validacion_estado ?? 'none';
   const cause = causeKey(row.validacion_causa);
   const rules = row.validacion_motivos || [];
-  const missing = missingOf(row);
+  const missing = shownMissing(row);
   const crop = cropOrSituation(row);
   const withdrawn = row.estado_registro === 'anulado';
   const notices = noticeKeys(row);
@@ -548,7 +548,7 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
 /** One use of treated seed, as the register fixed it: product, number, seed lot and kilograms. */
 export const SeedUseCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: () => void }> = ({ row, canManage, onChanged }) => {
   const { t } = useTranslation('cue');
-  const missing = missingOf(row);
+  const missing = shownMissing(row);
   const crop = cropOrSituation(row);
   const withdrawn = row.estado_registro === 'anulado';
   const notices = seedNoticeKeys(row);

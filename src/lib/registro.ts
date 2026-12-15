@@ -74,6 +74,10 @@ export interface RegistroRow {
   instalacion_tipo?: string | null;
   instalacion_nombre?: string | null;
   explotacion_nombre?: string | null;
+  instalacion_direccion?: string | null;
+  explotacion_direccion?: string | null;
+  /** What the record should state and does not; unlike `faltan`, it holds nothing back. */
+  avisos_registro?: string[] | null;
 }
 
 export const SEED_USE = 'uso_semilla_tratada';
@@ -199,7 +203,7 @@ export const KNOWN_CAUSES = [
 ];
 const KNOWN_RULES = ['producto_autorizado', 'producto_autorizado_cultivo', 'dosis_legal', 'plazo_seguridad'];
 const KNOWN_MISSING = ['numero_registro', 'dosis', 'unidad_dosis', 'superficie_tratada_ha', 'cultivo_o_situacion', 'recintos_tratados',
-  'aplicador', 'equipo', 'lote', 'cantidad_semilla_kg', 'cultivo'];
+  'aplicador', 'equipo', 'lote', 'cantidad_semilla_kg', 'cultivo', 'plaga', 'cultivo_sin_eppo'];
 const KNOWN_ERRORS = [
   'situacion_tierra_invalid', 'land_situation_not_needed', 'record_withdrawn', 'record_in_submission',
   'legal_copy_missing', 'legal_copy_stale', 'record_not_found', 'ledger_unavailable', 'recintos_invalid', 'enclosures_not_needed',
@@ -252,6 +256,11 @@ export function reasonError(text: string): 'empty' | 'tooLong' | null {
 
 export function missingOf(row: RegistroRow): string[] {
   return Array.isArray(row.faltan) ? row.faltan : [];
+}
+
+/** Everything the card lists as missing: what holds the record back and what it should also state. */
+export function shownMissing(row: RegistroRow): string[] {
+  return [...missingOf(row), ...(Array.isArray(row.avisos_registro) ? row.avisos_registro : [])];
 }
 
 /** The user can give the land situation only where the backend accepts it. */

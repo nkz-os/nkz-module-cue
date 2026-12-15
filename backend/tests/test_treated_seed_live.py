@@ -137,7 +137,8 @@ def test_a_use_is_recorded_and_named_by_the_later_treatments_of_its_crop():
     # Recorded: no longer unregistered. The notebook reads the frozen copy.
     pending = sr.unregistered(TENANT, date(2026, 1, 1), date(2026, 12, 31))['sin_registrar']
     assert use not in [p['operacion_id'] for p in pending]
-    assert na._fetch_record_copies(TENANT, [use])[use]['campos_legales']['lote'] == 'L-2026-11'
+    uses = {u['operation_id']: u for u in na.seed_use_rows(na._read_register(TENANT, 2026)[0], {})}
+    assert uses[use]['lote'] == 'L-2026-11'
 
     # The efficacy of a use is not assessed.
     with pytest.raises(sr.RecordError) as e:

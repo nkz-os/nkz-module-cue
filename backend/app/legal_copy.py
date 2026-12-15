@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .notebook_aggregator import DIRECT_SEED, DIRECT_SPACE, spraying_fields
+from .notebook_aggregator import DIRECT_SEED, DIRECT_SPACE, SEED_USE, spraying_fields
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +29,7 @@ _EPPO_CODE = re.compile(r'^[A-Z0-9]{5,6}$')
 # Required by the annex; hour and BBCH are "where relevant", SIGPAC "when available".
 REQUIRED = ('numero_registro', 'dosis', 'superficie_tratada_ha', 'cultivo_o_situacion')
 
-# A use of treated seed (RD 1311/2012 annex III I.B.e): one per product, linked to its sowing.
-SEED_USE = 'uso_semilla_tratada'
+# A use of treated seed (``SEED_USE``; RD 1311/2012 annex III I.B.e): one per product, linked to its sowing.
 SEED_USE_OPERATION = 'pesticide'
 # Required for a use: the product's number, the seed lot, the kilograms sown and the crop.
 SEED_USE_REQUIRED = ('numero_registro', 'lote', 'cantidad_semilla_kg', 'cultivo')
@@ -270,6 +269,17 @@ def missing(copy: dict) -> List[str]:
         out.append('aplicador')
     if not copy.get('equipo_roma'):
         out.append('equipo')
+    return out
+
+
+def notices(copy: dict) -> List[str]:
+    """What a record should state and does not, worked out when it is read: never stored, never in ``faltan`` (which
+    holds back a SIEX submission and is part of the stored copy)."""
+    out = []
+    if copy.get('tipo') != SEED_USE and copy.get('tipo') not in DIRECT_TYPES and not copy.get('plaga'):
+        out.append('plaga')  # RD 1311/2012 annex III I.B.c
+    if copy.get('cultivo_nombre') and not copy.get('cultivo_eppo'):
+        out.append('cultivo_sin_eppo')  # Reg. (UE) 2023/564 annex: EPPO codes where applicable
     return out
 
 

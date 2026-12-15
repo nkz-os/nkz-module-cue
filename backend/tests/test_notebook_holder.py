@@ -2,14 +2,13 @@
 address and registry code of the farm; name and NIF of the holder, from CUE's holder table, never from an id."""
 import io
 import zipfile
-from unittest.mock import patch
 
 import pytest
 
-from app import notebook_aggregator as na
 from app.exporters import export_notebook_html, export_notebook_xlsx
 from app.farm_routes import HolderStoreError
 from app.orion_client import SourceReadError
+from tests import notebook_env
 from tests.test_block_b_notebook_and_maestros import _sample_orion_data
 
 FARM = {'id': 'urn:ngsi-ld:AgriFarm:acme:f1', 'type': 'AgriFarm', 'name': {'type': 'Property', 'value': 'Finca Uno'},
@@ -26,14 +25,7 @@ def _notebook(holders):
     _, parcels, ops = _sample_orion_data()
     data = {'AgriFarm': [FARM], 'AgriParcel': parcels, 'AgriParcelOperation': ops}
     loader = holders if callable(holders) else (lambda tenant, ids: holders)
-    with patch('app.orion_client.query_entities', side_effect=lambda t, *a: (200, data.get(t, []))), \
-         patch('app.notebook_aggregator._fetch_legal_masters', return_value=([], [])), \
-         patch('app.notebook_aggregator._fetch_record_states', return_value={}), \
-         patch('app.notebook_aggregator._fetch_direct_records', return_value=[]), \
-         patch('app.notebook_aggregator._fetch_record_copies', return_value={}), \
-         patch('app.notebook_aggregator.load_holders', side_effect=loader), \
-         patch('app.notebook_aggregator.fetch_fast_plan_summary', return_value=None):
-        return na.build_campaign_notebook('acme', 2026, vulnerable_zone=False)
+    return notebook_env.build(data, holders={'side_effect': loader})
 
 
 def test_block_one_names_the_farm_and_its_holder():

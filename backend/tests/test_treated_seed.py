@@ -406,12 +406,14 @@ class TestNotebook:
     def _sowing_row(self, op_id=SOWING):
         return {'operation_id': op_id, 'tipo': 'sowing', 'lote_semilla': 'L-live', 'cantidad_semilla_kg': 175.0}
 
-    def test_uses_go_under_their_sowing_as_recorded(self, monkeypatch):
-        legal = build()
-        monkeypatch.setattr(na, '_fetch_record_copies',
-                            lambda t, urns: {USE: {'estado': 'vigente', 'campos_legales': legal}})
+    def _recorded(self, estado='vigente'):
+        return na.seed_use_rows([sr._export_row({
+            'urn': 'urn:r', 'operation_urn': USE, 'version': 1, 'estado': estado, 'validacion_estado': None,
+            'validacion_detalle': None, 'campos_legales': build(), 'snapshot': {}})], {})
+
+    def test_uses_go_under_their_sowing_as_recorded(self):
         rows, incid = [self._sowing_row(), {'operation_id': 'urn:till', 'tipo': 'tillage'}], []
-        na._attach_seed_uses(T, rows, [use_op()], incid)
+        na._attach_seed_uses(rows, self._recorded(), [], incid)
         [item] = rows[0]['semilla_tratada']
         assert (item['producto'], item['numero_registro'], item['lote'], item['cantidad_kg'], item['registro_siex']) == \
             ('HILEO NT', 'ES-00599', 'L-2026-11', 180.0, 'vigente')
@@ -419,14 +421,21 @@ class TestNotebook:
         # The register's lot and kilograms, not the sowing's current ones.
         assert exporters.seed_text(rows[0]) == 'HILEO NT (ES-00599); lote L-2026-11; 180 kg'
 
-    def test_an_unrecorded_use_is_pending_and_an_orphan_is_flagged(self, monkeypatch):
-        monkeypatch.setattr(na, '_fetch_record_copies', lambda t, urns: {})
-        orphan = use_op(id=f'{USE}-b', hasSowingOperation={'type': 'Relationship', 'object': 'urn:other'})
+    def test_an_unrecorded_use_is_pending_and_an_orphan_is_flagged(self):
+        def waiting(op, sowing):
+            return {'operacion_id': op, 'fecha': '2026-11-20', 'parcela_id': PARCEL, 'parcela_nombre': None,
+                    'producto': None, 'tipo': 'uso_semilla_tratada', 'siembra_id': sowing}
         rows, incid = [self._sowing_row()], []
-        na._attach_seed_uses(T, rows, [use_op(), orphan], incid)
+        pending = na.unregistered_rows({'sin_registrar': [waiting(USE, SOWING), waiting(f'{USE}-b', 'urn:other')]}, incid)
+        na._attach_seed_uses(rows, [], pending, incid)
         assert rows[0]['semilla_tratada'][0]['registro_siex'] == 'pendiente'
         assert [i['codigo'] for i in incid] == ['PENDIENTE_REGISTRAR', 'USO_SEMILLA_SIN_SIEMBRA']
         assert exporters.seed_text(rows[0]) == 'sin registrar; lote L-live; 175 kg'
+
+    def test_a_withdrawn_use_is_never_printed_as_seed_sown(self):
+        rows = [self._sowing_row()]
+        na._attach_seed_uses(rows, self._recorded('anulado'), [], [])
+        assert rows[0]['semilla_tratada'] == [] and exporters.seed_text(rows[0]) == ''
 
     def test_a_sowing_without_treated_seed_prints_nothing(self):
         assert exporters.seed_text(dict(self._sowing_row(), semilla_tratada=[])) == ''
@@ -489,13 +498,3 @@ class TestSeedKilograms:
     def test_a_sowing_in_another_unit_lacks_its_kilograms(self):
         copy = build(sow=sowing(quantity={'type': 'Property', 'value': 4, 'unitCode': 'H87'}))
         assert copy['cantidad_semilla_kg'] is None and 'cantidad_semilla_kg' in copy['faltan']
-
-
-class TestWithdrawnUse:
-    def test_a_withdrawn_use_is_kept_with_its_state_and_never_printed_as_seed_sown(self, monkeypatch):
-        monkeypatch.setattr(na, '_fetch_record_copies',
-                            lambda t, urns: {USE: {'estado': 'anulado', 'campos_legales': build()}})
-        rows = [{'operation_id': SOWING, 'tipo': 'sowing', 'lote_semilla': 'L-live', 'cantidad_semilla_kg': 175.0}]
-        na._attach_seed_uses(T, rows, [use_op()], [])
-        assert rows[0]['semilla_tratada'][0]['registro_siex'] == 'anulado'
-        assert exporters.seed_text(rows[0]) == ''

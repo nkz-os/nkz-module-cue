@@ -9,6 +9,8 @@ from html import escape as html_escape
 from typing import Any, Dict, List, Sequence
 from xml.sax.saxutils import escape as xml_escape
 
+from .notebook_aggregator import _amount, lacks_text
+
 
 # =========================================================================
 # HTML / PDF EXPORT (RD 1054/2022 + RD 1051/2022)
@@ -45,36 +47,104 @@ FARM_HEADERS = ['Explotación', 'Dirección', 'Código REA / REGEPA', 'Titular',
                 'CIF Entidad Habilitada']
 
 
-# The state of a use's record in the register, as the notebook prints it.
-RECORD_STATE_TEXT = {'vigente': 'Registrado', 'pendiente': 'Sin registrar'}
+# Plant protection treatments of parcels: the annex of Reg. (UE) 2023/564, row 1, and RD 1311/2012 annex III I.B.
+# The PDF joins what would not fit on a page; the workbook has one fact per column.
+_TREATMENT_HEAD = ['Fecha y hora', 'Parcela y recintos tratados', 'Cultivo o situación · BBCH', 'Producto', 'Nº Reg.',
+                   'Plaga', 'Dosis · total', 'Sup. (ha)', 'ROMA', 'Aplicador', 'Eficacia', 'Observaciones', 'Asesor']
+# The first sixteen keep their names and order for whoever reads the file.
+_TREATMENT_COLUMNS = (
+    ('Fecha', 'fecha'), ('Parcela', 'parcela_nombre'), ('Cultivo', 'cultivo'), ('Producto', 'producto'),
+    ('Num_Registro', 'numero_registro'), ('Dosis', 'dosis'), ('Unidad', 'unidad_dosis'), ('Plaga', 'plaga_objeto'),
+    ('Sup_Tratada_ha', 'superficie_tratada_ha'), ('Caldo_L_ha', 'volumen_caldo_l_ha'), ('ROMA', 'equipo_roma'),
+    ('ROPO', 'aplicador_ropo'), ('Asesor', 'asesor'), ('Lote', 'lote'), ('Eficacia', 'eficacia'),
+    ('Observaciones', 'observaciones'), ('Hora', 'hora'), ('Situacion', 'situacion'), ('BBCH', 'bbch'),
+    ('Recintos_SIGPAC', 'recintos'), ('Total', 'cantidad_total'), ('Unidad_Total', 'cantidad_total_unidad'),
+    ('Aplicador', 'aplicador_nombre'), ('Aplicador_NIF', 'aplicador_nif'), ('Faltan', 'faltan'),
+    ('Registro_ID', 'registro_id'),
+)
+
+
+def _joined(*parts: Any) -> str:
+    return ' · '.join(str(p) for p in parts if p not in (None, ''))
+
+
+def _treatment_rows(notebook: Dict[str, Any]) -> List[List[Any]]:
+    return [
+        [' '.join(p for p in (t.get('fecha'), t.get('hora')) if p), _joined(t.get('parcela_nombre'), t.get('recintos')),
+         _joined(t.get('cultivo') or t.get('situacion'), f"BBCH {t['bbch']}" if t.get('bbch') else ''),
+         t.get('producto'), t.get('numero_registro'), t.get('plaga_objeto'),
+         _joined(_amount(t.get('dosis'), t.get('unidad_dosis')),
+                 f"total {total}" if (total := _amount(t.get('cantidad_total'), t.get('cantidad_total_unidad'))) else ''),
+         t.get('superficie_tratada_ha'), t.get('equipo_roma'), t.get('aplicador'), t.get('eficacia'),
+         t.get('observaciones'), t.get('asesor')]
+        for t in notebook.get('tratamientos_fitosanitarios') or []
+    ]
+
+
+def _treatment_sheet(notebook: Dict[str, Any]) -> List[List[Any]]:
+    return [[lacks_text(t.get('faltan') or []) if key == 'faltan' else t.get(key) for _, key in _TREATMENT_COLUMNS]
+            for t in notebook.get('tratamientos_fitosanitarios') or []]
+
+
+_UNREGISTERED_HEAD = ['Fecha', 'Parcela', 'Producto', 'Tipo', 'Estado']
+_KIND_TEXT = {'tratamiento': 'Tratamiento', 'uso_semilla_tratada': 'Uso de semilla tratada',
+              'fertilizacion': 'Fertilización'}
+
+
+def _unregistered_rows(notebook: Dict[str, Any]) -> List[List[Any]]:
+    return [[p.get('fecha'), p.get('parcela_nombre'), p.get('producto'), _KIND_TEXT.get(p.get('tipo'), p.get('tipo')),
+             p.get('estado')] for p in notebook.get('sin_registrar') or []]
+
+
+def _withdrawn_note(notebook: Dict[str, Any]) -> str:
+    count = (notebook.get('resumen') or {}).get('registros_anulados') or 0
+    return (f'<p class="empty">Registros anulados en la campaña: {int(count)}. No se imprimen aquí; figuran, con su '
+            'motivo, en la exportación CSV y JSON del registro.</p>') if count else ''
+
+
+def _fertilization_rows(rows: Sequence[Dict[str, Any]]) -> List[List[Any]]:
+    return [
+        [f.get('fecha'), f.get('parcela_nombre'), f.get('producto'),
+         'Orgánico' if f.get('organico') else 'Mineral', f.get('dosis_kg_ha'),
+         f"{f.get('contenido_n_pct')}/{f.get('contenido_p2o5_pct')}/{f.get('contenido_k2o_pct')}",
+         f.get('n_aplicado_kg_ha'), f.get('p2o5_aplicado_kg_ha'), f.get('k2o_aplicado_kg_ha'),
+         f.get('metodo_incorporacion'), f.get('origen_organico_rega')]
+        for f in rows
+    ]
+
+
+def _withdrawn_fertilizations_note(notebook: Dict[str, Any]) -> str:
+    count = (notebook.get('resumen') or {}).get('fertilizaciones_anuladas') or 0
+    return f'<p class="empty">Fertilizaciones anuladas en la campaña: {int(count)}. No se imprimen.</p>' if count else ''
 
 
 def _seed_use_rows(notebook: Dict[str, Any]) -> List[List[Any]]:
     """The treated seed uses as rows (Orden APA/204/2023 annex II §II.3)."""
     return [
         [u.get('fecha'), u.get('parcela_nombre'), u.get('cultivo'), u.get('producto'), u.get('numero_registro'),
-         u.get('lote'), u.get('cantidad_kg'), RECORD_STATE_TEXT.get(u.get('registro_siex'), u.get('registro_siex') or '')]
+         u.get('lote'), u.get('cantidad_kg'), 'Registrado']
         for u in notebook.get('usos_semilla_tratada') or []
     ]
 
 
-_SEED_HEAD = ['Fecha', 'Explotación', 'Cultivo', 'Producto', 'Nº Reg.', 'Dosis', 'Cantidad tratada', 'Lote',
+_SEED_HEAD = ['Fecha', 'Explotación', 'Dirección', 'Cultivo', 'Producto', 'Nº Reg.', 'Dosis', 'Cantidad tratada', 'Lote',
               'Aplicador', 'Observaciones']
-_SPACE_HEAD = ['Fecha', 'Instalación', 'Cultivo / situación', 'BBCH', 'Producto', 'Nº Reg.', 'Dosis',
-               'Volumen / superficie', 'Aplicador', 'Observaciones']
+_SPACE_HEAD = ['Fecha', 'Instalación', 'Dirección', 'Cultivo / situación', 'BBCH', 'Producto', 'Nº Reg.', 'Dosis',
+               'Volumen / superficie', 'ROMA', 'Aplicador', 'Observaciones']
 
 
 def _seed_treatment_rows(notebook: Dict[str, Any]) -> List[List[Any]]:
     """Treatments of seed on the farm (Reg. (UE) 2023/564 annex, row 3)."""
-    return [[r.get('fecha'), r.get('explotacion'), r.get('cultivo'), r.get('producto'), r.get('numero_registro'),
+    return [[r.get('fecha'), r.get('explotacion'), r.get('direccion'), r.get('cultivo'), r.get('producto'), r.get('numero_registro'),
              r.get('dosis'), r.get('cantidad_tratada'), r.get('lote'), r.get('aplicador'), r.get('observaciones')]
             for r in notebook.get('tratamientos_semilla') or []]
 
 
 def _space_treatment_rows(notebook: Dict[str, Any]) -> List[List[Any]]:
     """Treatments of closed spaces: stores and permanent greenhouses (annex, row 2)."""
-    return [[r.get('fecha'), r.get('instalacion'), r.get('cultivo'), r.get('bbch'), r.get('producto'),
-             r.get('numero_registro'), r.get('dosis'), r.get('dimension'), r.get('aplicador'), r.get('observaciones')]
+    return [[r.get('fecha'), r.get('instalacion'), r.get('direccion'), r.get('cultivo'), r.get('bbch'), r.get('producto'),
+             r.get('numero_registro'), r.get('dosis'), r.get('dimension'), r.get('equipo_roma'), r.get('aplicador'),
+             r.get('observaciones')]
             for r in notebook.get('tratamientos_espacios_cerrados') or []]
 
 
@@ -119,21 +189,6 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
     ap_rows = [
         [a.get('nombre'), a.get('nif'), a.get('numero_carne_ropo'), a.get('nivel_capacitacion'), a.get('fecha_caducidad')]
         for a in notebook.get('personal_ropo', [])
-    ]
-    tr_rows = [
-        [t.get('fecha'), t.get('parcela_nombre'), t.get('cultivo'), t.get('producto'),
-         t.get('numero_registro'), f"{t.get('dosis') or ''} {t.get('unidad_dosis') or ''}".strip(),
-         t.get('plaga_objeto'), t.get('superficie_tratada_ha'), t.get('volumen_caldo_l_ha'),
-         t.get('equipo_roma'), t.get('aplicador_ropo'), t.get('eficacia'), t.get('observaciones'), t.get('asesor')]
-        for t in notebook.get('tratamientos_fitosanitarios', [])
-    ]
-    ft_rows = [
-        [f.get('fecha'), f.get('parcela_nombre'), f.get('producto'),
-         'Orgánico' if f.get('organico') else 'Mineral', f.get('dosis_kg_ha'),
-         f"{f.get('contenido_n_pct')}/{f.get('contenido_p2o5_pct')}/{f.get('contenido_k2o_pct')}",
-         f.get('n_aplicado_kg_ha'), f.get('p2o5_aplicado_kg_ha'), f.get('k2o_aplicado_kg_ha'),
-         f.get('metodo_incorporacion'), f.get('origen_organico_rega')]
-        for f in notebook.get('fertilizaciones', [])
     ]
     fast_rows = [
         [pid.split(':')[-1], p.get('plan_id'), f"v{p.get('version')}", p.get('signed_at'),
@@ -187,8 +242,8 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
   </div>
   <div>
     <span class="kpi">Parcelas: {res.get('total_parcelas', 0)} ({res.get('superficie_total_ha', 0)} ha)</span>
-    <span class="kpi">Fitosanitarios: {res.get('tratamientos', 0)}</span>
-    <span class="kpi">Fertilizaciones: {res.get('fertilizaciones', 0)}</span>
+    <span class="kpi">Fitosanitarios registrados: {res.get('tratamientos', 0)}</span>
+    <span class="kpi">Fertilizaciones registradas: {res.get('fertilizaciones', 0)}</span>
     <span class="kpi">Riegos: {res.get('riegos', 0)}</span>
     <span class="kpi">Planes FaST firmados: {res.get('planes_fast_firmados', 0)}</span>
     <span class="kpi">Errores: {res.get('errores_inspeccion', 0)} · Avisos: {res.get('advertencias_inspeccion', 0)}</span>
@@ -203,7 +258,8 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
   {_html_table(['Nombre', 'NIF', 'Nº Carné ROPO', 'Nivel', 'Caducidad'], ap_rows)}
 
   <h2>3. Tratamientos Fitosanitarios</h2>
-  {_html_table(['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Nº Reg.', 'Dosis', 'Plaga', 'Sup. (ha)', 'Caldo (L/ha)', 'ROMA', 'ROPO', 'Eficacia', 'Observaciones', 'Asesor'], tr_rows)}
+  {_html_table(_TREATMENT_HEAD, _treatment_rows(notebook))}
+  {_withdrawn_note(notebook)}
 
   <h3>Uso de semilla tratada</h3>
   {_html_table(['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Nº Reg.', 'Lote', 'Semilla (kg)', 'Registro CUE'], _seed_use_rows(notebook))}
@@ -214,8 +270,12 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
   <h3>Tratamiento de espacios cerrados</h3>
   {_html_table(_SPACE_HEAD, _space_treatment_rows(notebook))}
 
+  <h3>Sin registrar en el CUE: no forman parte del registro</h3>
+  {_html_table(_UNREGISTERED_HEAD, _unregistered_rows(notebook))}
+
   <h2>4. Fertilización (RD 1051/2022) y Plan de Abonado (FaST)</h2>
-  {_html_table(['Fecha', 'Parcela', 'Fertilizante', 'Tipo', 'Dosis (kg/ha)', 'N/P₂O₅/K₂O (%)', 'N (kg/ha)', 'P₂O₅ (kg/ha)', 'K₂O (kg/ha)', 'Incorporación', 'Origen REGA'], ft_rows)}
+  {_html_table(['Fecha', 'Parcela', 'Fertilizante', 'Tipo', 'Dosis (kg/ha)', 'N/P₂O₅/K₂O (%)', 'N (kg/ha)', 'P₂O₅ (kg/ha)', 'K₂O (kg/ha)', 'Incorporación', 'Origen REGA'], _fertilization_rows(notebook.get('fertilizaciones') or []))}
+  {_withdrawn_fertilizations_note(notebook)}
   {_html_table(['Parcela', 'Plan FaST ID', 'Versión', 'Firmado en', 'Asesor / Titular', 'Sello SHA-256'], fast_rows)}
 
   <h2>5. Riegos</h2>
@@ -285,8 +345,11 @@ def export_notebook_xlsx(notebook: Dict[str, Any]) -> bytes:
             ['ZVN', 'Sí' if notebook.get('zona_vulnerable_nitratos') else 'No'],
             ['Total parcelas', res.get('total_parcelas', 0)],
             ['Superficie total (ha)', res.get('superficie_total_ha', 0)],
-            ['Tratamientos fitosanitarios', res.get('tratamientos', 0)],
-            ['Fertilizaciones', res.get('fertilizaciones', 0)],
+            ['Tratamientos fitosanitarios registrados', res.get('tratamientos', 0)],
+            ['Operaciones sin registrar', res.get('operaciones_sin_registrar', 0)],
+            ['Fitosanitarios anulados (no impresos)', res.get('registros_anulados', 0)],
+            ['Fertilizaciones anuladas (no impresas)', res.get('fertilizaciones_anuladas', 0)],
+            ['Fertilizaciones registradas', res.get('fertilizaciones', 0)],
             ['Riegos', res.get('riegos', 0)],
             ['Siembras y labores', res.get('siembras_y_labores', 0)],
             ['Cosechas', res.get('cosechas', 0)],
@@ -305,13 +368,7 @@ def export_notebook_xlsx(notebook: Dict[str, Any]) -> bytes:
             ['Personal ROPO', a.get('nombre'), a.get('numero_carne_ropo'), a.get('nivel_capacitacion'), a.get('fecha_caducidad')]
             for a in notebook.get('personal_ropo', [])
         ]),
-        ('Fitosanitarios', ['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Num_Registro', 'Dosis', 'Unidad', 'Plaga', 'Sup_Tratada_ha', 'Caldo_L_ha', 'ROMA', 'ROPO', 'Asesor', 'Lote', 'Eficacia', 'Observaciones'], [
-            [t.get('fecha'), t.get('parcela_nombre'), t.get('cultivo'), t.get('producto'),
-             t.get('numero_registro'), t.get('dosis'), t.get('unidad_dosis'), t.get('plaga_objeto'),
-             t.get('superficie_tratada_ha'), t.get('volumen_caldo_l_ha'), t.get('equipo_roma'),
-             t.get('aplicador_ropo'), t.get('asesor'), t.get('lote'), t.get('eficacia'), t.get('observaciones')]
-            for t in notebook.get('tratamientos_fitosanitarios', [])
-        ]),
+        ('Fitosanitarios', [name for name, _ in _TREATMENT_COLUMNS], _treatment_sheet(notebook)),
         ('Fertilizacion', ['Fecha', 'Parcela', 'Producto', 'Organico', 'Dosis_kg_ha', 'N_pct', 'P2O5_pct', 'K2O_pct', 'N_kg_ha', 'P2O5_kg_ha', 'K2O_kg_ha', 'Incorporacion', 'Origen_REGA'], [
             [f.get('fecha'), f.get('parcela_nombre'), f.get('producto'), 'Sí' if f.get('organico') else 'No',
              f.get('dosis_kg_ha'), f.get('contenido_n_pct'), f.get('contenido_p2o5_pct'), f.get('contenido_k2o_pct'),
@@ -346,7 +403,8 @@ def export_notebook_xlsx(notebook: Dict[str, Any]) -> bytes:
             [e.get('nombre'), e.get('direccion'), e.get('regepa'), e.get('titular'), e.get('nif_titular'),
              e.get('representante'), e.get('cif_entidad_habilitada')]
             for e in notebook.get('explotaciones', [])
-        ]),  # block 1; last so the earlier sheets keep their positions
+        ]),  # block 1; new sheets go last so the earlier ones keep their positions
+        ('Sin_Registrar', _UNREGISTERED_HEAD, _unregistered_rows(notebook)),
     ]
 
     buf = io.BytesIO()

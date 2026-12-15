@@ -23,7 +23,6 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 import requests
 
-from .applicator_ref import applicator_id
 from .farm_routes import HolderStoreError, load_holders
 from .common.db import get_postgres_url
 from .orion_client import ACTIVE_Q, SourceReadError, query_all
@@ -191,123 +190,189 @@ def _fetch_record_states(tenant_id: str, entity_type: str, operation_urns: List[
             conn.close()
 
 
-def _fetch_record_copies(tenant_id: str, operation_urns: List[str]) -> Dict[str, dict]:
-    """State and legal copy of the phytosanitary record of each operation, from cue's ledger."""
-    if not operation_urns:
-        return {}
-    conn = cur = None
+def _read_register(tenant_id: str, campaign: int) -> tuple[List[dict], Dict[str, List[dict]]]:
+    """The campaign's phytosanitary register and what it does not hold, read as the CSV and JSON export read them:
+    every output of a campaign has the same rows. A failed read aborts, like the masters."""
+    from . import siex_records  # siex_records imports this module
+    first, last = date(campaign, 1, 1), date(campaign, 12, 31)
     try:
-        conn = psycopg2.connect(get_postgres_url())
-        conn.cursor_factory = RealDictCursor
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT operation_urn, estado, campos_legales FROM cue_registro_siex "
-            "WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' AND operation_urn = ANY(%s)",
-            (tenant_id, operation_urns),
-        )
-        return {r['operation_urn']: dict(r) for r in cur.fetchall()}
+        rows = siex_records.export_register(tenant_id, first, last)
     except Exception as exc:
-        logger.error("Could not load SIEX record copies for %s: %s", tenant_id, exc)
+        logger.error("Could not read the phytosanitary register of %s: %s", tenant_id, exc)
         err = SourceReadError(f"SIEX record ledger unavailable: {exc}")
         err.entity_type = 'cue_registro_siex'
         raise err from exc
-    finally:
-        if cur:
-            cur.close()
-        if conn:
-            conn.close()
-
-
-def _attach_seed_uses(tenant_id: str, sowings: List[dict], uses: List[dict],
-                      incidencias: List[Dict[str, Any]]) -> List[dict]:
-    """Put each use of treated seed under its sowing, as its legal copy fixed it (never as a loose spraying), and
-    return the uses as rows of their own (Orden APA/204/2023 annex II §II.3): a withdrawn record is not one; a
-    use without a record is printed pending, with the operation's day and the sowing's lot and kilograms."""
-    from .legal_copy import relationship  # legal_copy imports this module
-    for row in sowings:
-        if row['tipo'] == 'sowing':
-            row['semilla_tratada'] = []
-    by_sowing = {row['operation_id']: row for row in sowings if row['tipo'] == 'sowing'}
-    copies = _fetch_record_copies(tenant_id, [u.get('id') for u in uses if u.get('id')])
-    pending = orphan = 0
-    rows: List[dict] = []
-    for use in sorted(uses, key=lambda u: u.get('id') or ''):
-        record = copies.get(use.get('id')) or {}
-        legal = record.get('campos_legales') or {}
-        if not record:
-            pending += 1
-        item = {
-            'operation_id': use.get('id', ''),
-            'producto': legal.get('producto'),
-            'numero_registro': legal.get('numero_registro'),
-            'lote': legal.get('lote'),
-            'cantidad_kg': legal.get('cantidad_semilla_kg'),
-            'faltan': legal.get('faltan') or [],
-            'registro_siex': record.get('estado') or 'pendiente',
-        }
-        sowing = by_sowing.get(relationship(use, 'hasSowingOperation'))
-        if item['registro_siex'] != 'anulado':
-            sown = sowing or {}
-            rows.append({
-                'operation_id': item['operation_id'],
-                'fecha': legal.get('dia') or _op_date(use),
-                'parcela_nombre': legal.get('parcela_nombre') or sown.get('parcela_nombre') or '',
-                'cultivo': crop_text(legal.get('cultivo_nombre'), legal.get('cultivo_eppo'), legal.get('cultivo_variedad')),
-                'producto': item['producto'],
-                'numero_registro': item['numero_registro'],
-                'lote': item['lote'] if record else sown.get('lote_semilla'),
-                'cantidad_kg': item['cantidad_kg'] if record else sown.get('cantidad_semilla_kg'),
-                'registro_siex': item['registro_siex'],
-            })
-        if sowing is None:
-            orphan += 1
-            continue
-        sowing['semilla_tratada'].append(item)
-    if pending:
-        incidencias.append({
-            'severidad': 'warning', 'bloque': 'siembras_y_labores', 'codigo': 'PENDIENTE_REGISTRAR',
-            'mensaje': f"{pending} usos de semilla tratada sin registrar en el CUE: no figuran en el registro.",
-        })
-    if orphan:
-        incidencias.append({
-            'severidad': 'warning', 'bloque': 'siembras_y_labores', 'codigo': 'USO_SEMILLA_SIN_SIEMBRA',
-            'mensaje': f"{orphan} usos de semilla tratada cuya siembra no está en la campaña.",
-        })
-    return rows
+    return rows, siex_records.unregistered(tenant_id, first, last)
 
 
 # Records made in cue without a field operation (PND-747/748; Reg. (UE) 2023/564 annex rows 3 and 2). Read by
 # the legal copy's ``tipo`` (the names live in direct_records, which imports this module through siex_records).
 DIRECT_SEED = 'tratamiento_semilla'
 DIRECT_SPACE = 'espacio_cerrado'
+SEED_USE = 'uso_semilla_tratada'
 _FACILITY_TEXT = {'Building': 'almacén', 'AgriGreenhouse': 'invernadero'}
+_ENCLOSURES_TEXT = {'sin_indicar': 'recintos sin indicar', 'no_disponible': 'SIGPAC no disponible'}
 
 
-def _fetch_direct_records(tenant_id: str, campaign: int) -> List[dict]:
-    """Current records of seed and closed-space treatments of a campaign (by their day), from cue's ledger."""
-    conn = cur = None
-    try:
-        conn = psycopg2.connect(get_postgres_url())
-        conn.cursor_factory = RealDictCursor
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT urn, campos_legales FROM cue_registro_siex "
-            "WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' AND estado = 'vigente' "
-            "AND campos_legales->>'tipo' = ANY(%s) AND left(campos_legales->>'dia', 4) = %s "
-            "ORDER BY campos_legales->>'dia', urn",
-            (tenant_id, [DIRECT_SEED, DIRECT_SPACE], str(campaign)),
-        )
-        return [dict(r) for r in cur.fetchall()]
-    except Exception as exc:
-        logger.error("Could not load direct records for %s: %s", tenant_id, exc)
-        err = SourceReadError(f"SIEX record ledger unavailable: {exc}")
-        err.entity_type = 'cue_registro_siex'
-        raise err from exc
-    finally:
-        if cur:
-            cur.close()
-        if conn:
-            conn.close()
+def _enclosures_text(value: Any) -> str:
+    """The SIGPAC enclosures treated; why there are none when the record says so."""
+    if isinstance(value, list):
+        return ', '.join(str(v) for v in value)
+    return _ENCLOSURES_TEXT.get(value, '')
+
+
+def _row_crop(row: dict) -> str:
+    return crop_text(row.get('cultivo_nombre'), row.get('cultivo_eppo'), row.get('cultivo_variedad'))
+
+
+def _row_applicator(row: dict) -> str:
+    return adviser_text({'nombre': row.get('aplicador_nombre'), 'nif': row.get('aplicador_nif'),
+                         'numero_carne_ropo': row.get('aplicador_carne_ropo')})
+
+
+def _parcel_name(row: dict, parcels: Dict[str, dict]) -> str:
+    """As the record fixed it; a record without its legal copy has only the parcel's id."""
+    parcel = row.get('parcela_id') or ''
+    return row.get('parcela_nombre') or (parcels.get(parcel) or {}).get('nombre') or parcel.split(':')[-1]
+
+
+def treatment_rows(register: List[dict], parcels: Dict[str, dict]) -> List[dict]:
+    """The current treatments of parcels, as the register holds them. What it does not hold stays empty: the
+    parcel's area is never the treated one."""
+    out = []
+    for r in register:
+        if r['estado_registro'] != 'vigente' or r.get('tipo_registro') != 'tratamiento':
+            continue
+        efficacy = r.get('eficacia') or ''
+        out.append({
+            'registro_id': r['registro_id'],
+            'operation_id': r.get('operacion_id') or '',
+            'fecha': r.get('fecha') or '',
+            'hora': r.get('hora_inicio') or '',
+            'parcela_id': r.get('parcela_id') or '',
+            'parcela_nombre': _parcel_name(r, parcels),
+            'recintos': _enclosures_text(r.get('recintos_sigpac')),
+            'cultivo': _row_crop(r),
+            'situacion': r.get('situacion_tierra') or '',
+            'bbch': r.get('bbch') or '',
+            'producto': r.get('producto') or '',
+            'numero_registro': r.get('numero_registro') or '',
+            'dosis': r.get('dosis'),
+            'unidad_dosis': r.get('unidad_dosis'),
+            'cantidad_total': r.get('cantidad_total'),
+            'cantidad_total_unidad': r.get('cantidad_total_unidad'),
+            'superficie_tratada_ha': r.get('superficie_tratada_ha'),
+            'plaga_objeto': r.get('plaga') or '',
+            'volumen_caldo_l_ha': r.get('volumen_caldo_l_ha'),
+            'lote': r.get('producto_lote') or '',
+            'equipo_roma': r.get('equipo_roma') or '',
+            'aplicador_nombre': r.get('aplicador_nombre') or '',
+            'aplicador_nif': r.get('aplicador_nif') or '',
+            'aplicador_ropo': r.get('aplicador_carne_ropo') or r.get('aplicador_declarado') or '',
+            'aplicador': _row_applicator(r) or r.get('aplicador_declarado') or '',
+            'eficacia': EFFICACY_TEXT.get(efficacy, efficacy),
+            'observaciones': r.get('observaciones') or '',
+            'asesor': adviser_text({'nombre': r.get('asesor_nombre'), 'nif': r.get('asesor_nif'),
+                                    'numero_carne_ropo': r.get('asesor_carne_ropo')}),
+            'faltan': (r.get('faltan') or []) + (r.get('avisos_registro') or []),
+            'copia_legal': r.get('copia_legal'),
+            'registro_siex': 'vigente',
+        })
+    return out
+
+
+# What a record lacks, as the notebook prints it.
+_LACKS_TEXT = {
+    'numero_registro': 'número de registro', 'dosis': 'dosis', 'unidad_dosis': 'unidad de la dosis',
+    'superficie_tratada_ha': 'superficie tratada', 'cultivo_o_situacion': 'cultivo o situación',
+    'recintos_tratados': 'recintos tratados', 'aplicador': 'aplicador', 'equipo': 'equipo', 'plaga': 'plaga',
+    'cultivo_sin_eppo': 'código EPPO del cultivo', 'lote': 'lote', 'cantidad_semilla_kg': 'kilogramos de semilla',
+    'cultivo': 'cultivo',
+}
+
+
+def lacks_text(fields: List[str]) -> str:
+    return ', '.join(_LACKS_TEXT.get(f, f) for f in fields)
+
+
+def _flag_treatments(rows: List[dict], incidencias: List[Dict[str, Any]]) -> None:
+    for row in rows:
+        where = f"Tratamiento {row['fecha']} en {row['parcela_nombre']}"
+        if row['faltan']:
+            incidencias.append({
+                'severidad': 'warning', 'bloque': 'tratamientos_fitosanitarios', 'codigo': 'CAMPOS_LEGALES_INCOMPLETOS',
+                'operation_id': row['operation_id'], 'mensaje': f"{where} sin: {lacks_text(row['faltan'])}.",
+            })
+        if row['copia_legal'] != 'presente':
+            incidencias.append({
+                'severidad': 'warning', 'bloque': 'tratamientos_fitosanitarios',
+                'codigo': f"COPIA_LEGAL_{str(row['copia_legal']).upper()}", 'operation_id': row['operation_id'],
+                'mensaje': f"{where}: el registro no tiene una copia legal al día.",
+            })
+
+
+def unregistered_rows(pending: Dict[str, List[dict]], incidencias: List[Dict[str, Any]]) -> List[dict]:
+    """Finished work the register does not hold: a list of its own, never among the treatments."""
+    out = []
+    for key, state in (('sin_registrar', 'Completado, sin registrar'), ('sin_completar', 'Terminado, sin completar')):
+        found = pending.get(key) or []
+        out += [{'operation_id': p['operacion_id'], 'fecha': p.get('fecha') or '',
+                 'parcela_nombre': p.get('parcela_nombre') or (p.get('parcela_id') or '').split(':')[-1],
+                 'producto': p.get('producto') or '', 'tipo': p.get('tipo'), 'siembra_id': p.get('siembra_id'),
+                 'motivo': key, 'estado': state} for p in found]
+        for kind, bloque, text in (('tratamiento', 'tratamientos_fitosanitarios', 'operaciones'),
+                                   (SEED_USE, 'siembras_y_labores', 'usos de semilla tratada')):
+            count = sum(1 for p in found if p.get('tipo') == kind)
+            if count:
+                verb = 'sin registrar en el CUE' if key == 'sin_registrar' else 'terminadas sin completar'
+                incidencias.append({
+                    'severidad': 'warning', 'bloque': bloque,
+                    'codigo': 'PENDIENTE_REGISTRAR' if key == 'sin_registrar' else 'PENDIENTE_COMPLETAR',
+                    'mensaje': f"{count} {text} {verb}: no figuran en el registro.",
+                })
+    return out
+
+
+def seed_use_rows(register: List[dict], parcels: Dict[str, dict]) -> List[dict]:
+    """The current uses of treated seed, as the register holds them (Orden APA/204/2023 annex II §II.3)."""
+    return [{
+        'registro_id': r['registro_id'],
+        'operation_id': r.get('operacion_id') or '',
+        'siembra_id': r.get('siembra_id'),
+        'fecha': r.get('fecha') or '',
+        'parcela_nombre': _parcel_name(r, parcels),
+        'cultivo': _row_crop(r),
+        'producto': r.get('producto'),
+        'numero_registro': r.get('numero_registro'),
+        'lote': r.get('semilla_lote'),
+        'cantidad_kg': r.get('semilla_kg'),
+        'faltan': r.get('faltan') or [],
+        'registro_siex': 'vigente',
+    } for r in register if r['estado_registro'] == 'vigente' and r.get('tipo_registro') == SEED_USE]
+
+
+def _attach_seed_uses(sowings: List[dict], uses: List[dict], pending: List[dict],
+                      incidencias: List[Dict[str, Any]]) -> None:
+    """Put each use of treated seed under its sowing: the recorded ones and those still to be recorded."""
+    by_sowing = {}
+    for row in sowings:
+        if row['tipo'] == 'sowing':
+            row['semilla_tratada'] = []
+            by_sowing[row['operation_id']] = row
+    orphan = 0
+    waiting = [{'operation_id': p['operation_id'], 'siembra_id': p.get('siembra_id'), 'registro_siex': 'pendiente'}
+               for p in pending if p.get('tipo') == SEED_USE and p.get('motivo') == 'sin_registrar']
+    for use in uses + waiting:
+        sowing = by_sowing.get(use.get('siembra_id'))
+        if sowing is None:
+            orphan += 1
+        else:
+            sowing['semilla_tratada'].append(use)
+    if orphan:
+        incidencias.append({
+            'severidad': 'warning', 'bloque': 'siembras_y_labores', 'codigo': 'USO_SEMILLA_SIN_SIEMBRA',
+            'mensaje': f"{orphan} usos de semilla tratada cuya siembra no está en la campaña.",
+        })
 
 
 def _amount(value: Any, unit: Optional[str]) -> str:
@@ -321,49 +386,47 @@ def _amount(value: Any, unit: Optional[str]) -> str:
     return f'{number} {unit}' if unit else number
 
 
-def direct_record_rows(records: List[dict]) -> tuple[List[dict], List[dict]]:
-    """The rows of the two blocks, as each legal copy fixed them."""
+def direct_record_rows(register: List[dict]) -> tuple[List[dict], List[dict]]:
+    """The current treatments of seed and of closed spaces, as the register holds them."""
     seed: List[dict] = []
     spaces: List[dict] = []
-    for record in records:
-        legal = record.get('campos_legales') or {}
+    for r in register:
+        kind = r.get('tipo_registro')
+        if r['estado_registro'] != 'vigente' or kind not in (DIRECT_SEED, DIRECT_SPACE):
+            continue
         common = {
-            'id': record.get('urn'),
-            'fecha': legal.get('dia') or '',
-            'cultivo': crop_text(legal.get('cultivo_nombre'), legal.get('cultivo_eppo'), None),
-            'producto': legal.get('producto') or '',
-            'numero_registro': legal.get('numero_registro') or '',
-            'dosis': _amount(legal.get('dosis'), legal.get('unidad_dosis')),
-            'aplicador': adviser_text(legal.get('aplicador')),
-            'observaciones': legal.get('observaciones') or '',
-            'faltan': legal.get('faltan') or [],
+            'id': r['registro_id'],
+            'fecha': r.get('fecha') or '',
+            'cultivo': _row_crop(r),
+            'producto': r.get('producto') or '',
+            'numero_registro': r.get('numero_registro') or '',
+            'dosis': _amount(r.get('dosis'), r.get('unidad_dosis')),
+            'aplicador': _row_applicator(r),
+            'observaciones': r.get('observaciones') or '',
+            'faltan': r.get('faltan') or [],
         }
-        if legal.get('tipo') == DIRECT_SEED:
-            seed.append(dict(common, explotacion=(legal.get('explotacion') or {}).get('nombre') or '',
-                             cantidad_tratada=_amount(legal.get('cantidad_tratada'), legal.get('unidad_cantidad')),
-                             lote=legal.get('lote') or ''))
-        elif legal.get('tipo') == DIRECT_SPACE:
-            facility = legal.get('instalacion') or {}
-            kind = _FACILITY_TEXT.get(facility.get('tipo'), '')
-            name = facility.get('nombre') or ''
-            dimension = (_amount(legal.get('volumen_m3'), 'm³') if legal.get('volumen_m3') is not None
-                         else _amount(legal.get('superficie_m2'), 'm²'))
-            spaces.append(dict(common, instalacion=f'{name} ({kind})' if kind else name, dimension=dimension,
-                               cultivo=common['cultivo'] or legal.get('situacion_tierra') or '',
-                               bbch=legal.get('bbch') or ''))
+        if kind == DIRECT_SEED:
+            seed.append(dict(common, explotacion=r.get('explotacion_nombre') or '',
+                             direccion=r.get('explotacion_direccion') or '',
+                             cantidad_tratada=_amount(r.get('cantidad_tratada'), r.get('cantidad_tratada_unidad')),
+                             lote=r.get('semilla_lote') or ''))
+        else:
+            facility = _FACILITY_TEXT.get(r.get('instalacion_tipo'), '')
+            name = r.get('instalacion_nombre') or ''
+            dimension = (_amount(r.get('volumen_m3'), 'm³') if r.get('volumen_m3') is not None
+                         else _amount(r.get('superficie_m2'), 'm²'))
+            spaces.append(dict(common, instalacion=f'{name} ({facility})' if facility else name, dimension=dimension,
+                               direccion=r.get('instalacion_direccion') or '',
+                               cultivo=common['cultivo'] or r.get('situacion_tierra') or '',
+                               bbch=r.get('bbch') or '', equipo_roma=r.get('equipo_roma') or ''))
     return seed, spaces
 
 
-def _direct_blocks(tenant_id: str, campaign: int) -> tuple[List[dict], List[dict]]:
-    return direct_record_rows(_fetch_direct_records(tenant_id, campaign))
-
-
 def _mark_registration(tenant_id: str, rows: List[dict], entity_type: str, bloque: str,
-                       incidencias: List[Dict[str, Any]], states: Optional[Dict[str, str]] = None) -> None:
+                       incidencias: List[Dict[str, Any]]) -> None:
     """Add `registro_siex` to each row; flag operations that were never recorded."""
-    if states is None:
-        states = _fetch_record_states(tenant_id, entity_type,
-                                      [r['operation_id'] for r in rows if r.get('operation_id')])
+    states = _fetch_record_states(tenant_id, entity_type,
+                                  [r['operation_id'] for r in rows if r.get('operation_id')])
     pending = 0
     for row in rows:
         state = states.get(row.get('operation_id'))
@@ -435,6 +498,16 @@ def _address_text(address: Any) -> str:
     return f'{text} ({region})' if text and region else (text or region or '')
 
 
+def place_text(place: Optional[dict]) -> str:
+    """Where a facility or farm is, as its record froze it: the address, else the coordinates of its point."""
+    address = _address_text((place or {}).get('direccion'))
+    if address:
+        return address
+    location = (place or {}).get('ubicacion') or {}
+    point = location.get('coordinates') if location.get('type') == 'Point' else None
+    return f'{point[1]}, {point[0]}' if isinstance(point, list) and len(point) >= 2 else ''
+
+
 def _farm_row(farm: dict, holder: dict) -> Dict[str, Any]:
     """Block 1 (RD 1311/2012 annex III part I.A.1): the farm's name, address and registry code; its holder."""
     represented = ' '.join(p for p in (holder.get('representante_nombre'), holder.get('representante_nif')) if p)
@@ -450,27 +523,8 @@ def _farm_row(farm: dict, holder: dict) -> Dict[str, Any]:
     }
 
 
-def _mark_treatments(tenant_id: str, rows: List[dict], incidencias: List[Dict[str, Any]]) -> None:
-    """Registration state of each treatment and, from its CURRENT record, the efficacy, the observations and the
-    adviser: they are completed in the register after the operation (PND-738). Without a current record the
-    operation's own values stand."""
-    copies = _fetch_record_copies(tenant_id, [r['operation_id'] for r in rows if r.get('operation_id')])
-    _mark_registration(tenant_id, rows, 'AgriPhytosanitary', 'tratamientos_fitosanitarios', incidencias,
-                       states={urn: c.get('estado') for urn, c in copies.items()})
-    for row in rows:
-        record = copies.get(row.get('operation_id')) or {}
-        legal = (record.get('campos_legales') or {}) if record.get('estado') == 'vigente' else {}
-        efficacy = legal.get('eficacia') or row.get('eficacia') or ''
-        row['eficacia'] = EFFICACY_TEXT.get(efficacy, efficacy)
-        row['observaciones'] = legal.get('observaciones') or row.get('notas') or ''
-        row['asesor'] = adviser_text(legal.get('asesor')) or row.get('asesor_gip') or ''
-        # The crop the record fixed when it was registered is the register's crop.
-        if legal.get('cultivo_nombre') or legal.get('cultivo_eppo'):
-            row['cultivo'] = crop_text(legal.get('cultivo_nombre'), legal.get('cultivo_eppo'), legal.get('cultivo_variedad'))
-
-
 def _fetch_legal_masters(tenant_id: str) -> tuple[list[dict], list[dict]]:
-    """Load active ROMA equipment and every ROPO applicator/advisor (``activo`` tells the current ones)."""
+    """Load active ROMA equipment and ROPO applicators/advisors (a treatment's own are frozen in its record)."""
     conn = cur = None
     equipos, aplicadores = [], []
     try:
@@ -483,8 +537,7 @@ def _fetch_legal_masters(tenant_id: str) -> tuple[list[dict], list[dict]]:
         )
         equipos = [dict(r) for r in cur.fetchall()]
         cur.execute(
-            # Inactive rows too: a treatment names the applicator who made it, who may have left since.
-            "SELECT * FROM cue_aplicador_ropo WHERE tenant_id = %s ORDER BY nombre",
+            "SELECT * FROM cue_aplicador_ropo WHERE tenant_id = %s AND activo = true ORDER BY nombre",
             (tenant_id,),
         )
         aplicadores = [dict(r) for r in cur.fetchall()]
@@ -579,10 +632,7 @@ def build_campaign_notebook(
         equipos.append(item)
 
     aplicadores = []
-    applicator_by_id = {ap.get('id'): ap for ap in aplicadores_raw}
     for ap in aplicadores_raw:
-        if ap.get('activo') is False:
-            continue  # not current staff; still resolvable by the treatments that name it
         cad = ap.get('fecha_caducidad')
         vigente = (cad >= today) if isinstance(cad, date) else None
         if vigente is False:
@@ -596,17 +646,16 @@ def build_campaign_notebook(
         item['carne_vigente'] = vigente
         aplicadores.append(item)
 
-    # 3. Completed operations from field-operations (AgriParcelOperation)
+    # 3. Completed operations from field-operations (AgriParcelOperation). The plant protection ones are read
+    # from the register instead (step 6): what was recorded, not what the operation says today.
     ops = query_all('AgriParcelOperation', tenant_id, {'q': 'status=="completed"'})
 
-    tratamientos: List[dict] = []
     fertilizaciones: List[dict] = []
     riegos: List[dict] = []
     siembras_labores: List[dict] = []
     cosechas: List[dict] = []
     observaciones: List[dict] = []
-    seed_uses: List[dict] = []
-    from .legal_copy import is_seed_use, seed_kilograms  # legal_copy imports this module
+    from .legal_copy import seed_kilograms  # legal_copy imports this module
 
     for op in ops:
         if not isinstance(op, dict):
@@ -619,37 +668,7 @@ def build_campaign_notebook(
         p_info = parcel_map.get(parcel_urn, {})
         parcel_name = p_info.get('nombre') or parcel_urn.split(':')[-1]
 
-        if op_type == 'spraying':
-            rec = {
-                'operation_id': op.get('id', ''),
-                'fecha': day,
-                'parcela_id': parcel_urn,
-                'parcela_nombre': parcel_name,
-                'cultivo': _linked_crop_text(op, crops) or legacy_crop.get(parcel_urn, ''),
-                **spraying_fields(op),
-            }
-            # The applicator the operation names (hasOperator), printed from the master.
-            named = applicator_by_id.get(applicator_id(op.get('hasOperator'), tenant_id))
-            rec['aplicador_nombre'] = (named or {}).get('nombre') or ''
-            if named:
-                rec['aplicador_ropo'] = named.get('numero_carne_ropo') or rec['aplicador_ropo']
-            if not rec['superficie_tratada_ha']:
-                rec['superficie_tratada_ha'] = p_info.get('superficie_ha')
-            missing_legal = [
-                k for k in ('numero_registro', 'plaga_objeto', 'equipo_roma', 'aplicador_ropo')
-                if not rec.get(k)
-            ]
-            if missing_legal:
-                incidencias.append({
-                    'severidad': 'warning',
-                    'bloque': 'tratamientos_fitosanitarios',
-                    'codigo': 'CAMPOS_LEGALES_INCOMPLETOS',
-                    'operation_id': rec['operation_id'],
-                    'mensaje': f"Tratamiento {day} en {parcel_name} sin: {', '.join(missing_legal)}.",
-                })
-            tratamientos.append(rec)
-
-        elif op_type == 'fertilization':
+        if op_type == 'fertilization':
             rec = {
                 'operation_id': op.get('id', ''),
                 'fecha': day,
@@ -694,9 +713,6 @@ def build_campaign_notebook(
                 'notas': _unwrap(op.get('notes')) or '',
             })
 
-        elif is_seed_use(op):
-            seed_uses.append(op)
-
         elif op_type in ('harvesting', 'haymaking', 'baling'):
             cosechas.append({
                 'operation_id': op.get('id', ''),
@@ -740,11 +756,25 @@ def build_campaign_notebook(
     for warn in fert_check.get('warnings', []):
         incidencias.append({'severidad': 'warning', 'bloque': 'fertilizacion', **warn})
 
-    # Only current SIEX records are submitted: show which operations are not registered.
-    _mark_treatments(tenant_id, tratamientos, incidencias)
+    # The limits above look at every completed operation; the table prints only the current records. A withdrawn one
+    # is counted, an operation never recorded is listed apart.
     _mark_registration(tenant_id, fertilizaciones, 'AgriFertilize', 'fertilizacion', incidencias)
-    usos_semilla = _attach_seed_uses(tenant_id, siembras_labores, seed_uses, incidencias)
-    tratamientos_semilla, tratamientos_espacios = _direct_blocks(tenant_id, campaign)
+    fertilizaciones_anuladas = sum(1 for f in fertilizaciones if f['registro_siex'] == 'anulado')
+    fert_sin_registrar = [f for f in fertilizaciones if f['registro_siex'] == 'pendiente']
+    fertilizaciones = [f for f in fertilizaciones if f['registro_siex'] == 'vigente']
+
+    # 6. The phytosanitary register: the same rows its CSV and JSON export gives for the campaign.
+    register, pending = _read_register(tenant_id, campaign)
+    tratamientos = treatment_rows(register, parcel_map)
+    _flag_treatments(tratamientos, incidencias)
+    sin_registrar = unregistered_rows(pending, incidencias) + [
+        {'operation_id': f['operation_id'], 'fecha': f['fecha'], 'parcela_nombre': f['parcela_nombre'],
+         'producto': f['producto'], 'tipo': 'fertilizacion', 'motivo': 'sin_registrar',
+         'estado': 'Completado, sin registrar'} for f in fert_sin_registrar]
+    sin_registrar.sort(key=lambda r: (r['fecha'], r['parcela_nombre'], r['operation_id']))
+    usos_semilla = seed_use_rows(register, parcel_map)
+    _attach_seed_uses(siembras_labores, usos_semilla, sin_registrar, incidencias)
+    tratamientos_semilla, tratamientos_espacios = direct_record_rows(register)
 
     # Sort all operational tables chronologically
     for lst in (tratamientos, fertilizaciones, riegos, siembras_labores, cosechas, observaciones):
@@ -760,6 +790,9 @@ def build_campaign_notebook(
             'total_parcelas': len(parcel_rows),
             'superficie_total_ha': round(total_area_ha, 4),
             'tratamientos': len(tratamientos),
+            'operaciones_sin_registrar': len(sin_registrar),
+            'fertilizaciones_anuladas': fertilizaciones_anuladas,
+            'registros_anulados': sum(1 for r in register if r['estado_registro'] == 'anulado'),
             'fertilizaciones': len(fertilizaciones),
             'riegos': len(riegos),
             'siembras_y_labores': len(siembras_labores),
@@ -772,6 +805,7 @@ def build_campaign_notebook(
         'equipos_roma': equipos,
         'personal_ropo': aplicadores,
         'tratamientos_fitosanitarios': tratamientos,
+        'sin_registrar': sin_registrar,
         'fertilizaciones': fertilizaciones,
         'planes_abonado_fast': planes_fast,
         'riegos': riegos,

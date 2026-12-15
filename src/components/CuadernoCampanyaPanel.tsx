@@ -58,6 +58,9 @@ export const CuadernoCampanyaPanel: React.FC = () => {
 
   const res = notebook?.resumen || {};
   const incidencias: any[] = notebook?.incidencias || [];
+  // Finished work the register does not hold; absent from older backends.
+  const registered = Array.isArray(notebook?.sin_registrar);  // the counts are of registered work only
+  const unregistered: any[] = registered ? notebook.sin_registrar : [];
   const planesFast: Record<string, any> = notebook?.planes_abonado_fast || {};
 
   return (
@@ -151,11 +154,11 @@ export const CuadernoCampanyaPanel: React.FC = () => {
               </div>
             </div>
             <div className="bg-white border border-nkz-border rounded-lg p-3">
-              <div className="text-[11px] text-gray-500">{t('notebook.kpiSpraying')}</div>
+              <div className="text-[11px] text-gray-500">{t(registered ? 'notebook.kpiSprayingRegistered' : 'notebook.kpiSpraying')}</div>
               <div className="text-base font-bold text-gray-900">{res.tratamientos ?? 0}</div>
             </div>
             <div className="bg-white border border-nkz-border rounded-lg p-3">
-              <div className="text-[11px] text-gray-500">{t('notebook.kpiFertilization')}</div>
+              <div className="text-[11px] text-gray-500">{t(registered ? 'notebook.kpiFertilizationRegistered' : 'notebook.kpiFertilization')}</div>
               <div className="text-base font-bold text-gray-900">{res.fertilizaciones ?? 0}</div>
             </div>
             <div className="bg-white border border-nkz-border rounded-lg p-3">
@@ -238,6 +241,34 @@ export const CuadernoCampanyaPanel: React.FC = () => {
                   )}
                 </tbody>
               </table>
+            )}
+
+            {section === 'fitosanitarios' && unregistered.length > 0 && (
+              <div className="p-2">
+                <div className="text-xs font-semibold text-nkz-danger-strong">{t('notebook.unregisteredTitle')}</div>
+                <table className="w-full text-xs">
+                  <thead className="bg-nkz-surface-sunken border-b">
+                    <tr>
+                      <th className="text-left p-2">{t('notebook.colDate')}</th>
+                      <th className="text-left p-2">{t('notebook.colParcel')}</th>
+                      <th className="text-left p-2">{t('notebook.colProduct')}</th>
+                      <th className="text-left p-2">{t('notebook.colType')}</th>
+                      <th className="text-left p-2">{t('notebook.colState')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {unregistered.map((row: any) => (
+                      <tr key={row.operation_id} className="border-b hover:bg-nkz-surface-sunken">
+                        <td className="p-2 whitespace-nowrap">{row.fecha || '—'}</td>
+                        <td className="p-2">{row.parcela_nombre || '—'}</td>
+                        <td className="p-2 font-medium">{row.producto || '—'}</td>
+                        <td className="p-2">{t(`notebook.unregisteredKind.${row.tipo}`)}</td>
+                        <td className="p-2">{t(`notebook.unregisteredState.${row.motivo}`)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
 
             {section === 'fertilizacion' && (

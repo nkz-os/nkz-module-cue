@@ -6,7 +6,9 @@ import zipfile
 
 from app import exporters
 from app import notebook_aggregator as na
-from tests.test_treated_seed import SOWING, T, USE, build, use_op
+from app import siex_records as sr
+from tests import notebook_env
+from tests.test_treated_seed import SOWING, USE, build
 
 
 def _sowing_row(op_id=SOWING):
@@ -14,35 +16,39 @@ def _sowing_row(op_id=SOWING):
             'cantidad_semilla_kg': 175.0}
 
 
-def test_each_recorded_use_is_a_row_with_the_register_data(monkeypatch):
+def _use(estado='vigente'):
+    row = dict(notebook_env.record(USE, estado), campos_legales=build())
+    return sr._export_row(row)
+
+
+def _pending(**over):
+    return {'operation_id': USE, 'siembra_id': SOWING, 'tipo': 'uso_semilla_tratada', 'motivo': 'sin_registrar', **over}
+
+
+def test_each_recorded_use_is_a_row_with_the_register_data():
     legal = build()
-    monkeypatch.setattr(na, '_fetch_record_copies', lambda t, urns: {USE: {'estado': 'vigente', 'campos_legales': legal}})
     rows = [_sowing_row()]
-    [use] = na._attach_seed_uses(T, rows, [use_op()], [])
+    [use] = na.seed_use_rows([_use()], {})
+    na._attach_seed_uses(rows, [use], [], [])
     assert (use['fecha'], use['producto'], use['numero_registro'], use['lote'], use['cantidad_kg'], use['registro_siex']) == \
         (legal['dia'], 'HILEO NT', 'ES-00599', 'L-2026-11', 180.0, 'vigente')
-    assert use['parcela_nombre'] == (legal.get('parcela_nombre') or 'P1')
     assert use['cultivo'] == na.crop_text(legal.get('cultivo_nombre'), legal.get('cultivo_eppo'), legal.get('cultivo_variedad'))
     # The sowing keeps its column.
     assert rows[0]['semilla_tratada'][0]['producto'] == 'HILEO NT'
 
 
-def test_a_withdrawn_use_is_not_a_row_and_an_unrecorded_one_is_pending(monkeypatch):
-    legal = build()
-    monkeypatch.setattr(na, '_fetch_record_copies', lambda t, urns: {USE: {'estado': 'anulado', 'campos_legales': legal}})
-    assert na._attach_seed_uses(T, [_sowing_row()], [use_op()], []) == []
-    monkeypatch.setattr(na, '_fetch_record_copies', lambda t, urns: {})
-    [use] = na._attach_seed_uses(T, [_sowing_row()], [use_op()], [])
-    # Without a record: the operation's own day and the sowing's lot and kilograms, marked pending.
-    assert (use['fecha'], use['lote'], use['cantidad_kg'], use['registro_siex'], use['parcela_nombre']) == \
-        ('2026-11-20', 'L-live', 175.0, 'pendiente', 'P1')
+def test_a_withdrawn_use_is_not_a_row_and_an_unrecorded_one_is_only_under_its_sowing():
+    assert na.seed_use_rows([_use('anulado')], {}) == []
+    rows = [_sowing_row()]
+    na._attach_seed_uses(rows, [], [_pending()], [])
+    assert [u['registro_siex'] for u in rows[0]['semilla_tratada']] == ['pendiente']
 
 
-def test_a_use_whose_sowing_is_not_in_the_campaign_is_still_a_row(monkeypatch):
-    monkeypatch.setattr(na, '_fetch_record_copies', lambda t, urns: {})
+def test_a_use_whose_sowing_is_not_in_the_campaign_is_still_a_row():
     incid = []
-    usos = na._attach_seed_uses(T, [], [use_op()], incid)
-    assert len(usos) == 1 and 'USO_SEMILLA_SIN_SIEMBRA' in [i['codigo'] for i in incid]
+    uses = na.seed_use_rows([_use()], {})
+    na._attach_seed_uses([], uses, [], incid)
+    assert len(uses) == 1 and 'USO_SEMILLA_SIN_SIEMBRA' in [i['codigo'] for i in incid]
 
 
 def test_the_exports_print_the_seed_table():
