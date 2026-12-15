@@ -258,7 +258,8 @@
       },
       "reason": {
         "valoracion": "se valoró el resultado",
-        "asesor": "se nombró el asesor"
+        "asesor": "se nombró el asesor",
+        "completado": "se completaron datos que faltaban"
       }
     },
     "total": "Cantidad total usada",
@@ -345,7 +346,11 @@
         "situacion_tierra": "Situación o uso (si no hay cultivo)",
         "bbch": "BBCH",
         "observaciones": "Observaciones",
-        "cultivo_o_situacion": "Cultivo o situación"
+        "cultivo_o_situacion": "Cultivo o situación",
+        "aplicador": "Aplicador",
+        "plaga": "Plaga o motivo",
+        "equipo": "Equipo de aplicación",
+        "eficacia": "Eficacia"
       },
       "error": {
         "record_key_conflict": "Este registro ya se guardó con otros datos. Cierra el formulario y vuelve a abrirlo.",
@@ -359,14 +364,31 @@
         "ledger_unavailable": "El registro no está disponible. Prueba de nuevo en un momento.",
         "unidad_dosis_invalid": "La unidad de la dosis no corresponde.",
         "volumen_o_superficie": "Indica el volumen o la superficie, solo uno.",
-        "generic": "No se ha podido guardar."
+        "generic": "No se ha podido guardar.",
+        "aplicador_not_found": "Ese aplicador ya no está disponible.",
+        "record_changed": "Otra persona ha cambiado este registro. Actualiza la lista y vuelve a intentarlo.",
+        "field_already_stated": "Ese dato ya estaba puesto. Para cambiarlo, da de baja el registro y anótalo de nuevo.",
+        "record_in_submission": "El registro está en un envío y no se puede cambiar."
       },
       "cropSearch": "Buscar cultivo: escribe 2 letras del nombre o el código EPPO",
       "cropResults": "Cultivos del catálogo del MAPA",
       "cropNone": "No está en el catálogo del MAPA: escribe el nombre abajo.",
       "cropChange": "Cambiar",
       "lead": "Semilla tratada en la explotación, almacenes e invernaderos permanentes cerrados.",
-      "address": "Dirección"
+      "address": "Dirección",
+      "applicatorsUnreadable": "No se ha podido leer la lista de aplicadores. Puedes guardar: el registro dirá que falta el aplicador y podrás completarlo después.",
+      "equipmentUnreadable": "No se ha podido leer la lista de equipos. Puedes describirlo.",
+      "noApplicators": "No hay aplicadores dados de alta. Añade uno en Maestros: lo que has escrito aquí no se pierde.",
+      "openMasters": "Ir a Maestros",
+      "inactive": "de baja",
+      "equipmentOther": "Otro, sin número ROMA",
+      "equipmentDescription": "Describe el equipo",
+      "efficacyLater": "Todavía no se sabe",
+      "complete": "Completar lo que falta",
+      "stateEfficacy": "Anotar la eficacia",
+      "saveCompletion": "Guardar",
+      "nothingToComplete": "No has rellenado nada.",
+      "equipmentMissing": "Sin equipo se puede guardar, pero el registro dirá que falta."
     }
   },
   "farm": {

@@ -147,7 +147,7 @@ export const fertilizacionesApi = {
 
 export const catalogosApi = {
   productosRopo: (filters?: Record<string, string>) => cueGet('/productos-ropo', filters),
-  productoRopo: (numeroRegistro: string) => cueGet(`/productos-ropo/${numeroRegistro}`),
+  productoRopo: (numeroRegistro: string) => cueGet(`/productos-ropo/${encodeURIComponent(numeroRegistro)}`),
   productosFertilizantes: (filters?: Record<string, string>) => cueGet('/productos-fertilizantes', filters),
   productoFertilizante: (numeroRegistro: string) => cueGet(`/productos-fertilizantes/${numeroRegistro}`),
   endpointsAutonomicos: () => cueGet('/endpoints-autonomicos'),
@@ -219,6 +219,7 @@ export const cuadernoApi = {
 export const directApi = {
   options: () => cueGet('/registros-directos/opciones'),
   create: (body: Record<string, unknown>) => cuePost('/registros-directos', body),
+  complete: (id: string, body: Record<string, unknown>) => cuePost(`/registros-directos/${encodeURIComponent(id)}/completar`, body),
 };
 
 export const registroApi = {
@@ -271,8 +272,8 @@ export const maestrosApi = {
   createEquipo: (data: any) => cuePost('/equipos-roma', data),
   updateEquipo: (id: number, data: any) => cuePut(`/equipos-roma/${id}`, data),
   deleteEquipo: (id: number) => cueDelete(`/equipos-roma/${id}`),
-  listAplicadores: (nivel?: string) =>
-    cueGet('/aplicadores-ropo', nivel ? { nivel } : undefined),
+  listAplicadores: (nivel?: string, incluirInactivos: boolean = false) =>
+    cueGet('/aplicadores-ropo', { nivel: nivel || '', incluir_inactivos: incluirInactivos ? 'true' : '' }),
   createAplicador: (data: any) => cuePost('/aplicadores-ropo', data),
   updateAplicador: (id: number, data: any) => cuePut(`/aplicadores-ropo/${id}`, data),
   deleteAplicador: (id: number) => cueDelete(`/aplicadores-ropo/${id}`),

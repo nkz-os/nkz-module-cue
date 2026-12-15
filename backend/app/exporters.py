@@ -127,25 +127,30 @@ def _seed_use_rows(notebook: Dict[str, Any]) -> List[List[Any]]:
     ]
 
 
-_SEED_HEAD = ['Fecha', 'Explotación', 'Dirección', 'Cultivo', 'Producto', 'Nº Reg.', 'Dosis', 'Cantidad tratada', 'Lote',
-              'Aplicador', 'Observaciones']
-_SPACE_HEAD = ['Fecha', 'Instalación', 'Dirección', 'Cultivo / situación', 'BBCH', 'Producto', 'Nº Reg.', 'Dosis',
-               'Volumen / superficie', 'ROMA', 'Aplicador', 'Observaciones']
+# Records made in cue: the columns of the workbook. The printed tables put the total next to the dose to fit the page.
+_SEED_COLUMNS = (
+    ('Fecha', 'fecha'), ('Explotación', 'explotacion'), ('Dirección', 'direccion'), ('Cultivo', 'cultivo'),
+    ('Producto', 'producto'), ('Nº Reg.', 'numero_registro'), ('Dosis', 'dosis'), ('Cantidad tratada', 'cantidad_tratada'),
+    ('Lote', 'lote'), ('Aplicador', 'aplicador'), ('Observaciones', 'observaciones'),
+    ('Plaga', 'plaga'), ('Total producto', 'total'), ('Equipo', 'equipo'), ('Eficacia', 'eficacia'))
+_SPACE_COLUMNS = (
+    ('Fecha', 'fecha'), ('Instalación', 'instalacion'), ('Dirección', 'direccion'), ('Cultivo / situación', 'cultivo'),
+    ('BBCH', 'bbch'), ('Producto', 'producto'), ('Nº Reg.', 'numero_registro'), ('Dosis', 'dosis'),
+    ('Volumen / superficie', 'dimension'), ('Equipo', 'equipo'), ('Aplicador', 'aplicador'), ('Observaciones', 'observaciones'),
+    ('Plaga', 'plaga'), ('Total producto', 'total'), ('Eficacia', 'eficacia'))
 
 
-def _seed_treatment_rows(notebook: Dict[str, Any]) -> List[List[Any]]:
-    """Treatments of seed on the farm (Reg. (UE) 2023/564 annex, row 3)."""
-    return [[r.get('fecha'), r.get('explotacion'), r.get('direccion'), r.get('cultivo'), r.get('producto'), r.get('numero_registro'),
-             r.get('dosis'), r.get('cantidad_tratada'), r.get('lote'), r.get('aplicador'), r.get('observaciones')]
-            for r in notebook.get('tratamientos_semilla') or []]
+def _direct_sheet(columns, rows: Any) -> tuple:
+    return [head for head, _ in columns], [[r.get(key) for _, key in columns] for r in rows or []]
 
 
-def _space_treatment_rows(notebook: Dict[str, Any]) -> List[List[Any]]:
-    """Treatments of closed spaces: stores and permanent greenhouses (annex, row 2)."""
-    return [[r.get('fecha'), r.get('instalacion'), r.get('direccion'), r.get('cultivo'), r.get('bbch'), r.get('producto'),
-             r.get('numero_registro'), r.get('dosis'), r.get('dimension'), r.get('equipo_roma'), r.get('aplicador'),
-             r.get('observaciones')]
-            for r in notebook.get('tratamientos_espacios_cerrados') or []]
+def _direct_table(columns, rows: Any) -> str:
+    """The same columns printed: the total goes with the dose, the pest next to the product."""
+    printed = [c for c in columns if c[1] not in ('total', 'plaga')]
+    printed.insert([key for _, key in printed].index('dosis'), ('Plaga', 'plaga'))
+    head = ['Dosis · total' if key == 'dosis' else title for title, key in printed]
+    lines = [dict(r, dosis=f"{r.get('dosis')} · total {r['total']}" if r.get('total') else r.get('dosis')) for r in rows or []]
+    return _html_table(head, [[r.get(key) for _, key in printed] for r in lines])
 
 
 def seed_text(row: Dict[str, Any]) -> str:
@@ -265,10 +270,10 @@ def export_notebook_html(notebook: Dict[str, Any]) -> str:
   {_html_table(['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Nº Reg.', 'Lote', 'Semilla (kg)', 'Registro CUE'], _seed_use_rows(notebook))}
 
   <h3>Tratamiento de semillas</h3>
-  {_html_table(_SEED_HEAD, _seed_treatment_rows(notebook))}
+  {_direct_table(_SEED_COLUMNS, notebook.get('tratamientos_semilla'))}
 
   <h3>Tratamiento de espacios cerrados</h3>
-  {_html_table(_SPACE_HEAD, _space_treatment_rows(notebook))}
+  {_direct_table(_SPACE_COLUMNS, notebook.get('tratamientos_espacios_cerrados'))}
 
   <h3>Sin registrar en el CUE: no forman parte del registro</h3>
   {_html_table(_UNREGISTERED_HEAD, _unregistered_rows(notebook))}
@@ -383,8 +388,8 @@ def export_notebook_xlsx(notebook: Dict[str, Any]) -> bytes:
         ]),
         ('Semilla_Tratada', ['Fecha', 'Parcela', 'Cultivo', 'Producto', 'Num_Registro', 'Lote', 'Semilla_kg',
                              'Registro_CUE'], _seed_use_rows(notebook)),
-        ('Trat_Semillas', _SEED_HEAD, _seed_treatment_rows(notebook)),
-        ('Trat_Espacios', _SPACE_HEAD, _space_treatment_rows(notebook)),
+        ('Trat_Semillas', *_direct_sheet(_SEED_COLUMNS, notebook.get('tratamientos_semilla'))),
+        ('Trat_Espacios', *_direct_sheet(_SPACE_COLUMNS, notebook.get('tratamientos_espacios_cerrados'))),
         ('Labores_Cosechas', ['Fecha', 'Parcela', 'Tipo', 'Detalle_Cultivo', 'Cantidad_Dosis', 'Metodo_Destino',
                               'Semilla_Tratada'], [
             [l.get('fecha'), l.get('parcela_nombre'), operation_text(l.get('tipo')), l.get('detalle'),

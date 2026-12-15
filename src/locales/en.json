@@ -258,7 +258,8 @@
       },
       "reason": {
         "valoracion": "its result was assessed",
-        "asesor": "its adviser was named"
+        "asesor": "its adviser was named",
+        "completado": "missing data was filled in"
       }
     },
     "total": "Total used",
@@ -345,7 +346,11 @@
         "situacion_tierra": "Situation or use (when there is no crop)",
         "bbch": "BBCH",
         "observaciones": "Remarks",
-        "cultivo_o_situacion": "Crop or situation"
+        "cultivo_o_situacion": "Crop or situation",
+        "aplicador": "Applicator",
+        "plaga": "Pest or reason",
+        "equipo": "Application equipment",
+        "eficacia": "Efficacy"
       },
       "error": {
         "record_key_conflict": "This record was already saved with other data. Close the form and open it again.",
@@ -359,14 +364,31 @@
         "ledger_unavailable": "The register is not available. Try again in a moment.",
         "unidad_dosis_invalid": "The dose unit does not match.",
         "volumen_o_superficie": "Give the volume or the surface, only one.",
-        "generic": "It could not be saved."
+        "generic": "It could not be saved.",
+        "aplicador_not_found": "That applicator is no longer available.",
+        "record_changed": "Someone else has changed this record. Refresh the list and try again.",
+        "field_already_stated": "That field was already stated. To change it, withdraw the record and make it again.",
+        "record_in_submission": "The record is in a submission and cannot be changed."
       },
       "cropSearch": "Search crop: type 2 letters of the name or the EPPO code",
       "cropResults": "Crops of the MAPA catalogue",
       "cropNone": "Not in the MAPA catalogue: type the name below.",
       "cropChange": "Change",
       "lead": "Seed treated on the farm, stores and permanent closed greenhouses.",
-      "address": "Address"
+      "address": "Address",
+      "applicatorsUnreadable": "The applicator list could not be read. You can save: the record will say the applicator is missing, and you can complete it later.",
+      "equipmentUnreadable": "The equipment list could not be read. You can describe it.",
+      "noApplicators": "There are no applicators. Add one in Masters: nothing you have typed here is lost.",
+      "openMasters": "Go to Masters",
+      "inactive": "inactive",
+      "equipmentOther": "Other, without a ROMA number",
+      "equipmentDescription": "Describe the equipment",
+      "efficacyLater": "Not known yet",
+      "complete": "Complete what is missing",
+      "stateEfficacy": "State the efficacy",
+      "saveCompletion": "Save",
+      "nothingToComplete": "Nothing has been filled in.",
+      "equipmentMissing": "It can be saved without equipment, but the record will say it is missing."
     }
   },
   "farm": {

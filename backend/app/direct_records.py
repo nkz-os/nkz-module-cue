@@ -27,7 +27,7 @@ import psycopg2.extras
 from . import legal_copy
 from . import siex_records as sr
 from .notebook_aggregator import DIRECT_SEED, DIRECT_SPACE
-from .orion_client import OrionReadError, _relationship, get_entity_by_uri, query_all
+from .orion_client import OrionReadError, _property, _relationship, get_entity_by_uri, query_all
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +50,11 @@ TEXT_MAX = 200
 _DAY = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 # ASSUMPTION: no treatment recorded today happened before 2000; an earlier day is a typing mistake.
 EARLIEST_DAY = date(2000, 1, 1)
+EFFICACY = ('good', 'fair', 'poor')  # as field operations states it on a spraying
+# The fields and the completion this backend takes: a screen published before it offers none of them, since an
+# older backend ignores without a word what it does not know.
+FORM_FIELDS = ('plaga', 'equipo_roma', 'equipo_descripcion', 'eficacia', 'completar')
+COMPLETION_REASON = 'completado'  # a fixed reason, translated by the screen
 # What a request carries that is not the record itself: never part of its fingerprint.
 _REQUEST_ONLY = ('reemplazar', 'motivo', 'usuario')
 
@@ -82,6 +87,21 @@ def _positive(body: dict, field: str, *, required: bool = True) -> Optional[floa
     if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not (0 < raw <= 1e9):
         raise _err(f'{field}_invalid')
     return raw
+
+
+def _efficacy(body: dict) -> Optional[str]:
+    value = _text(body, 'eficacia')
+    if value is not None and value not in EFFICACY:
+        raise _err('eficacia_invalid', allowed=list(EFFICACY))
+    return value
+
+
+def _equipment(body: dict) -> dict:
+    """The ROMA number, or a description for equipment without one: never a description passed off as a number."""
+    roma, described = _text(body, 'equipo_roma'), _text(body, 'equipo_descripcion')
+    if roma and described:
+        raise _err('equipo_roma_o_descripcion')
+    return {'equipo_roma': roma, 'equipo_descripcion': described}
 
 
 def _key(body: dict) -> str:
@@ -208,6 +228,9 @@ def _copy(cur, tenant: str, kind: str, key: str, body: dict, version: int, previ
         'numero_en_catalogo': sr._in_catalogue(cur, number),
         'dosis': _positive(body, 'dosis'),
         'unidad_dosis': body.get('unidad_dosis'),
+        'plaga': _text(body, 'plaga'),
+        **_equipment(body),
+        'eficacia': _efficacy(body),
         'observaciones': _text(body, 'observaciones'),
         # Kept from the first request through every version: a retry of it is recognised.
         'clave_alta': key,
@@ -249,7 +272,6 @@ def _copy(cur, tenant: str, kind: str, key: str, body: dict, version: int, previ
         if not (crop['cultivo_ref'] or crop['cultivo_nombre'] or copy['situacion_tierra']):
             raise _err('cultivo_o_situacion_required')
         copy['bbch'] = _text(body, 'bbch')
-        copy['equipo_roma'] = _text(body, 'equipo_roma')
         copy['instalacion'] = _facility(tenant, body.get('instalacion_id'))
     copy['faltan'] = legal_copy.missing(copy)
     return copy
@@ -265,7 +287,10 @@ def build_attrs(copy: dict) -> dict:
     sr._put(attrs, 'measure', copy['unidad_dosis'])
     sr._put(attrs, 'dt', copy['dia'])
     sr._put(attrs, 'batch', copy.get('lote'))
-    sr._put(attrs, 'detail', copy.get('observaciones'))
+    sr._put(attrs, 'infection', copy.get('plaga'))
+    if copy.get('equipo_roma'):
+        attrs['machine'] = _property([{'idmachine': copy['equipo_roma']}])
+    attrs.update(sr._assessment_attrs({'eficacia': copy.get('eficacia'), 'notas': copy.get('observaciones')}))
     if copy.get('cultivo_ref'):
         attrs['hasAgriCrop'] = _relationship(copy['cultivo_ref'])
     facility = copy.get('instalacion') or {}
@@ -354,6 +379,54 @@ def register_direct(tenant: str, body: Any, usuario: Optional[str]) -> tuple[int
         conn.close()
 
 
+def _named_applicator(tenant: str, raw: Any) -> dict:
+    """A row of the tenant's applicator master, frozen. Active or not: who treated may have left since."""
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise _err('aplicador_id_invalid', 400)
+    conn = sr._conn()
+    try:
+        with conn.cursor() as cur:
+            found = sr._applicator(cur, tenant, raw)
+    finally:
+        conn.close()
+    if not found:
+        raise _err('aplicador_not_found')
+    return found
+
+
+def complete_direct(tenant: str, entity_id: str, body: Any, usuario: Optional[str]) -> tuple[int, dict]:
+    """Fill what a record made in cue lacks: applicator, pest, equipment; and its efficacy, known later.
+
+    Only gaps: a stated applicator, pest or equipment is changed by withdrawing the record and making it again.
+    The efficacy may be corrected. ``version`` is the one the caller saw: a record changed since is a conflict."""
+    if not isinstance(body, dict):
+        raise _err('body_invalid', 400)
+    seen = body.get('version')
+    if isinstance(seen, bool) or not isinstance(seen, int):
+        raise _err('version_invalid', 400)
+    changes: Dict[str, Any] = {k: v for k, v in (('plaga', _text(body, 'plaga')), ('eficacia', _efficacy(body)),
+                                                 *_equipment(body).items()) if v}
+    if body.get('aplicador_id') not in (None, ''):
+        changes['aplicador'] = _named_applicator(tenant, body['aplicador_id'])
+    if not changes:
+        raise _err('nothing_to_complete', 400)
+
+    def change(legal: dict, urn: str) -> Optional[dict]:
+        if not is_direct_copy(legal):
+            raise _err('not_a_direct_record', id=urn)
+        new = {k: v for k, v in changes.items()
+               if ((legal.get(k) or {}).get('id') != v['id'] if k == 'aplicador' else legal.get(k) != v)}
+        stated = [k for k in new if k != 'eficacia' and legal.get(k)]
+        if any(k.startswith('equipo_') for k in new) and (legal.get('equipo_roma') or legal.get('equipo_descripcion')):
+            stated.append('equipo')
+        if stated:
+            raise _err('field_already_stated', 409, id=urn, campos=sorted(set(stated)))
+        return new or None
+
+    return sr._complete(tenant, entity_id, change, 'direct', trace=sr._movement(COMPLETION_REASON, usuario),
+                        seen=seen, attrs_of=build_attrs)
+
+
 # --- what the form offers ----------------------------------------------------------------------
 
 def _summary_place(entity: dict) -> dict:
@@ -373,7 +446,7 @@ def options(tenant: str) -> tuple[int, dict]:
     crops = [{'codigo': c['codigo_cultivo'], 'nombre': c['nombre'], 'tipo': c['tipo'], 'eppo': eppo}
              for c in _mapa_crops() for eppo in (c['eppo'] or [None])]
     by_name = lambda item: (item.get('nombre') or '').lower()  # noqa: E731
-    return 200, {'instalaciones': sorted(facilities, key=by_name), 'explotaciones': sorted(farms, key=by_name),
+    return 200, {'campos': list(FORM_FIELDS), 'instalaciones': sorted(facilities, key=by_name), 'explotaciones': sorted(farms, key=by_name),
                  'cultivos': sorted(crops, key=by_name),
                  'unidades': {'semilla': {'dosis': list(SEED_UNITS), 'cantidad': list(SEED_QUANTITY_UNITS)},
                               'espacio': {'volumen': list(SPACE_UNITS_VOLUME),

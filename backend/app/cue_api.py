@@ -1044,6 +1044,16 @@ def create_registro_directo():
                             request.get_json(silent=True), g.user_id)
 
 
+@cue_bp.route('/registros-directos/<registro_id>/completar', methods=['POST'])
+@require_auth
+def complete_registro_directo(registro_id):
+    """Fill what a record made in cue lacks (applicator, pest, equipment) or state its efficacy."""
+    if not _is_record_manager():
+        return jsonify({'error': 'record_manager_required'}), 403
+    return _direct_response(direct_records.complete_direct, get_current_tenant(), registro_id,
+                            request.get_json(silent=True), g.user_id)
+
+
 @cue_bp.route('/registros-directos/opciones', methods=['GET'])
 @require_auth
 def registro_directo_opciones():

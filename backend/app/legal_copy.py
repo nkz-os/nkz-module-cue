@@ -276,8 +276,11 @@ def notices(copy: dict) -> List[str]:
     """What a record should state and does not, worked out when it is read: never stored, never in ``faltan`` (which
     holds back a SIEX submission and is part of the stored copy)."""
     out = []
-    if copy.get('tipo') != SEED_USE and copy.get('tipo') not in DIRECT_TYPES and not copy.get('plaga'):
+    if copy.get('tipo') != SEED_USE and not copy.get('plaga'):
         out.append('plaga')  # RD 1311/2012 annex III I.B.c
+    # RD 1311/2012 annex III I.B.h: on a parcel treatment it is in ``faltan`` already.
+    if copy.get('tipo') in DIRECT_TYPES and not (copy.get('equipo_roma') or copy.get('equipo_descripcion')):
+        out.append('equipo')
     if copy.get('cultivo_nombre') and not copy.get('cultivo_eppo'):
         out.append('cultivo_sin_eppo')  # Reg. (UE) 2023/564 annex: EPPO codes where applicable
     return out

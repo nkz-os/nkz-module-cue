@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@nekazari/sdk';
 import { AlertCircle, Loader2, Plus } from 'lucide-react';
-import { directApi } from '../services/cueApi';
+import { catalogosApi, directApi, maestrosApi } from '../services/cueApi';
 import {
   DirectForm, DirectKind, RegistroRow, SEED_DOSE_UNITS, SEED_QUANTITY_UNITS, SPACE_SURFACE_UNITS, SPACE_VOLUME_UNITS,
-  directBody, directErrorKey, directFormErrors, emptyDirectForm, isDirect, missingKey, shownMissing, DIRECT_SEED,
-  MapaCrop, cropMatches,
+  directBody, directErrorKey, directFormErrors, emptyDirectForm, isDirect, shownMissing, DIRECT_SEED,
+  MapaCrop, cropMatches, Applicator, EFFICACY_VALUES, EQUIPMENT_OTHER, LOADING_MASTERS, MasterList, Masters, applicatorsOf, detailsBody,
+  directGaps, directMissingKey, efficacyKey, entityIdOf, equipmentOf, offers,
 } from '../lib/registro';
 
 const BUTTON = 'px-2.5 py-1.5 text-xs border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50';
@@ -14,7 +15,11 @@ const INPUT = 'border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-
 interface Place { id: string; tipo?: string; nombre: string | null; categoria?: string[] }
 const PRIMARY = 'px-3 py-1.5 text-sm font-medium bg-nkz-accent-base text-white rounded hover:bg-nkz-accent-strong flex items-center gap-1.5 disabled:opacity-50';
 
-export interface DirectOptions { instalaciones: Place[]; explotaciones: Place[]; cultivos: MapaCrop[] }
+/** `campos`: the fields the backend takes; absent from older backends. */
+export interface DirectOptions { instalaciones: Place[]; explotaciones: Place[]; cultivos: MapaCrop[]; campos?: string[] }
+
+/** The form being filled, kept by the main panel: going to the masters and back loses nothing typed. */
+export interface DirectDraft { form: DirectForm | null; setForm: (form: DirectForm | null) => void; openMasters: () => void }
 
 function newKey(): string {
   return crypto.randomUUID();
@@ -71,24 +76,184 @@ export const CropPicker: React.FC<{
   );
 };
 
+/** The applicators and equipment of the masters, each read on its own: one failing says nothing of the other. */
+function useMasters(active: boolean, withInactive: boolean): Masters {
+  const [masters, setMasters] = useState<Masters>(LOADING_MASTERS);
+  useEffect(() => {
+    if (!active) return undefined;
+    let current = true;
+    setMasters(LOADING_MASTERS);
+    const failed: MasterList<never> = { state: 'error', items: [] };
+    maestrosApi.listAplicadores(undefined, withInactive).then(applicatorsOf)
+      .then((items): MasterList<Applicator> => ({ state: 'ready', items }), () => failed)
+      .then((applicators) => { if (current) setMasters((m) => ({ ...m, applicators })); });
+    maestrosApi.listEquipos().then(equipmentOf)
+      .then((items): Masters['equipment'] => ({ state: 'ready', items }), () => failed)
+      .then((equipment) => { if (current) setMasters((m) => ({ ...m, equipment })); });
+    return () => { current = false; };
+  }, [active, withInactive]);
+  return masters;
+}
+
+/** The pests the MAPA authorises the product for, to suggest them; none when the product is not found. */
+function useAuthorisedPests(number: string): string[] {
+  const [pests, setPests] = useState<string[]>([]);
+  useEffect(() => {
+    setPests([]);
+    const wanted = number.trim();
+    if (wanted.length < 3) return undefined;
+    let current = true;
+    const timer = setTimeout(() => {
+      catalogosApi.productoRopo(wanted)
+        .then((p: { plagas_autorizadas?: unknown }) => { if (current && Array.isArray(p?.plagas_autorizadas)) setPests(p.plagas_autorizadas.map(String)); })
+        .catch(() => undefined);  // only suggestions: the pest can always be typed
+    }, 400);
+    return () => { current = false; clearTimeout(timer); };
+  }, [number]);
+  return pests;
+}
+
+type Details = Pick<DirectForm, 'aplicador_id' | 'plaga' | 'equipo' | 'equipo_descripcion' | 'eficacia'>;
+
+/** Applicator, pest, equipment and efficacy: the same fields to make a record and to complete one. */
+export const DetailFields: React.FC<{
+  values: Details; set: (patch: Partial<Details>) => void; masters: Masters; pests: string[]; idPrefix: string;
+  show: { aplicador: boolean; plaga: boolean; equipo: boolean; eficacia: boolean }; onOpenMasters?: () => void;
+}> = ({ values, set, masters, pests, idPrefix, show, onOpenMasters }) => {
+  const { t } = useTranslation('cue');
+  const id = (name: string) => `${idPrefix}-${name}`;
+  const { applicators, equipment } = masters;
+  return (
+    <>
+      {show.aplicador && (
+        <Field id={id('aplicador')} label={t('registro.direct.field.aplicador')}>
+          <select id={id('aplicador')} value={values.aplicador_id} disabled={applicators.state !== 'ready'}
+            onChange={(e) => set({ aplicador_id: e.target.value })} className={INPUT}>
+            <option value="">{t('registro.direct.choose')}</option>
+            {applicators.items.map((a) => (
+              <option key={a.id} value={a.id}>{a.activo ? a.nombre : `${a.nombre} (${t('registro.direct.inactive')})`}</option>
+            ))}
+          </select>
+          {applicators.state === 'error' && <span className="text-xs text-amber-800">{t('registro.direct.applicatorsUnreadable')}</span>}
+          {applicators.state === 'ready' && applicators.items.length === 0 && (
+            <span className="text-xs text-nkz-danger-strong">{t('registro.direct.noApplicators')}</span>
+          )}
+          {applicators.state === 'ready' && applicators.items.length === 0 && onOpenMasters && (
+            <button type="button" onClick={onOpenMasters} className={BUTTON}>{t('registro.direct.openMasters')}</button>
+          )}
+        </Field>
+      )}
+      {show.plaga && (
+        <Field id={id('plaga')} label={t('registro.direct.field.plaga')}>
+          <input id={id('plaga')} type="text" maxLength={200} value={values.plaga} autoComplete="off"
+            list={pests.length > 0 ? id('plagas') : undefined} onChange={(e) => set({ plaga: e.target.value })} className={INPUT} />
+          {pests.length > 0 && <datalist id={id('plagas')}>{pests.map((p) => <option key={p} value={p} />)}</datalist>}
+        </Field>
+      )}
+      {show.equipo && (
+        <Field id={id('equipo')} label={t('registro.direct.field.equipo')}>
+          <select id={id('equipo')} value={values.equipo} onChange={(e) => set({ equipo: e.target.value, equipo_descripcion: '' })} className={INPUT}>
+            <option value="">{t('registro.direct.choose')}</option>
+            {equipment.items.map((e) => <option key={e.numero} value={e.numero}>{[e.numero, e.nombre].filter(Boolean).join(' · ')}</option>)}
+            <option value={EQUIPMENT_OTHER}>{t('registro.direct.equipmentOther')}</option>
+          </select>
+          {values.equipo === EQUIPMENT_OTHER && (
+            <input type="text" maxLength={200} value={values.equipo_descripcion} aria-label={t('registro.direct.equipmentDescription')}
+              placeholder={t('registro.direct.equipmentDescription')} onChange={(e) => set({ equipo_descripcion: e.target.value })} className={INPUT} />
+          )}
+          {!(values.equipo === EQUIPMENT_OTHER ? values.equipo_descripcion.trim() : values.equipo) && (
+            <span className="text-xs text-amber-800">{t('registro.direct.equipmentMissing')}</span>
+          )}
+          {equipment.state === 'error' && <span className="text-xs text-amber-800">{t('registro.direct.equipmentUnreadable')}</span>}
+        </Field>
+      )}
+      {show.eficacia && (
+        <Field id={id('eficacia')} label={t('registro.direct.field.eficacia')}>
+          <select id={id('eficacia')} value={values.eficacia} onChange={(e) => set({ eficacia: e.target.value })} className={INPUT}>
+            <option value="">{t('registro.direct.efficacyLater')}</option>
+            {EFFICACY_VALUES.map((x) => <option key={x} value={x}>{t(efficacyKey(x))}</option>)}
+          </select>
+        </Field>
+      )}
+    </>
+  );
+};
+
+/** Fills what a record made in cue lacks, and states its efficacy once it is known. */
+export const CompleteDirectForm: React.FC<{ row: RegistroRow; onSaved: () => void }> = ({ row, onSaved }) => {
+  const { t } = useTranslation('cue');
+  const [open, setOpen] = useState(false);
+  const [values, setValues] = useState<Details>({ aplicador_id: '', plaga: '', equipo: '', equipo_descripcion: '', eficacia: '' });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const masters = useMasters(open, true);
+  const pests = useAuthorisedPests(open ? row.numero_registro || '' : '');
+  const gaps = directGaps(row);
+  if (!gaps) return null;
+
+  const save = async () => {
+    const body = detailsBody(values);
+    if (Object.keys(body).length === 0) {
+      setError(t('registro.direct.nothingToComplete'));
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await directApi.complete(entityIdOf(row.registro_id), { ...body, version: row.version });
+      onSaved();
+    } catch (err) {
+      setError(t(directErrorKey(err)));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const lacks = gaps.aplicador || gaps.plaga || gaps.equipo;
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className={`${BUTTON} mt-2`}>
+        {t(lacks ? 'registro.direct.complete' : 'registro.direct.stateEfficacy')}
+      </button>
+    );
+  }
+  return (
+    <div className="mt-2 space-y-2">
+      <div className="grid grid-cols-2 gap-3">
+        <DetailFields values={values} set={(patch) => setValues((v) => ({ ...v, ...patch }))} masters={masters} pests={pests}
+          idPrefix={`complete-${entityIdOf(row.registro_id)}`} show={{ ...gaps, eficacia: true }} />
+      </div>
+      {error && <div className="text-xs text-nkz-danger-strong">{error}</div>}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={save} disabled={saving} className={BUTTON}>{t('registro.direct.saveCompletion')}</button>
+        <button type="button" onClick={() => setOpen(false)} disabled={saving} className={BUTTON}>{t('registro.move.cancel')}</button>
+      </div>
+    </div>
+  );
+};
+
 /** Records a treatment of seed or of a closed space (Reg. (UE) 2023/564 annex rows 3 and 2). Nothing is sent until
  * every field the backend asks for is filled; the key made when the form opens makes a retry safe. */
-export const DirectRecordForm: React.FC<{ options: DirectOptions; onSaved: () => void; onClose: () => void }> = (
-  { options, onSaved, onClose },
-) => {
+export const DirectRecordForm: React.FC<{
+  options: DirectOptions; form: DirectForm; setForm: (form: DirectForm) => void; masters: Masters; onOpenMasters: () => void;
+  onSaved: () => void; onClose: () => void;
+}> = ({ options, form, setForm, masters, onOpenMasters, onSaved, onClose }) => {
   const { t } = useTranslation('cue');
-  const [form, setForm] = useState<DirectForm>(() => emptyDirectForm('semilla', newKey()));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [missing, setMissing] = useState<string[]>([]);
 
-  const set = (patch: Partial<DirectForm>) => setForm((f) => ({ ...f, ...patch }));
+  // Two changes in one event must add up: each starts from the latest form, not from the one last drawn.
+  const latest = useRef(form);
+  latest.current = form;
+  const set = (patch: Partial<DirectForm>) => { latest.current = { ...latest.current, ...patch }; setForm(latest.current); };
+  const pests = useAuthorisedPests(offers(options, 'plaga') ? form.numero_registro : '');
   const switchKind = (kind: DirectKind) => { setForm(emptyDirectForm(kind, newKey())); setMissing([]); setError(null); };
   const doseUnits = form.kind === 'semilla' ? SEED_DOSE_UNITS
     : form.medida === 'volumen' ? SPACE_VOLUME_UNITS : SPACE_SURFACE_UNITS;
 
   const save = async () => {
-    const errors = directFormErrors(form);
+    const errors = directFormErrors(form, { applicators: masters.applicators.state, pest: offers(options, 'plaga') });
     setMissing(errors);
     if (errors.length > 0) return;
     setSaving(true);
@@ -199,6 +364,8 @@ export const DirectRecordForm: React.FC<{ options: DirectOptions; onSaved: () =>
             <input id={id('bbch')} type="text" maxLength={10} value={form.bbch} onChange={(e) => set({ bbch: e.target.value })} className={INPUT} />
           </Field>
         )}
+        <DetailFields values={form} set={set} masters={masters} pests={pests} idPrefix="direct" onOpenMasters={onOpenMasters}
+          show={{ aplicador: true, plaga: offers(options, 'plaga'), equipo: offers(options, 'equipo_roma'), eficacia: offers(options, 'eficacia') }} />
         <Field id={id('observaciones')} label={t('registro.direct.field.observaciones')}>
           <input id={id('observaciones')} type="text" maxLength={200} value={form.observaciones} onChange={(e) => set({ observaciones: e.target.value })} className={INPUT} />
         </Field>
@@ -216,7 +383,7 @@ export const DirectRecordForm: React.FC<{ options: DirectOptions; onSaved: () =>
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={save} disabled={saving} className={BUTTON}>
+        <button type="button" onClick={save} disabled={saving || masters.applicators.state === 'loading'} className={BUTTON}>
           {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
           {t('registro.direct.save')}
         </button>
@@ -265,10 +432,15 @@ export const DirectRecordCard: React.FC<{ row: RegistroRow; footer?: React.React
         )}
         <div>{t('registro.cropOrSituation')}: {crop}</div>
         <div>{t('registro.dose')}: {row.dosis != null ? `${row.dosis} ${row.unidad_dosis || ''}` : '—'}</div>
+        {row.cantidad_total != null && <div>{t('registro.total')}: {row.cantidad_total} {row.cantidad_total_unidad}</div>}
+        {row.aplicador_nombre && <div>{t('registro.direct.field.aplicador')}: {row.aplicador_nombre}</div>}
+        {row.plaga && <div>{t('registro.direct.field.plaga')}: {row.plaga}</div>}
+        {(row.equipo_roma || row.equipo_descripcion) && <div>{t('registro.direct.field.equipo')}: {row.equipo_roma || row.equipo_descripcion}</div>}
+        {row.eficacia && <div>{t('registro.direct.field.eficacia')}: {efficacyKey(row.eficacia) ? t(efficacyKey(row.eficacia)) : row.eficacia}</div>}
       </div>
       {missing.length > 0 && !withdrawn && (
         <div className="mt-1 text-xs text-nkz-danger-strong">
-          {t('registro.missingLabel')}: {missing.map((m) => t(missingKey(m))).join(', ')}
+          {t('registro.missingLabel')}: {missing.map((m) => t(directMissingKey(m))).join(', ')}
         </div>
       )}
       <div className="mt-1 text-xs text-gray-600">{t('registro.direct.notSent')}</div>
@@ -284,10 +456,12 @@ export const DirectRecordCard: React.FC<{ row: RegistroRow; footer?: React.React
 
 /** The records made in cue, and (for an adviser or an administrator) the form to make one. */
 export const DirectRecordsBlock: React.FC<{
-  rows: RegistroRow[]; canManage: boolean; onChanged: () => void; renderFooter: (row: RegistroRow) => React.ReactNode;
-}> = ({ rows, canManage, onChanged, renderFooter }) => {
+  rows: RegistroRow[]; canManage: boolean; draft: DirectDraft; onChanged: () => void; renderFooter: (row: RegistroRow) => React.ReactNode;
+}> = ({ rows, canManage, draft, onChanged, renderFooter }) => {
   const { t } = useTranslation('cue');
-  const [open, setOpen] = useState(false);
+  const { form, setForm, openMasters } = draft;
+  const open = canManage && form !== null;
+  const masters = useMasters(open, false);
   const [options, setOptions] = useState<DirectOptions | null>(null);
   const [error, setError] = useState<string | null>(null);
   const direct = rows.filter(isDirect);
@@ -308,7 +482,7 @@ export const DirectRecordsBlock: React.FC<{
           <div className="text-xs text-gray-600">{t('registro.direct.lead')}</div>
         </div>
         {canManage && !open && (
-          <button type="button" onClick={() => setOpen(true)} className={PRIMARY}>
+          <button type="button" onClick={() => setForm(emptyDirectForm('semilla', newKey()))} className={PRIMARY}>
             <Plus className="h-4 w-4" />
             {t('registro.direct.add')}
           </button>
@@ -316,9 +490,9 @@ export const DirectRecordsBlock: React.FC<{
       </div>
       {open && error && <div className="text-xs text-nkz-danger-strong">{error}</div>}
       {open && !error && !options && <Loader2 className="h-4 w-4 animate-spin text-nkz-accent-base" />}
-      {open && options && (
-        <DirectRecordForm options={options} onClose={() => setOpen(false)}
-          onSaved={() => { setOpen(false); setOptions(null); onChanged(); }} />
+      {open && form && options && (
+        <DirectRecordForm options={options} form={form} setForm={setForm} masters={masters} onOpenMasters={openMasters}
+          onClose={() => setForm(null)} onSaved={() => { setForm(null); setOptions(null); onChanged(); }} />
       )}
       {direct.map((row) => <DirectRecordCard key={row.registro_id} row={row} footer={renderFooter(row)} />)}
     </div>

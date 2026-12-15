@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth, useTranslation } from '@nekazari/sdk';
 import { AlertCircle, AlertTriangle, CheckCircle, Download, FileSpreadsheet, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { getGestorTargetTenant, maestrosApi, registroApi } from '../services/cueApi';
-import { DirectRecordsBlock } from './DirectRecords';
+import { CompleteDirectForm, DirectDraft, DirectRecordsBlock } from './DirectRecords';
 import {
   LAND_SITUATION_MAX, Pending, PendingTreatment, REASON_MAX, RECORD_MANAGER_ROLES, RecordVersion, RegistroRow, canChooseEnclosures, causeKey, completionErrorKey, confirmedEnclosures,
   cropOrSituation, efficacyKey, enclosuresOf, entityIdOf, exceedsEnclosures, fixedReasonKey, isSendable,
@@ -614,7 +614,7 @@ export const SeedUsesBlock: React.FC<{ rows: RegistroRow[]; canManage: boolean; 
   );
 };
 
-export const RegistroFitosanitarioPanel: React.FC = () => {
+export const RegistroFitosanitarioPanel: React.FC<{ draft: DirectDraft }> = ({ draft }) => {
   const { t } = useTranslation('cue');
   const currentYear = new Date().getFullYear();
   const years = Array.from({ length: 6 }, (_, i) => currentYear - i);
@@ -745,9 +745,10 @@ export const RegistroFitosanitarioPanel: React.FC = () => {
       {!loading && pending && <PendingBlock pending={pending} canRegister={canManage} onChanged={load} />}
 
       {!loading && !error && (
-        <DirectRecordsBlock rows={rows} canManage={canManage} onChanged={load}
+        <DirectRecordsBlock rows={rows} canManage={canManage} draft={draft} onChanged={load}
           renderFooter={(row) => (
             <>
+              {canManage && <CompleteDirectForm key={`complete-${row.version}`} row={row} onSaved={load} />}
               <VersionHistory key={`${row.version}-${row.estado_registro}`} row={row} />
               {canManage && <MoveRecordForm key={row.estado_registro} row={row} onSaved={load} />}
             </>

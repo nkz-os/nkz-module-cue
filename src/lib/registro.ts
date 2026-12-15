@@ -76,6 +76,10 @@ export interface RegistroRow {
   explotacion_nombre?: string | null;
   instalacion_direccion?: string | null;
   explotacion_direccion?: string | null;
+  /** Equipment without a ROMA number, on a record made in cue; the key is absent from older backends. */
+  equipo_descripcion?: string | null;
+  aplicador_nombre?: string | null;
+  equipo_roma?: string | null;
   /** What the record should state and does not; unlike `faltan`, it holds nothing back. */
   avisos_registro?: string[] | null;
 }
@@ -144,6 +148,7 @@ export interface RecordVersion {
   situacion_tierra: string | null;
   aplicador_nombre: string | null;
   equipo_roma: string | null;
+  equipo_descripcion?: string | null;
   cultivo_variedad?: string | null;
   eficacia?: string | null;
   observaciones?: string | null;
@@ -162,7 +167,7 @@ export function versionText(v: RecordVersion, efficacy: (value: string) => strin
     v.dosis != null ? `${v.dosis} ${v.unidad_dosis || ''}`.trim() : null,
     v.superficie_tratada_ha != null ? `${v.superficie_tratada_ha} ha` : null,
     v.plaga, v.cultivo_nombre || v.situacion_tierra, v.bbch ? `BBCH ${v.bbch}` : null,
-    v.cultivo_variedad, v.aplicador_nombre, v.equipo_roma, v.asesor_nombre, v.eficacia && efficacy(v.eficacia), v.observaciones].filter(Boolean).join(' · ');
+    v.cultivo_variedad, v.aplicador_nombre, v.equipo_roma || v.equipo_descripcion, v.asesor_nombre, v.eficacia && efficacy(v.eficacia), v.observaciones].filter(Boolean).join(' · ');
 }
 
 /** A treatment the register does not hold. */
@@ -186,7 +191,7 @@ export type Pending =
 /** Who may withdraw, restore and register: the same roles the backends ask for. */
 export const RECORD_MANAGER_ROLES = ['TechnicalConsultant', 'TenantAdmin', 'PlatformAdmin'];
 export const REASON_MAX = 300;
-const FIXED_REASONS = ['valoracion', 'asesor'];
+const FIXED_REASONS = ['valoracion', 'asesor', 'completado'];
 
 /** The translation key of a reason the backend gives itself, or null for one a person wrote. */
 export function fixedReasonKey(reason: string): string | null {
@@ -381,6 +386,37 @@ export interface DirectForm {
   dimension: string;
   situacion_tierra: string;
   bbch: string;
+  aplicador_id: string;
+  plaga: string;
+  /** A ROMA number of the master, `EQUIPMENT_OTHER` for one described by hand, or nothing. */
+  equipo: string;
+  equipo_descripcion: string;
+  eficacia: string;
+}
+
+export const EQUIPMENT_OTHER = '__other__';
+
+/** A master list: `error` (it could not be read) is never the same as an empty one. */
+export type MasterList<T> = { state: 'loading' | 'error'; items: [] } | { state: 'ready'; items: T[] };
+export interface Applicator { id: number; nombre: string; activo: boolean }
+export interface Equipment { numero: string; nombre: string }
+export interface Masters { applicators: MasterList<Applicator>; equipment: MasterList<Equipment> }
+export const LOADING_MASTERS: Masters = { applicators: { state: 'loading', items: [] }, equipment: { state: 'loading', items: [] } };
+
+/** Only what the form shows: the rest of a person's data in the master (NIF) is never kept. */
+export function applicatorsOf(body: unknown): Applicator[] {
+  if (!Array.isArray(body)) throw new Error('applicator list is not a list');
+  return body.flatMap((r) => (Number.isInteger(r?.id) ? [{ id: r.id, nombre: String(r.nombre || r.id), activo: r.activo !== false }] : []));
+}
+
+export function equipmentOf(body: unknown): Equipment[] {
+  if (!Array.isArray(body)) throw new Error('equipment list is not a list');
+  return body.flatMap((r) => (r?.numero_roma ? [{ numero: String(r.numero_roma), nombre: String(r.nombre || '') }] : []));
+}
+
+/** The fields the backend says it takes; an older one says nothing and would drop them without a word. */
+export function offers(options: { campos?: unknown } | null, field: string): boolean {
+  return Array.isArray(options?.campos) && options.campos.includes(field);
 }
 
 export function emptyDirectForm(kind: DirectKind, clave: string): DirectForm {
@@ -389,6 +425,7 @@ export function emptyDirectForm(kind: DirectKind, clave: string): DirectForm {
     unidad_dosis: kind === 'semilla' ? SEED_DOSE_UNITS[0] : SPACE_VOLUME_UNITS[0], observaciones: '',
     cultivo_mapa: '', cultivo_eppo: '', cultivo_nombre: '', cantidad_tratada: '', unidad_cantidad: SEED_QUANTITY_UNITS[0], lote: '',
     explotacion_id: '', instalacion_id: '', medida: 'volumen', dimension: '', situacion_tierra: '', bbch: '',
+    aplicador_id: '', plaga: '', equipo: '', equipo_descripcion: '', eficacia: '',
   };
 }
 
@@ -416,11 +453,14 @@ export function cropMatches(crops: MapaCrop[], query: string, limit = 50): MapaC
   return crops.filter((c) => fold(c.nombre).includes(wanted) || fold(c.eppo || '').includes(wanted)).slice(0, limit);
 }
 
-/** The fields the backend would refuse, in the form's order; empty when it can be sent. */
-export function directFormErrors(form: DirectForm): string[] {
+/** What the form does not let through, in its order; empty when it can be sent. The backend takes a record without
+ * the number, the applicator or the pest (it says they are missing); the form asks for them. An applicator list that
+ * could not be read does not stop the record: it is made without one, and says so. */
+export function directFormErrors(form: DirectForm, can: { applicators: MasterList<Applicator>['state']; pest: boolean }): string[] {
   const out: string[] = [];
   if (!/^\d{4}-\d{2}-\d{2}$/.test(form.dia)) out.push('dia');
   if (!filled(form.producto)) out.push('producto');
+  if (!filled(form.numero_registro)) out.push('numero_registro');
   if (positiveNumber(form.dosis) === null) out.push('dosis');
   if (form.kind === 'semilla') {
     if (!SEED_DOSE_UNITS.includes(form.unidad_dosis)) out.push('unidad_dosis');
@@ -436,7 +476,33 @@ export function directFormErrors(form: DirectForm): string[] {
     }
     if (!filled(form.instalacion_id)) out.push('instalacion');
   }
+  if (can.applicators !== 'error' && !filled(form.aplicador_id)) out.push('aplicador');
+  if (can.pest && !filled(form.plaga)) out.push('plaga');
   return out;
+}
+
+/** Applicator, pest, equipment and efficacy as both requests carry them; what is empty is left out. */
+export function detailsBody(form: Pick<DirectForm, 'aplicador_id' | 'plaga' | 'equipo' | 'equipo_descripcion' | 'eficacia'>): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (filled(form.aplicador_id)) body.aplicador_id = Number(form.aplicador_id);
+  if (filled(form.plaga)) body.plaga = form.plaga.trim();
+  if (form.equipo === EQUIPMENT_OTHER) {
+    if (filled(form.equipo_descripcion)) body.equipo_descripcion = form.equipo_descripcion.trim();
+  } else if (filled(form.equipo)) body.equipo_roma = form.equipo;
+  if (filled(form.eficacia)) body.eficacia = form.eficacia;
+  return body;
+}
+
+/** What can still be filled on a record made in cue; null where it cannot be completed (older backend included). */
+export function directGaps(row: RegistroRow): { aplicador: boolean; plaga: boolean; equipo: boolean } | null {
+  if (!isDirect(row) || row.equipo_descripcion === undefined) return null;
+  if (row.estado_registro !== 'vigente' || row.copia_legal !== 'presente') return null;
+  return { aplicador: !row.aplicador_nombre, plaga: !row.plaga, equipo: !row.equipo_roma && !row.equipo_descripcion };
+}
+
+/** A field missing on a record made in cue is completed here, not in field operations. */
+export function directMissingKey(code: string): string {
+  return ['aplicador', 'plaga', 'equipo'].includes(code) ? `registro.direct.field.${code}` : missingKey(code);
 }
 
 /** The request body; empty optional fields are left out. */
@@ -463,13 +529,13 @@ export function directBody(form: DirectForm): Record<string, unknown> {
     optional('situacion_tierra', form.situacion_tierra);
     optional('bbch', form.bbch);
   }
-  return body;
+  return { ...body, ...detailsBody(form) };
 }
 
 const DIRECT_ERRORS = [
   'record_key_conflict', 'record_withdrawn', 'record_manager_required', 'instalacion_not_found', 'instalacion_invalid',
   'explotacion_not_found', 'cultivo_not_found', 'broker_unavailable', 'ledger_unavailable', 'unidad_dosis_invalid',
-  'volumen_o_superficie',
+  'volumen_o_superficie', 'aplicador_not_found', 'record_changed', 'field_already_stated', 'record_in_submission',
 ];
 
 /** i18n key of a refusal of the record; a generic one for anything else. */
