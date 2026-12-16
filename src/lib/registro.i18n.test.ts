@@ -30,6 +30,7 @@ const keys = [
   ...['noVariety', 'noEfficacy', 'noTotal'].map((k) => `registro.gaps.${k}`),
   ...['label', 'add', 'change', 'day', 'save', 'none', 'loadError', 'incomplete'].map((k) => `registro.adviser.${k}`),
   ...['asesor_invalid', 'asesor_fecha_invalid'].map((code) => completionErrorKey({ error: code })),
+  ...['example', 'help'].flatMap((k) => ['situacion_tierra', 'bbch'].map((f) => `registro.direct.${k}.${f}`)),
   'registro.landSituation.empty', 'registro.landSituation.tooLong', 'nav.registro', 'registro.harvestNotBefore',
 ];
 

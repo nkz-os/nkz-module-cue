@@ -25,10 +25,14 @@ function newKey(): string {
   return crypto.randomUUID();
 }
 
-const Field: React.FC<{ id: string; label: string; children: React.ReactNode }> = ({ id, label, children }) => (
+const helpId = (id: string) => `${id}-help`;
+
+/** `help`: a line under the field; the control points at it with `aria-describedby={helpId(id)}`. */
+const Field: React.FC<{ id: string; label: string; help?: string; children: React.ReactNode }> = ({ id, label, help, children }) => (
   <div className="flex flex-col gap-1">
     <label className="text-xs font-medium text-gray-700" htmlFor={id}>{label}</label>
     {children}
+    {help && <span id={helpId(id)} className="text-xs text-gray-600">{help}</span>}
   </div>
 );
 
@@ -355,13 +359,15 @@ export const DirectRecordForm: React.FC<{
           <CropPicker crops={options.cultivos} form={form} set={set} inputId={id('cultivo')} />
         </Field>
         {form.kind === 'espacio' && (
-          <Field id={id('situacion')} label={t('registro.direct.field.situacion_tierra')}>
-            <input id={id('situacion')} type="text" maxLength={200} value={form.situacion_tierra} onChange={(e) => set({ situacion_tierra: e.target.value })} className={INPUT} />
+          <Field id={id('situacion')} label={t('registro.direct.field.situacion_tierra')} help={t('registro.direct.help.situacion_tierra')}>
+            <input id={id('situacion')} type="text" maxLength={200} value={form.situacion_tierra} onChange={(e) => set({ situacion_tierra: e.target.value })} className={INPUT}
+              placeholder={t('registro.direct.example.situacion_tierra')} aria-describedby={helpId(id('situacion'))} />
           </Field>
         )}
         {form.kind === 'espacio' && (
-          <Field id={id('bbch')} label={t('registro.direct.field.bbch')}>
-            <input id={id('bbch')} type="text" maxLength={10} value={form.bbch} onChange={(e) => set({ bbch: e.target.value })} className={INPUT} />
+          <Field id={id('bbch')} label={t('registro.direct.field.bbch')} help={t('registro.direct.help.bbch')}>
+            <input id={id('bbch')} type="text" maxLength={10} value={form.bbch} onChange={(e) => set({ bbch: e.target.value })} className={INPUT}
+              placeholder={t('registro.direct.example.bbch')} aria-describedby={helpId(id('bbch'))} />
           </Field>
         )}
         <DetailFields values={form} set={set} masters={masters} pests={pests} idPrefix="direct" onOpenMasters={onOpenMasters}

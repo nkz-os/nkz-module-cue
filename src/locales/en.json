@@ -344,13 +344,21 @@
         "cultivo": "Crop",
         "cultivo_nombre": "Crop name",
         "situacion_tierra": "Situation or use (when there is no crop)",
-        "bbch": "BBCH",
+        "bbch": "BBCH (optional)",
         "observaciones": "Remarks",
         "cultivo_o_situacion": "Crop or situation",
         "aplicador": "Applicator",
         "plaga": "Pest or reason",
         "equipo": "Application equipment",
         "eficacia": "Efficacy"
+      },
+      "example": {
+        "situacion_tierra": "E.g. empty store",
+        "bbch": "E.g. 65"
+      },
+      "help": {
+        "situacion_tierra": "Required only when there is no crop.",
+        "bbch": "Code from 0 to 99 for the growth stage of the crop; 65 is full flowering. Leave it empty when there is no crop."
       },
       "error": {
         "record_key_conflict": "This record was already saved with other data. Close the form and open it again.",
