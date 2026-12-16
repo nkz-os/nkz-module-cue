@@ -1,7 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '@nekazari/sdk';
+import type { UsedProduct } from '@nekazari/product-picker';
+import { ProductPicker, useCatalogue } from '@nekazari/product-picker/react';
 import { AlertCircle, Loader2, Plus } from 'lucide-react';
 import { catalogosApi, directApi, maestrosApi } from '../services/cueApi';
+import { loadUsedProducts, productStore } from '../lib/productCatalogue';
 import {
   DirectForm, DirectKind, RegistroRow, SEED_DOSE_UNITS, SEED_QUANTITY_UNITS, SPACE_SURFACE_UNITS, SPACE_VOLUME_UNITS,
   directBody, directErrorKey, directFormErrors, emptyDirectForm, isDirect, shownMissing, DIRECT_SEED,
@@ -116,6 +119,27 @@ function useAuthorisedPests(number: string): string[] {
   }, [number]);
   return pests;
 }
+
+/** Product and registry number, chosen from the MAPA catalogue or typed. The form compels both, as always. */
+const ProductField: React.FC<{ id: string; form: DirectForm; set: (patch: Partial<DirectForm>) => void }> = ({ id, form, set }) => {
+  const { t } = useTranslation('cue');
+  const catalogue = useCatalogue(productStore);
+  const [used, setUsed] = useState<UsedProduct[]>([]);
+  useEffect(() => {
+    let current = true;
+    loadUsedProducts()
+      .then((products) => { if (current) setUsed(products); })
+      // Only an order of preference: the same products are in the catalogue.
+      .catch((err) => console.warn('[cue] used products not read', err));
+    return () => { current = false; };
+  }, []);
+  const value = useMemo(() => ({ name: form.producto, number: form.numero_registro }), [form.producto, form.numero_registro]);
+  return (
+    <ProductPicker id={id} label={t('registro.direct.field.producto')} value={value} catalogue={catalogue} used={used} t={t}
+      onRetry={() => void productStore.refresh()} maxLength={200}
+      onChange={({ name, number }) => set({ producto: name, numero_registro: number })} />
+  );
+};
 
 type Details = Pick<DirectForm, 'aplicador_id' | 'plaga' | 'equipo' | 'equipo_descripcion' | 'eficacia'>;
 
@@ -309,12 +333,7 @@ export const DirectRecordForm: React.FC<{
             )}
           </Field>
         )}
-        <Field id={id('producto')} label={t('registro.direct.field.producto')}>
-          <input id={id('producto')} type="text" maxLength={200} value={form.producto} onChange={(e) => set({ producto: e.target.value })} className={INPUT} />
-        </Field>
-        <Field id={id('numero')} label={t('registro.direct.field.numero_registro')}>
-          <input id={id('numero')} type="text" maxLength={200} value={form.numero_registro} onChange={(e) => set({ numero_registro: e.target.value })} className={INPUT} />
-        </Field>
+        <ProductField id={id('producto')} form={form} set={set} />
         {form.kind === 'espacio' && (
           <Field id={id('medida')} label={t('registro.direct.field.medida')}>
             <select id={id('medida')} value={form.medida} className={INPUT}

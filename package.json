@@ -16,10 +16,11 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check:host-classes": "node scripts/check-host-classes.mjs $(find src -name '*.tsx')"
+    "check:host-classes": "node scripts/check-host-classes.mjs $(find src node_modules/@nekazari/product-picker/src/react -name '*.tsx')"
   },
   "dependencies": {
     "@nekazari/design-tokens": "^0.1.0-alpha.0",
+    "@nekazari/product-picker": "https://github.com/nkz-os/nkz/releases/download/product-picker-v0.1.0/nekazari-product-picker-0.1.0.tgz",
     "@nekazari/sdk": "^1.0.3",
     "@nekazari/ui-kit": "^1.0.2-alpha.4",
     "@nekazari/viewer-kit": "^0.1.1-alpha.0",
@@ -37,6 +38,7 @@
     "@vitejs/plugin-react": "^4.3.1",
     "autoprefixer": "^10.4.19",
     "i18next": "^26.2.0",
+    "jsdom": "24.1.3",
     "postcss": "^8.4.39",
     "react-i18next": "^17.0.8",
     "tailwindcss": "^3.4.4",
