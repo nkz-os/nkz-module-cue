@@ -228,7 +228,7 @@ nkz-module-cue/
 │       └── common/
 ├── src/                       # Frontend (React IIFE module)
 │   ├── moduleEntry.ts
-│   ├── components/            # ExplotacionForm, RecintoForm, TratamientoForm, etc.
+│   ├── components/            # ExplotacionForm, RecintoForm, FertilizacionForm, etc.
 │   ├── services/              # cueApi.ts
 │   ├── slots/                 # CUE viewer slot registration
 │   └── locales/               # i18n (Spanish, English)
