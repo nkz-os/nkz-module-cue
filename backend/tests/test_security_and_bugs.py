@@ -392,6 +392,14 @@ class TestAuthBoundary:
             assert client.get('/api/modules/cue/catalogo/estado', headers=h).status_code == 200
         with patch('app.rules.engine.assess_tratamiento', return_value={'estado': 'valido'}):
             assert client.get('/api/modules/cue/catalogo/evaluar?numero_registro=ES-1', headers=h).status_code == 200
+        with patch('app.catalogo.compact', return_value={'version': 'v'}):
+            assert client.get('/api/modules/cue/catalogo/compacto', headers=h).status_code == 200
+        with patch('app.catalogo.crop_coverage', return_value={'version': 'v'}):
+            assert client.get('/api/modules/cue/catalogo/cobertura?cultivo=trigo', headers=h).status_code == 200
+        # Control: what a tenant has used is its own data, never read with the secret alone.
+        with patch('app.siex_records.used_products', return_value=[]) as used:
+            assert client.get('/api/modules/cue/catalogo/usados', headers=h).status_code == 403
+        used.assert_not_called()
         # Control: the secret never writes through these paths.
         assert client.post('/api/modules/cue/catalogo/evaluar', headers=h).status_code in (403, 405)
 

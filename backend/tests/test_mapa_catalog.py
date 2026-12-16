@@ -133,3 +133,13 @@ def test_downloading_without_a_configured_url_fails_loudly(monkeypatch):
     monkeypatch.setattr(mc, 'MAPA_REGFIWEB_URL', '')
     with pytest.raises(RuntimeError, match='MAPA_REGFIWEB_URL'):
         mc.fetch_exports(lambda *a, **k: _Resp())
+
+
+def test_registry_numbers_sharing_their_digits_are_reported(caplog):
+    registry = [registry_product('ES-00849', 'PRODUCTO A'), registry_product('849', 'PRODUCTO B')]
+    cex = [cex_product('ES-00849', 'PRODUCTO A', [uso()]), cex_product('849', 'PRODUCTO B', [uso()])]
+    mc.parse(exports(cex=cex, registry=registry), **SMALL)
+    assert [r.sample for r in caplog.records if 'share their digits' in r.message] == [[['ES-00849', '849']]]
+    caplog.clear()
+    mc.parse(exports(), **SMALL)  # control
+    assert not [r for r in caplog.records if 'share their digits' in r.message]

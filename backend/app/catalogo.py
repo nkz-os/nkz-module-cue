@@ -49,6 +49,14 @@ def _coverage(use_codes: set[str], codes: list[str]) -> Optional[str]:
     return 'cultivo' if all(any(engine._covers(u, c) for u in use_codes) for c in leaves) else 'ambigua'
 
 
+def _crop_coverage(cur, codes: list[str]) -> dict[str, str]:
+    """Registry number -> `cultivo` | `ambigua`, for the products with open uses related to the crop."""
+    cur.execute(f'SELECT numero_registro, array_agg(DISTINCT codigo_cultivo) FROM cue_producto_ropo_uso '
+                f'WHERE {_OPEN} AND codigo_cultivo IS NOT NULL GROUP BY 1')
+    found = {numero: _coverage(set(use_codes), codes) for numero, use_codes in cur.fetchall()}
+    return {numero: cov for numero, cov in found.items() if cov}
+
+
 def list_products(q: Optional[str] = None, cultivo: Optional[str] = None, cultivo_eppo: Optional[str] = None,
                   estado: Optional[str] = 'autorizado', page: int = 1, limit: int = MAX_LIMIT,
                   ambiguos: bool = False) -> list[dict]:
@@ -68,12 +76,7 @@ def list_products(q: Optional[str] = None, cultivo: Optional[str] = None, cultiv
             codes = engine._crop_codes(cur, cultivo_eppo, cultivo)
             if not codes:
                 return []
-            cur.execute(f'SELECT numero_registro, array_agg(DISTINCT codigo_cultivo) FROM cue_producto_ropo_uso '
-                        f'WHERE {_OPEN} AND codigo_cultivo IS NOT NULL GROUP BY 1')
-            for numero, use_codes in cur.fetchall():
-                cov = _coverage(set(use_codes), codes)
-                if cov == 'cultivo' or (cov and ambiguos):
-                    coverage[numero] = cov
+            coverage = {n: cov for n, cov in _crop_coverage(cur, codes).items() if cov == 'cultivo' or ambiguos}
             if not coverage:
                 return []
             where.append('numero_registro = ANY(%s)')
@@ -126,6 +129,73 @@ def product_detail(numero_registro: str) -> Optional[dict]:
         return product
     finally:
         conn.close()
+
+
+# The on-device picker: shape of a compact row. Adding, removing or reordering a column is a new format.
+COMPACT_FORMAT = 1
+_COMPACT_COLS = ('numero_registro', 'nombre_comercial', 'ingrediente_activo', 'estado', 'fecha_registro',
+                 'fecha_limite_venta')
+
+
+class CatalogueEmpty(Exception):
+    """No catalogue has been loaded: never answered as a catalogue without products."""
+
+
+def _snapshot():
+    """A connection whose reads all see one moment: the version named is the version of the rows."""
+    conn = engine._get_pg_conn()
+    conn.set_session(isolation_level='REPEATABLE READ', readonly=True)
+    return conn
+
+
+def _version(cur) -> tuple[str, str]:
+    """(version, MAPA date) of the catalogue loaded now. The load id tells apart two loads of one MAPA date."""
+    cur.execute("SELECT id, fecha_mapa FROM cue_catalogo_carga WHERE resultado = 'ok' ORDER BY id DESC LIMIT 1")
+    row = cur.fetchone()
+    if row is None:
+        raise CatalogueEmpty()
+    return f'{row[1].isoformat()}.{row[0]}', row[1].isoformat()
+
+
+def compact(known: Optional[str] = None) -> dict:
+    """Every product of the catalogue, whatever its state, to search on the device.
+
+    ``known`` is the version the device has: when it is this one, only that is said. Raises CatalogueEmpty.
+    """
+    conn = _snapshot()
+    try:
+        cur = conn.cursor()
+        version, fecha = _version(cur)
+        if known and known == version:
+            return {'formato': COMPACT_FORMAT, 'version': version, 'sin_cambios': True}
+        cur.execute(f"SELECT {', '.join(_COMPACT_COLS)} FROM cue_producto_ropo WHERE {_OPEN} "
+                    'ORDER BY nombre_comercial, numero_registro')
+        rows = [[_json(v) for v in r] for r in cur.fetchall()]
+    finally:
+        conn.close()
+    return {'formato': COMPACT_FORMAT, 'version': version, 'fecha_mapa': fecha, 'fuente': FUENTE, 'productos': rows}
+
+
+def crop_coverage(cultivo: Optional[str] = None, cultivo_eppo: Optional[str] = None) -> dict:
+    """The authorised products the engine would judge on a crop (``autorizados``) and those it could not
+    (``dudosos``). ``cultivo_reconocido`` false: the MAPA crops do not hold it, so nothing is known of any
+    product. ``version`` names the catalogue it comes from. Raises CatalogueEmpty."""
+    conn = _snapshot()
+    try:
+        cur = conn.cursor()
+        version, _ = _version(cur)
+        codes = engine._crop_codes(cur, cultivo_eppo, cultivo)
+        found: dict[str, list[str]] = {'cultivo': [], 'ambigua': []}
+        if codes:
+            coverage = _crop_coverage(cur, codes)
+            cur.execute(f"SELECT numero_registro FROM cue_producto_ropo WHERE {_OPEN} AND estado = 'autorizado' "
+                        'AND numero_registro = ANY(%s) ORDER BY 1', (sorted(coverage),))
+            for (numero,) in cur.fetchall():
+                found[coverage[numero]].append(numero)
+    finally:
+        conn.close()
+    return {'version': version, 'cultivo_reconocido': bool(codes), 'autorizados': found['cultivo'],
+            'dudosos': found['ambigua']}
 
 
 def state() -> dict:

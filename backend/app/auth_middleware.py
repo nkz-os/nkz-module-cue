@@ -121,8 +121,9 @@ _INTERNAL_READ_PATTERNS = (
     re.compile(r'^/api/modules/cue/productos-ropo(/[^/]+)?$'),
     re.compile(r'^/api/modules/cue/productos-fertilizantes(/[^/]+)?$'),
     re.compile(r'^/api/modules/cue/registros/[^/]+/estado$'),
-    # The public MAPA catalogue: its state and the informative verdict (no tenant data).
-    re.compile(r'^/api/modules/cue/catalogo/(evaluar|estado)$'),
+    # The public MAPA catalogue: its state, the informative verdict, the compact copy and the products
+    # of a crop (no tenant data; /catalogo/usados is the tenant's and stays out).
+    re.compile(r'^/api/modules/cue/catalogo/(evaluar|estado|compacto|cobertura)$'),
 )
 
 

@@ -1460,6 +1460,34 @@ def export_register(tenant: str, desde: date, hasta: date) -> List[dict]:
     return [_export_row(r) for r in rows]
 
 
+USED_PRODUCTS_DAYS = 730
+USED_PRODUCTS_LIMIT = 50
+
+
+def used_products(tenant: str, today: date) -> List[dict]:
+    """The products of the tenant's current records of the last two years, the latest first: one per registry
+    number, or per name where the record has none. Reads only cue's ledger."""
+    conn = _conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT campos_legales->>'producto' AS producto, campos_legales->>'numero_registro' AS numero, "
+                "campos_legales->>'dia' AS dia FROM cue_registro_siex "
+                "WHERE tenant_id = %s AND entity_type = 'AgriPhytosanitary' AND estado = 'vigente' "
+                "AND campos_legales->>'dia' >= %s ORDER BY dia DESC, urn",
+                (tenant, (today - timedelta(days=USED_PRODUCTS_DAYS)).isoformat()),
+            )
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+    used: Dict[str, dict] = {}
+    for r in rows:
+        name, number = (r['producto'] or '').strip(), (r['numero'] or '').strip()
+        if name:
+            used.setdefault(number or name.casefold(), {'numero': number or None, 'nombre': name, 'ultimo_dia': r['dia']})
+    return list(used.values())[:USED_PRODUCTS_LIMIT]
+
+
 # A spraying in one of these has not been done yet, is being done, or never will be. Any other status
 # but `completed` (the phone closes a session as `ended`) is work that finished without being completed.
 _OPEN_STATUSES = frozenset({'planned', 'issued', 'incomplete', 'in_progress', 'paused', 'cancelled'})

@@ -1263,6 +1263,47 @@ def get_producto_ropo(numero_registro):
     return jsonify(product), 200
 
 
+@cue_bp.route('/catalogo/compacto', methods=['GET'])
+@require_auth
+def compact_catalogue():
+    """The whole phytosanitary catalogue, compact, to search it on the device. ?version= the one it has:
+    ``sin_cambios`` when it is still this one (the gateway passes no conditional headers)."""
+    try:
+        return jsonify(catalogo.compact((request.args.get('version') or '').strip() or None)), 200
+    except catalogo.CatalogueEmpty:
+        return jsonify({'error': 'catalogo_vacio'}), 503
+    except Exception:
+        logger.exception('phytosanitary catalogue unreadable')
+        return jsonify({'error': 'catalogo_no_disponible'}), 503
+
+
+@cue_bp.route('/catalogo/cobertura', methods=['GET'])
+@require_auth
+def catalogue_crop_coverage():
+    """Registry numbers authorised for a crop, by the rules of the verdict. ?cultivo_eppo= and/or ?cultivo= (name)."""
+    eppo, name = (request.args.get(k) or '' for k in ('cultivo_eppo', 'cultivo'))
+    if not (eppo.strip() or name.strip()):
+        return jsonify({'error': 'cultivo_required'}), 400
+    try:
+        return jsonify(catalogo.crop_coverage(cultivo=name, cultivo_eppo=eppo)), 200
+    except catalogo.CatalogueEmpty:
+        return jsonify({'error': 'catalogo_vacio'}), 503
+    except Exception:
+        logger.exception('phytosanitary catalogue unreadable')
+        return jsonify({'error': 'catalogo_no_disponible'}), 503
+
+
+@cue_bp.route('/catalogo/usados', methods=['GET'])
+@require_auth
+def used_products():
+    """Products of the tenant's own records, the latest first. Tenant data: never open to service calls."""
+    try:
+        return jsonify({'productos': siex_records.used_products(get_current_tenant(), date.today())}), 200
+    except psycopg2.Error:
+        logger.exception('SIEX record ledger unavailable')
+        return jsonify({'error': 'ledger_unavailable'}), 503
+
+
 @cue_bp.route('/catalogo/evaluar', methods=['GET'])
 @require_auth
 def evaluate_against_catalogue():
