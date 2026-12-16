@@ -292,6 +292,13 @@ def parse(raw: dict, min_vigentes: int = MIN_VIGENTES, min_usos: int = MIN_USOS,
         raise CatalogueInvalid(f'{len(sin_cex)} authorised products missing from the CEX export')
     if sin_cex:
         logger.warning('authorised products without CEX uses', extra={'count': len(sin_cex), 'sample': sin_cex[:5]})
+    # The picker finds a product by its digits alone: two numbers sharing them would both be offered.
+    digits: dict = {}
+    for num in productos:
+        digits.setdefault(re.sub(r'\D', '', num).lstrip('0'), []).append(num)
+    shared = [nums for nums in digits.values() if len(nums) > 1]
+    if shared:
+        logger.warning('registry numbers that share their digits', extra={'count': len(shared), 'sample': shared[:5]})
     return cat
 
 

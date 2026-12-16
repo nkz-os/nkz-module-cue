@@ -4,7 +4,10 @@ Skipped unless CUE_TEST_POSTGRES_URL (module role) and CUE_TEST_POSTGRES_ADMIN_U
 local containers only, never a shared or production service.
 """
 
+import json
 import os
+import uuid
+from datetime import date, timedelta
 
 import psycopg2
 import pytest
@@ -12,6 +15,7 @@ import pytest
 from app.cue_api import app
 from app.etl import mapa_catalog as mc
 from app.rules import engine
+from tests.auth_helpers import user_headers
 from tests.mapa_fixtures import CROPS, GARLIC, SMALL, WHEAT, cex_product, exports, registry_product, uso
 
 PG = os.getenv('CUE_TEST_POSTGRES_URL')
@@ -167,3 +171,82 @@ def test_an_eppo_on_sibling_crops_lists_a_product_with_one_of_them_as_ambiguous(
     assert [r['cobertura'] for r in get(client, '/productos-ropo?cultivo_eppo=XXXSW&ambiguos=1')[1]] == ['ambigua']
     assert get(client, '/productos-ropo?cultivo_eppo=XXXSW') == (200, [])
     assert [r['cobertura'] for r in get(client, '/productos-ropo?cultivo=trigo blando')[1]] == ['cultivo']
+
+
+# --- the copy searched on the device --------------------------------------------------------------
+
+def test_the_compact_catalogue_holds_every_state_and_its_version(client):
+    load()
+    status, body = get(client, '/catalogo/compacto')
+    assert status == 200 and body['formato'] == 1 and body['fecha_mapa'] == '2026-12-04'
+    assert body['version'].startswith('2026-12-04.') and body['fuente'].startswith('MAPA')
+    assert body['productos'] == [
+        ['ES-00001', 'PRODUCTO A', 'SUSTANCIA X', 'autorizado', '2020-03-30', None],
+        ['12345', 'PRODUCTO B', 'SUSTANCIA X', 'autorizado', '2020-03-30', None],
+        ['11111', 'PRODUCTO C', None, 'cancelado', '2020-03-30', '2018-04-30']]
+
+
+def test_the_compact_catalogue_is_sent_again_only_when_it_changed(client):
+    load()
+    version = get(client, '/catalogo/compacto')[1]['version']
+    assert get(client, f'/catalogo/compacto?version={version}') == (
+        200, {'formato': 1, 'version': version, 'sin_cambios': True})
+    assert 'productos' in get(client, '/catalogo/compacto?version=2026-12-04')[1]
+    load()  # the same MAPA date again: another load, another version
+    body = get(client, f'/catalogo/compacto?version={version}')[1]
+    assert body['version'] != version and len(body['productos']) == 3
+
+
+def test_without_a_load_neither_route_answers_an_empty_catalogue(client):
+    assert get(client, '/catalogo/compacto') == (503, {'error': 'catalogo_vacio'})
+    assert get(client, '/catalogo/cobertura?cultivo=trigo') == (503, {'error': 'catalogo_vacio'})
+
+
+def test_crop_coverage_names_the_catalogue_version_and_separates_the_doubtful(client):
+    load()
+    version = get(client, '/catalogo/compacto')[1]['version']
+    assert get(client, '/catalogo/cobertura?cultivo_eppo=TRZAX') == (200, {
+        'version': version, 'cultivo_reconocido': True, 'autorizados': ['12345', 'ES-00001'], 'dudosos': []})
+    group = get(client, '/catalogo/cobertura?cultivo_eppo=NNNGS')[1]
+    assert (group['autorizados'], group['dudosos']) == (['12345'], ['ES-00001'])
+    unknown = get(client, '/catalogo/cobertura?cultivo=Maíz')[1]
+    assert (unknown['cultivo_reconocido'], unknown['autorizados'], unknown['dudosos']) == (False, [], [])
+    assert get(client, '/catalogo/cobertura?cultivo=%20')[0] == 400
+
+
+def test_coverage_leaves_out_a_cancelled_product_with_uses(client):
+    cex = [cex_product('ES-00001', 'PRODUCTO A', [uso()]),
+           cex_product('ES-00002', 'PRODUCTO D', [uso()], estado='Cancelado', cancel='2026/01/01', limite='2026/06/30')]
+    load(cex=cex, registry=[registry_product('ES-00001', 'PRODUCTO A'),
+                            registry_product('ES-00002', 'PRODUCTO D', 'Cancelado', limite='30-06-2026')])
+    assert get(client, '/catalogo/cobertura?cultivo=trigo')[1]['autorizados'] == ['ES-00001']
+
+
+# --- products the tenant has used -----------------------------------------------------------------
+
+def record(tenant, day, name, number, estado='vigente'):
+    urn = f'urn:ngsi-ld:AgriPhytosanitary:{tenant}:{uuid.uuid4().hex}'
+    legal = {'dia': day, 'producto': name, 'numero_registro': number}
+    conn = psycopg2.connect(PG)
+    with conn, conn.cursor() as cur:
+        cur.execute('INSERT INTO cue_registro_siex (urn, tenant_id, entity_type, operation_urn, estado, snapshot, '
+                    "campos_legales) VALUES (%s, %s, 'AgriPhytosanitary', %s, %s, '{}', %s)",
+                    (urn, tenant, f'op-{urn}', estado, json.dumps(legal)))
+    conn.close()
+
+
+def test_used_products_are_the_tenants_own_one_per_number_latest_first(client, monkeypatch):
+    monkeypatch.setenv('POSTGRES_URL', PG)
+    tenant, other = f't-{uuid.uuid4().hex[:8]}', f't-{uuid.uuid4().hex[:8]}'
+    days = [(date.today() - timedelta(days=n)).isoformat() for n in (1, 2, 3, 4, 800)]
+    record(tenant, days[1], 'PRODUCTO A', 'ES-00001')
+    record(tenant, days[0], 'Producto A corregido', 'ES-00001')
+    record(tenant, days[2], 'Sin numero', None)
+    record(tenant, days[3], 'SIN NUMERO', None)
+    record(tenant, days[0], 'Retirado', 'ES-00003', estado='anulado')
+    record(tenant, days[4], 'Antiguo', 'ES-00004')
+    record(other, days[0], 'De otro', 'ES-00005')
+    r = client.get(f'{BASE}/catalogo/usados', headers=user_headers(monkeypatch, tenant))
+    assert r.status_code == 200 and r.get_json()['productos'] == [
+        {'numero': 'ES-00001', 'nombre': 'Producto A corregido', 'ultimo_dia': days[0]},
+        {'numero': None, 'nombre': 'Sin numero', 'ultimo_dia': days[2]}]
