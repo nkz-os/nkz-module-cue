@@ -12,6 +12,7 @@ from datetime import date, timedelta
 import psycopg2
 import pytest
 
+from app import catalogo
 from app.cue_api import app
 from app.etl import mapa_catalog as mc
 from app.rules import engine
@@ -36,6 +37,7 @@ def live(monkeypatch):
     admin.close()
     monkeypatch.setenv('INTERNAL_SERVICE_SECRET', 's3cr3t')
     monkeypatch.setattr(engine, '_get_pg_conn', lambda: psycopg2.connect(PG))
+    monkeypatch.setattr(catalogo, '_use_index', None)
 
 
 @pytest.fixture
@@ -220,6 +222,47 @@ def test_coverage_leaves_out_a_cancelled_product_with_uses(client):
     load(cex=cex, registry=[registry_product('ES-00001', 'PRODUCTO A'),
                             registry_product('ES-00002', 'PRODUCTO D', 'Cancelado', limite='30-06-2026')])
     assert get(client, '/catalogo/cobertura?cultivo=trigo')[1]['autorizados'] == ['ES-00001']
+
+
+def authorised(client):
+    """What both readers of the crop rule say of wheat: they must never differ."""
+    listed = numbers(get(client, '/productos-ropo?cultivo=trigo')[1])
+    covered = get(client, '/catalogo/cobertura?cultivo=trigo')[1]['autorizados']
+    assert sorted(listed) == covered
+    return covered
+
+
+ONLY_B = {'cex': [cex_product('ES-00001', 'PRODUCTO A', [uso(GARLIC, 'Ajo')]),
+                  cex_product('12345', 'PRODUCTO B', [uso(), uso(GARLIC, 'Ajo')])]}
+
+
+def test_the_uses_are_read_once_per_version_and_again_after_a_load(client, monkeypatch):
+    load()
+    assert authorised(client) == ['12345', 'ES-00001']
+    first = catalogo._use_index
+    assert authorised(client) == ['12345', 'ES-00001'] and catalogo._use_index is first
+    load(**ONLY_B)  # the same MAPA date: only the load tells them apart
+    assert authorised(client) == ['12345']
+    assert catalogo._use_index is not first and catalogo._use_index.version != first.version
+
+
+def test_a_failed_load_leaves_the_index_of_the_catalogue_in_force(client):
+    load()
+    assert authorised(client) == ['12345', 'ES-00001']
+    first = catalogo._use_index
+    with pytest.raises(mc.CatalogueInvalid):  # it lost too many uses
+        load(cex=[cex_product('ES-00001', 'PRODUCTO A', [uso(GARLIC, 'Ajo')]), cex_product('12345', 'PRODUCTO B', [uso()])])
+    assert get(client, '/catalogo/estado')[1]['ultima_carga']['resultado'] == 'fallida'
+    assert authorised(client) == ['12345', 'ES-00001'] and catalogo._use_index is first
+
+
+def test_an_index_that_could_not_be_read_is_not_kept():
+    class Broken:
+        def execute(self, *_):
+            raise psycopg2.OperationalError('gone')
+    with pytest.raises(psycopg2.OperationalError):
+        catalogo._uses(Broken(), 'v1')
+    assert catalogo._use_index is None
 
 
 # --- products the tenant has used -----------------------------------------------------------------
