@@ -69,7 +69,7 @@ jobs:
   host-classes:
     name: Check host utility classes
     runs-on: ubuntu-latest
-    if: ${{ vars.NKZ_HOST_CSS_URL != '' }}
+    if: ${{ vars.NKZ_STATIC_URL != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -86,7 +86,7 @@ jobs:
 
       - name: Check host utility classes
         env:
-          HOST_CSS_URL: ${{ vars.NKZ_HOST_CSS_URL }}
+          HOST_CSS_URL: ${{ vars.NKZ_STATIC_URL }}
         run: pnpm check:host-classes
 
   build:
