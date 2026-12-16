@@ -344,13 +344,21 @@
         "cultivo": "Cultivo",
         "cultivo_nombre": "Nombre del cultivo",
         "situacion_tierra": "Situación o uso (si no hay cultivo)",
-        "bbch": "BBCH",
+        "bbch": "BBCH (opcional)",
         "observaciones": "Observaciones",
         "cultivo_o_situacion": "Cultivo o situación",
         "aplicador": "Aplicador",
         "plaga": "Plaga o motivo",
         "equipo": "Equipo de aplicación",
         "eficacia": "Eficacia"
+      },
+      "example": {
+        "situacion_tierra": "Ej.: almacén vacío",
+        "bbch": "Ej.: 65"
+      },
+      "help": {
+        "situacion_tierra": "Obligatoria solo si no hay cultivo.",
+        "bbch": "Código de 0 a 99 del estado de desarrollo del cultivo; 65 es plena floración. Si no hay cultivo, déjalo vacío."
       },
       "error": {
         "record_key_conflict": "Este registro ya se guardó con otros datos. Cierra el formulario y vuelve a abrirlo.",

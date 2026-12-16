@@ -96,6 +96,17 @@ describe('applicator, pest, equipment and efficacy', () => {
     for (const id of ['direct-plaga', 'direct-equipo', 'direct-eficacia']) expect(older).not.toContain(`id="${id}"`);
   });
 
+  it('explains the situation and the growth stage under their fields, and fills neither', () => {
+    const html = show({ form: emptyDirectForm('espacio', 'k') });
+    for (const [id, key] of [['direct-situacion', 'situacion_tierra'], ['direct-bbch', 'bbch']]) {
+      const input = html.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`))![0];
+      expect(input).toContain('value=""');
+      expect(input).toContain(`placeholder="registro.direct.example.${key}"`);
+      expect(input).toContain(`aria-describedby="${id}-help"`);
+      expect(html).toMatch(new RegExp(`<span id="${id}-help"[^>]*>registro.direct.help.${key}</span>`));
+    }
+  });
+
   it('tells an empty master, which leads to the masters, from one that could not be read', () => {
     const empty = show({ masters: { ...READY, applicators: { state: 'ready', items: [] } } });
     expect(empty).toContain('registro.direct.noApplicators');
