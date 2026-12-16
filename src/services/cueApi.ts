@@ -146,6 +146,8 @@ export const fertilizacionesApi = {
 };
 
 export const catalogosApi = {
+  compacto: (version: string | null) => cueGet('/catalogo/compacto', version ? { version } : undefined),
+  usados: () => cueGet('/catalogo/usados'),
   productosRopo: (filters?: Record<string, string>) => cueGet('/productos-ropo', filters),
   productoRopo: (numeroRegistro: string) => cueGet(`/productos-ropo/${encodeURIComponent(numeroRegistro)}`),
   productosFertilizantes: (filters?: Record<string, string>) => cueGet('/productos-fertilizantes', filters),
