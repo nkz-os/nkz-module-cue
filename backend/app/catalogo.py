@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Optional
+from types import MappingProxyType
+from typing import Mapping, NamedTuple, Optional
 
 from .etl.mapa_catalog import norm_registro
 from .rules import engine
@@ -40,21 +41,41 @@ def _rows(cur, cols) -> list[dict]:
     return [{c: _json(v) for c, v in zip(cols, r)} for r in cur.fetchall()]
 
 
-def _coverage(use_codes: set[str], codes: list[str]) -> Optional[str]:
-    """`cultivo` when the engine could judge the crop on these uses, `ambigua` when it could not, None if unrelated."""
-    applicable = any(engine._covers(u, c) for u in use_codes for c in codes)
-    if not applicable:
-        return 'ambigua' if any(engine._covers(c, u) for u in use_codes for c in codes) else None
-    leaves = [c for c in codes if not any(o != c and engine._covers(c, o) for o in codes)]
-    return 'cultivo' if all(any(engine._covers(u, c) for u in use_codes) for c in leaves) else 'ambigua'
+class _UseIndex(NamedTuple):
+    """The products with an open use on each MAPA crop code, in one version of the catalogue."""
+
+    version: str
+    products: Mapping[str, frozenset[str]]
 
 
-def _crop_coverage(cur, codes: list[str]) -> dict[str, str]:
-    """Registry number -> `cultivo` | `ambigua`, for the products with open uses related to the crop."""
-    cur.execute(f'SELECT numero_registro, array_agg(DISTINCT codigo_cultivo) FROM cue_producto_ropo_uso '
-                f'WHERE {_OPEN} AND codigo_cultivo IS NOT NULL GROUP BY 1')
-    found = {numero: _coverage(set(use_codes), codes) for numero, use_codes in cur.fetchall()}
-    return {numero: cov for numero, cov in found.items() if cov}
+# One version, replaced whole. It is public data, the same for every tenant.
+_use_index: Optional[_UseIndex] = None
+
+
+def _uses(cur, version: str) -> Mapping[str, frozenset[str]]:
+    """Crop code of the uses -> products. ``cur`` must be in the snapshot ``version`` was read from."""
+    global _use_index
+    index = _use_index
+    if index is None or index.version != version:
+        cur.execute(f'SELECT codigo_cultivo, array_agg(DISTINCT numero_registro) FROM cue_producto_ropo_uso '
+                    f'WHERE {_OPEN} AND codigo_cultivo IS NOT NULL GROUP BY 1')
+        index = _UseIndex(version, MappingProxyType({code: frozenset(numbers) for code, numbers in cur.fetchall()}))
+        _use_index = index
+    return index.products
+
+
+def _crop_coverage(uses: Mapping[str, frozenset[str]], codes: list[str]) -> dict[str, str]:
+    """Registry number -> `cultivo` when the engine could judge the crop on the product's uses, `ambigua` when it
+    could not. Products whose uses are unrelated to the crop are left out."""
+    def applying_to(wanted: list[str]) -> set[str]:
+        return {n for use, numbers in uses.items() if any(engine._covers(use, c) for c in wanted) for n in numbers}
+
+    judged = applying_to(codes)
+    related = judged | {n for use, numbers in uses.items() if any(engine._covers(c, use) for c in codes) for n in numbers}
+    # Of a crop and its varieties, what counts is each variety: the product must have a use for all of them.
+    for leaf in (c for c in codes if not any(o != c and engine._covers(c, o) for o in codes)):
+        judged &= applying_to([leaf])
+    return {n: 'cultivo' if n in judged else 'ambigua' for n in related}
 
 
 def list_products(q: Optional[str] = None, cultivo: Optional[str] = None, cultivo_eppo: Optional[str] = None,
@@ -67,7 +88,7 @@ def list_products(q: Optional[str] = None, cultivo: Optional[str] = None, cultiv
     """
     limit = max(1, min(int(limit), MAX_LIMIT))
     offset = (max(1, int(page)) - 1) * limit
-    conn = engine._get_pg_conn()
+    conn = _snapshot()
     try:
         cur = conn.cursor()
         where, args = [_OPEN], []
@@ -76,7 +97,11 @@ def list_products(q: Optional[str] = None, cultivo: Optional[str] = None, cultiv
             codes = engine._crop_codes(cur, cultivo_eppo, cultivo)
             if not codes:
                 return []
-            coverage = {n: cov for n, cov in _crop_coverage(cur, codes).items() if cov == 'cultivo' or ambiguos}
+            try:
+                version, _ = _version(cur)
+            except CatalogueEmpty:
+                return []
+            coverage = {n: cov for n, cov in _crop_coverage(_uses(cur, version), codes).items() if cov == 'cultivo' or ambiguos}
             if not coverage:
                 return []
             where.append('numero_registro = ANY(%s)')
@@ -187,7 +212,7 @@ def crop_coverage(cultivo: Optional[str] = None, cultivo_eppo: Optional[str] = N
         codes = engine._crop_codes(cur, cultivo_eppo, cultivo)
         found: dict[str, list[str]] = {'cultivo': [], 'ambigua': []}
         if codes:
-            coverage = _crop_coverage(cur, codes)
+            coverage = _crop_coverage(_uses(cur, version), codes)
             cur.execute(f"SELECT numero_registro FROM cue_producto_ropo WHERE {_OPEN} AND estado = 'autorizado' "
                         'AND numero_registro = ANY(%s) ORDER BY 1', (sorted(coverage),))
             for (numero,) in cur.fetchall():
