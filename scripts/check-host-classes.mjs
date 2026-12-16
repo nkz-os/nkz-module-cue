@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Known blind spots (not checked): class strings held in variables or maps, `*ClassName` props, cva().
 // Usage: node scripts/check-host-classes.mjs --css <path-or-url> [files...] [--allow a,b] [--allow-empty]
+// A url is the host page (its stylesheets are followed) or one stylesheet.
 // Defaults to changed src/**/*.tsx vs origin/main. HOST_CSS_URL env is used when --css is absent.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { extractClassesDetailed, missingClasses } from './lib/class-check.mjs';
+import { loadHostCss } from './lib/host-css.mjs';
 
 function parseArgs(argv) {
   const out = { css: process.env.HOST_CSS_URL || '', files: [], allow: [], allowEmpty: false };
@@ -19,11 +21,7 @@ function parseArgs(argv) {
 }
 
 async function loadCss(src) {
-  if (/^https?:\/\//i.test(src)) {
-    const res = await fetch(src);
-    if (!res.ok) throw new Error(`fetching host css failed: HTTP ${res.status}`);
-    return res.text();
-  }
+  if (/^https?:\/\//i.test(src)) return loadHostCss(src);
   return readFileSync(src, 'utf8');
 }
 
