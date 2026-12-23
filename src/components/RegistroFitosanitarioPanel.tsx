@@ -703,7 +703,7 @@ export const RegistroFitosanitarioPanel: React.FC<{ draft: DirectDraft }> = ({ d
             type="button"
             onClick={() => askDownload('csv')}
             disabled={loading || exporting !== null}
-            className="px-3 py-1.5 text-xs font-medium bg-nkz-success-strong text-white rounded flex items-center gap-1.5 disabled:opacity-50"
+            className="px-3 py-1.5 text-xs font-medium bg-nkz-success-strong text-nkz-text-on-status rounded flex items-center gap-1.5 disabled:opacity-50"
           >
             {exporting === 'csv' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5" />}
             {t('registro.exportCsv')}
@@ -721,7 +721,7 @@ export const RegistroFitosanitarioPanel: React.FC<{ draft: DirectDraft }> = ({ d
       </div>
 
       {error && (
-        <div className="bg-red-50 border border-red-200 rounded p-3 flex items-center gap-2 text-sm text-nkz-danger-strong">
+        <div className="bg-nkz-danger-soft border border-nkz-danger/30 rounded p-3 flex items-center gap-2 text-sm text-nkz-danger-strong">
           <AlertCircle className="h-4 w-4 text-nkz-danger flex-shrink-0" />
           <span>{error}</span>
         </div>

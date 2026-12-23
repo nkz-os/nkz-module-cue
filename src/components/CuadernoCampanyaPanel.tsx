@@ -122,7 +122,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
             type="button"
             onClick={() => handleExport('xlsx')}
             disabled={loading || exporting !== null}
-            className="px-3 py-1.5 text-xs font-medium bg-nkz-success-strong text-white rounded flex items-center gap-1.5 disabled:opacity-50"
+            className="px-3 py-1.5 text-xs font-medium bg-nkz-success-strong text-nkz-text-on-status rounded flex items-center gap-1.5 disabled:opacity-50"
           >
             {exporting === 'xlsx' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5" />}
             {t('notebook.exportXlsx')}
@@ -131,7 +131,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
       </div>
 
       {error && (
-        <div className="bg-red-50 border border-red-200 rounded p-3 flex items-center gap-2 text-sm text-nkz-danger-strong">
+        <div className="bg-nkz-danger-soft border border-nkz-danger/30 rounded p-3 flex items-center gap-2 text-sm text-nkz-danger-strong">
           <AlertCircle className="h-4 w-4 text-nkz-danger flex-shrink-0" />
           <span>{error}</span>
         </div>
@@ -434,14 +434,14 @@ export const CuadernoCampanyaPanel: React.FC = () => {
                         className={
                           'rounded p-3 text-xs flex items-start gap-2 border ' +
                           (isErr
-                            ? 'bg-red-50 border-red-200 text-red-800'
-                            : 'bg-amber-50 border-amber-200 text-amber-800')
+                            ? 'bg-nkz-danger-soft border-nkz-danger/30 text-nkz-danger-strong'
+                            : 'bg-nkz-warning-soft border-nkz-warning/30 text-nkz-warning-strong')
                         }
                       >
                         {isErr ? (
                           <AlertCircle className="h-4 w-4 text-nkz-danger mt-0.5 flex-shrink-0" />
                         ) : (
-                          <AlertTriangle className="h-4 w-4 text-amber-500 mt-0.5 flex-shrink-0" />
+                          <AlertTriangle className="h-4 w-4 text-nkz-warning mt-0.5 flex-shrink-0" />
                         )}
                         <div>
                           <span className="font-semibold">{inc.codigo || inc.rule}: </span>

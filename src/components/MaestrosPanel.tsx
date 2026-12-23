@@ -115,7 +115,7 @@ export const MaestrosPanel: React.FC = () => {
       </div>
 
       {error && (
-        <div className="bg-red-50 border border-red-200 rounded p-3 flex items-center gap-2 text-xs text-nkz-danger-strong">
+        <div className="bg-nkz-danger-soft border border-nkz-danger/30 rounded p-3 flex items-center gap-2 text-xs text-nkz-danger-strong">
           <AlertCircle className="h-4 w-4 text-nkz-danger flex-shrink-0" />
           <span>{error}</span>
         </div>
