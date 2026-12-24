@@ -397,7 +397,7 @@ export const DirectRecordForm: React.FC<{
       </div>
 
       {missing.length > 0 && (
-        <div className="text-xs text-nkz-danger-strong">
+        <div className="text-xs text-red-800">
           {t('registro.direct.missing')}: {missing.map((m) => t(`registro.direct.field.${m}`)).join(', ')}
         </div>
       )}
@@ -464,7 +464,7 @@ export const DirectRecordCard: React.FC<{ row: RegistroRow; footer?: React.React
         {row.eficacia && <div>{t('registro.direct.field.eficacia')}: {efficacyKey(row.eficacia) ? t(efficacyKey(row.eficacia)) : row.eficacia}</div>}
       </div>
       {missing.length > 0 && !withdrawn && (
-        <div className="mt-1 text-xs text-nkz-danger-strong">
+        <div className="mt-1 text-xs text-red-800">
           {t('registro.missingLabel')}: {missing.map((m) => t(directMissingKey(m))).join(', ')}
         </div>
       )}

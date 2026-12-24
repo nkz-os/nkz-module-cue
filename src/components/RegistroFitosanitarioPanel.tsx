@@ -467,7 +467,7 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
           )}
           <span className={`text-xs font-medium px-2 py-0.5 rounded ${BADGE[state] || BADGE.none}`}>{t(validationKey(row))}</span>
           {isSendable(row) && (
-            <span className="text-xs text-nkz-success-strong flex items-center gap-1">
+            <span className="text-xs text-emerald-700 flex items-center gap-1">
               <CheckCircle className="h-3.5 w-3.5" />
               {t('registro.sendable')}
             </span>
@@ -506,7 +506,7 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
       )}
 
       {missing.length > 0 && !withdrawn && (
-        <div className="mt-1 text-xs text-nkz-danger-strong">
+        <div className="mt-1 text-xs text-red-800">
           {t('registro.missingLabel')}: {missing.map((m) => t(missingKey(m))).join(', ')}
         </div>
       )}
@@ -572,7 +572,7 @@ export const SeedUseCard: React.FC<{ row: RegistroRow; canManage: boolean; onCha
         <div>{t('registro.seed.kg')}: {row.semilla_kg != null ? `${row.semilla_kg} kg` : '—'}</div>
       </div>
       {missing.length > 0 && !withdrawn && (
-        <div className="mt-1 text-xs text-nkz-danger-strong">
+        <div className="mt-1 text-xs text-red-800">
           {t('registro.missingLabel')}: {missing.map((m) => t(missingKey(m))).join(', ')}
         </div>
       )}
