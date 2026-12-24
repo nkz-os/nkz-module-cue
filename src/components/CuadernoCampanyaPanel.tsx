@@ -245,7 +245,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
 
             {section === 'fitosanitarios' && unregistered.length > 0 && (
               <div className="p-2">
-                <div className="text-xs font-semibold text-nkz-danger-strong">{t('notebook.unregisteredTitle')}</div>
+                <div className="text-xs font-semibold text-red-800">{t('notebook.unregisteredTitle')}</div>
                 <table className="w-full text-xs">
                   <thead className="bg-nkz-surface-sunken border-b">
                     <tr>
