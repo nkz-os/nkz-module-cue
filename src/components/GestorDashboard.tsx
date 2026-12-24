@@ -31,28 +31,28 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
 
   const getEstadoColor = (estado: string) => {
     switch (estado) {
-      case 'aceptado': return 'bg-green-100 text-green-700';
-      case 'rechazado_con_errores': return 'bg-red-100 text-red-700';
-      case 'pendiente': return 'bg-yellow-100 text-yellow-700';
-      case 'procesando': return 'bg-blue-100 text-blue-700';
-      case 'firmado': return 'bg-purple-100 text-purple-700';
-      case 'borrador': case 'validado': return 'bg-gray-100 text-gray-600';
-      default: return 'bg-gray-100 text-gray-600';
+      case 'aceptado': return 'bg-nkz-success-soft text-nkz-success-strong';
+      case 'rechazado_con_errores': return 'bg-nkz-danger-soft text-nkz-danger-strong';
+      case 'pendiente': return 'bg-nkz-warning-soft text-nkz-warning-strong';
+      case 'procesando': return 'bg-nkz-info-soft text-nkz-info-strong';
+      case 'firmado': return 'bg-nkz-info-soft text-nkz-info-strong';
+      case 'borrador': case 'validado': return 'bg-nkz-surface-sunken text-nkz-text-secondary';
+      default: return 'bg-nkz-surface-sunken text-nkz-text-secondary';
     }
   };
 
   // Loading state
   if (loading && submissions.length === 0) {
-    return React.createElement('div', { className: 'p-4 text-center text-gray-400 text-sm' }, 'Cargando envíos...');
+    return React.createElement('div', { className: 'p-4 text-center text-nkz-text-muted text-sm' }, 'Cargando envíos...');
   }
 
   // Error state
   if (error) {
     return React.createElement('div', { className: 'p-4' },
-      React.createElement('div', { className: 'bg-red-50 text-red-600 p-3 rounded text-sm' }, 'Error: ' + error),
+      React.createElement('div', { className: 'bg-nkz-danger-soft text-nkz-danger-strong p-3 rounded text-sm' }, 'Error: ' + error),
       React.createElement('button', {
         onClick: fetchSubmissions,
-        className: 'mt-2 text-sm text-blue-600 hover:underline'
+        className: 'mt-2 text-sm text-nkz-info-strong hover:underline'
       }, 'Reintentar')
     );
   }
@@ -61,8 +61,8 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
     // Header
     React.createElement('div', { className: 'flex items-center justify-between' },
       React.createElement('div', { className: 'flex items-center gap-3' },
-        React.createElement('h3', { className: 'text-lg font-bold text-gray-900' }, 'Envíos a IUWS'),
-        React.createElement('span', { className: 'text-sm text-gray-500' }, submissions.length + ' envíos')
+        React.createElement('h3', { className: 'text-lg font-bold text-nkz-text-primary' }, 'Envíos a IUWS'),
+        React.createElement('span', { className: 'text-sm text-nkz-text-muted' }, submissions.length + ' envíos')
       ),
       React.createElement('button', {
         onClick: function () { onManageFarm?.(); },
@@ -75,7 +75,7 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
       React.createElement('select', {
         value: estadoFilter,
         onChange: (e) => setEstadoFilter(e.target.value),
-        className: 'border border-gray-300 rounded px-2 py-1 text-xs'
+        className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-2 py-1 text-xs'
       },
         React.createElement('option', { value: '' }, 'Todos los estados'),
         React.createElement('option', { value: 'pendiente' }, 'Pendiente'),
@@ -88,13 +88,13 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
       ),
       React.createElement('button', {
         onClick: fetchSubmissions,
-        className: 'px-3 py-1 text-xs bg-gray-200 text-gray-700 rounded hover:bg-gray-300'
+        className: 'px-3 py-1 text-xs bg-nkz-surface-sunken text-nkz-text-secondary rounded hover:text-nkz-text-primary'
       }, 'Actualizar')
     ),
 
     // Empty state
     !loading && submissions.length === 0 &&
-      React.createElement('div', { className: 'p-4 text-center text-gray-400 text-sm' },
+      React.createElement('div', { className: 'p-4 text-center text-nkz-text-muted text-sm' },
         'No hay envíos registrados para sus explotaciones autorizadas'
       ),
 
@@ -102,24 +102,24 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
     submissions.length > 0 && React.createElement('div', { className: 'overflow-x-auto' },
       React.createElement('table', { className: 'w-full text-sm' },
         React.createElement('thead', null,
-          React.createElement('tr', { className: 'border-b bg-gray-50' },
-            React.createElement('th', { className: 'text-left p-2 font-medium text-gray-600' }, 'Explotación'),
-            React.createElement('th', { className: 'text-left p-2 font-medium text-gray-600' }, 'Fecha'),
-            React.createElement('th', { className: 'text-left p-2 font-medium text-gray-600' }, 'Tipo'),
-            React.createElement('th', { className: 'text-left p-2 font-medium text-gray-600' }, 'Estado'),
-            React.createElement('th', { className: 'text-left p-2 font-medium text-gray-600' }, 'Ticket')
+          React.createElement('tr', { className: 'border-b bg-nkz-surface-sunken' },
+            React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, 'Explotación'),
+            React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, 'Fecha'),
+            React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, 'Tipo'),
+            React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, 'Estado'),
+            React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, 'Ticket')
           )
         ),
         React.createElement('tbody', null,
           submissions.map(function (s: any, i: number) {
             return React.createElement('tr', {
               key: s.id || i,
-              className: 'border-b hover:bg-gray-50 cursor-pointer',
+              className: 'border-b hover:bg-nkz-surface-sunken cursor-pointer',
               onClick: function () { onSelectSubmission?.(s); }
             },
               React.createElement('td', { className: 'p-2' },
                 React.createElement('div', { className: 'font-medium' }, s.farmer_name || s.tenant_id || 'Sin nombre'),
-                React.createElement('div', { className: 'text-xs text-gray-400' }, s.tenant_id)
+                React.createElement('div', { className: 'text-xs text-nkz-text-muted' }, s.tenant_id)
               ),
               React.createElement('td', { className: 'p-2 text-xs' },
                 s.fecha_presentacion ? new Date(s.fecha_presentacion).toLocaleDateString('es-ES') : (s.created_at ? new Date(s.created_at).toLocaleDateString('es-ES') : '—')

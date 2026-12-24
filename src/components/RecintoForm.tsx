@@ -83,28 +83,28 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
     React.createElement('div', { className: 'flex items-center gap-2' },
       React.createElement('button', {
         onClick: onSaved,
-        className: 'text-gray-500 hover:text-gray-700 p-1',
+        className: 'text-nkz-text-muted hover:text-nkz-text-primary p-1',
       },
         React.createElement(ArrowLeft, { className: 'h-5 w-5' })
       ),
-      React.createElement('h3', { className: 'text-lg font-semibold text-gray-900' },
+      React.createElement('h3', { className: 'text-lg font-semibold text-nkz-text-primary' },
         isEdit ? 'Editar Recinto' : 'Nuevo Recinto'
       )
     ),
 
     // Success
     success
-      ? React.createElement('div', { className: 'bg-green-50 border border-green-200 rounded p-3 flex items-center gap-2' },
-          React.createElement(CheckCircle, { className: 'h-5 w-5 text-green-500 flex-shrink-0' }),
-          React.createElement('span', { className: 'text-green-700 text-sm' }, success)
+      ? React.createElement('div', { className: 'bg-nkz-success-soft border border-nkz-success/30 rounded p-3 flex items-center gap-2' },
+          React.createElement(CheckCircle, { className: 'h-5 w-5 text-nkz-success-strong flex-shrink-0' }),
+          React.createElement('span', { className: 'text-nkz-success-strong text-sm' }, success)
         )
       : null,
 
     // Error
     error
-      ? React.createElement('div', { className: 'bg-red-50 border border-red-200 rounded p-3 flex items-center gap-2' },
-          React.createElement(AlertCircle, { className: 'h-5 w-5 text-red-500 flex-shrink-0' }),
-          React.createElement('span', { className: 'text-red-700 text-sm' }, error)
+      ? React.createElement('div', { className: 'bg-nkz-danger-soft border border-nkz-danger/30 rounded p-3 flex items-center gap-2' },
+          React.createElement(AlertCircle, { className: 'h-5 w-5 text-nkz-danger-strong flex-shrink-0' }),
+          React.createElement('span', { className: 'text-nkz-danger-strong text-sm' }, error)
         )
       : null,
 
@@ -112,7 +112,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
     React.createElement('form', { onSubmit: handleSubmit, className: 'space-y-3' },
       // Referencia SIGPAC
       React.createElement('div', null,
-        React.createElement('label', { className: 'block text-sm font-medium text-gray-700 mb-1' },
+        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' },
           'Referencia SIGPAC'
         ),
         React.createElement('input', {
@@ -122,13 +122,13 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
             setReferenciaSigpac(e.target.value);
           },
           placeholder: '31:230:0:0:0:243:9003',
-          className: 'border border-gray-300 rounded px-3 py-2 w-full text-sm font-mono',
+          className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full text-sm font-mono',
         })
       ),
 
       // Superficie admisible
       React.createElement('div', null,
-        React.createElement('label', { className: 'block text-sm font-medium text-gray-700 mb-1' },
+        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' },
           'Superficie Admisible (ha)'
         ),
         React.createElement('input', {
@@ -139,13 +139,13 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
           onChange: function (e: React.ChangeEvent<HTMLInputElement>) {
             setSuperficieAdmisible(e.target.value);
           },
-          className: 'border border-gray-300 rounded px-3 py-2 w-full text-sm',
+          className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full text-sm',
         })
       ),
 
       // GeoJSON paste area
       React.createElement('div', null,
-        React.createElement('label', { className: 'block text-sm font-medium text-gray-700 mb-1' },
+        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' },
           'Geometría (GeoJSON Polygon)'
         ),
         React.createElement('div', { className: 'relative' },
@@ -156,7 +156,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
             },
             placeholder: 'Pegue aquí un polígono GeoJSON...',
             rows: 4,
-            className: 'border border-gray-300 rounded px-3 py-2 w-full text-sm font-mono resize-vertical',
+            className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full text-sm font-mono resize-vertical',
           }),
         ),
         React.createElement('div', { className: 'flex items-center gap-2 mt-1' },
@@ -170,7 +170,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
             'Usar geometría'
           ),
           geometria
-            ? React.createElement('span', { className: 'text-green-600 text-xs flex items-center gap-1' },
+            ? React.createElement('span', { className: 'text-nkz-success-strong text-xs flex items-center gap-1' },
                 React.createElement(CheckCircle, { className: 'h-3 w-3' }),
                 'Geometría cargada'
               )
@@ -183,7 +183,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
         React.createElement('button', {
           type: 'button',
           onClick: onSaved,
-          className: 'border border-gray-300 text-gray-700 px-4 py-2 rounded hover:bg-gray-50 text-sm',
+          className: 'border border-nkz-border-strong text-nkz-text-secondary px-4 py-2 rounded hover:bg-nkz-surface-sunken text-sm',
           disabled: loading,
         }, 'Cancelar'),
         React.createElement('button', {

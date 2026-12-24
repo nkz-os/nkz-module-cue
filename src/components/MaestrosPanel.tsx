@@ -97,7 +97,7 @@ export const MaestrosPanel: React.FC = () => {
           onClick={() => setSubTab('roma')}
           className={
             'px-3 py-1.5 rounded text-xs font-medium ' +
-            (subTab === 'roma' ? 'bg-nkz-accent-base text-white' : 'bg-nkz-bg-muted text-gray-700 hover:bg-gray-200')
+            (subTab === 'roma' ? 'bg-nkz-accent-base text-nkz-text-on-accent' : 'bg-nkz-bg-muted text-nkz-text-secondary hover:bg-nkz-surface-sunken')
           }
         >
           {t('masters.romaTab')} ({equipos.length})
@@ -107,7 +107,7 @@ export const MaestrosPanel: React.FC = () => {
           onClick={() => setSubTab('ropo')}
           className={
             'px-3 py-1.5 rounded text-xs font-medium ' +
-            (subTab === 'ropo' ? 'bg-nkz-accent-base text-white' : 'bg-nkz-bg-muted text-gray-700 hover:bg-gray-200')
+            (subTab === 'ropo' ? 'bg-nkz-accent-base text-nkz-text-on-accent' : 'bg-nkz-bg-muted text-nkz-text-secondary hover:bg-nkz-surface-sunken')
           }
         >
           {t('masters.ropoTab')} ({aplicadores.length})
@@ -135,7 +135,7 @@ export const MaestrosPanel: React.FC = () => {
               value={eqNombre}
               onChange={(e) => setEqNombre(e.target.value)}
               placeholder={t('masters.equipmentName')}
-              className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-xs"
+              className="bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-2.5 py-1.5 text-xs"
               required
             />
             <input
@@ -143,13 +143,13 @@ export const MaestrosPanel: React.FC = () => {
               value={eqRoma}
               onChange={(e) => setEqRoma(e.target.value)}
               placeholder={t('masters.romaNumber')}
-              className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-xs"
+              className="bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-2.5 py-1.5 text-xs"
               required
             />
             <select
               value={eqTipo}
               onChange={(e) => setEqTipo(e.target.value)}
-              className="border border-nkz-border-strong rounded px-2 py-1.5 text-xs bg-white"
+              className="border border-nkz-border-strong rounded px-2 py-1.5 text-xs bg-nkz-surface"
             >
               <option value="pulverizador_hidraulico">Pulverizador hidráulico</option>
               <option value="atomizador">Atomizador</option>
@@ -161,18 +161,18 @@ export const MaestrosPanel: React.FC = () => {
               value={eqIteaf}
               onChange={(e) => setEqIteaf(e.target.value)}
               title={t('masters.nextIteaf')}
-              className="border border-nkz-border-strong rounded px-2 py-1.5 text-xs"
+              className="bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-2 py-1.5 text-xs"
             />
             <button
               type="submit"
-              className="px-3 py-1.5 bg-nkz-accent-base text-white rounded text-xs font-medium hover:bg-nkz-accent-strong flex items-center justify-center gap-1"
+              className="px-3 py-1.5 bg-nkz-accent-base text-nkz-text-on-accent rounded text-xs font-medium hover:bg-nkz-accent-strong flex items-center justify-center gap-1"
             >
               <Plus className="h-3.5 w-3.5" />
               {t('common.create')}
             </button>
           </form>
 
-          <div className="bg-white border border-nkz-border rounded-lg overflow-x-auto">
+          <div className="bg-nkz-surface border border-nkz-border rounded-lg overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-nkz-surface-sunken border-b">
                 <tr>
@@ -185,7 +185,7 @@ export const MaestrosPanel: React.FC = () => {
               </thead>
               <tbody>
                 {equipos.length === 0 ? (
-                  <tr><td colSpan={5} className="p-4 text-center text-gray-400">{t('common.noData')}</td></tr>
+                  <tr><td colSpan={5} className="p-4 text-center text-nkz-text-muted">{t('common.noData')}</td></tr>
                 ) : (
                   equipos.map((eq) => (
                     <tr key={eq.id} className="border-b hover:bg-nkz-surface-sunken">
@@ -194,18 +194,18 @@ export const MaestrosPanel: React.FC = () => {
                       <td className="p-2">{eq.fecha_proxima_iteaf || '—'}</td>
                       <td className="p-2">
                         {eq.iteaf_vigente === true && (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">{t('masters.valid')}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-nkz-success-soft text-nkz-success-strong">{t('masters.valid')}</span>
                         )}
                         {eq.iteaf_vigente === false && (
                           <span className="px-2 py-0.5 rounded-full bg-nkz-danger-soft text-nkz-danger-strong">{t('masters.expired')}</span>
                         )}
-                        {eq.iteaf_vigente == null && <span className="text-gray-400">—</span>}
+                        {eq.iteaf_vigente == null && <span className="text-nkz-text-muted">—</span>}
                       </td>
                       <td className="p-2 text-right">
                         <button
                           type="button"
                           onClick={() => maestrosApi.deleteEquipo(eq.id).then(loadAll)}
-                          className="text-gray-400 hover:text-red-600 p-1"
+                          className="text-nkz-text-muted p-1"
                           title={t('common.delete')}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -228,7 +228,7 @@ export const MaestrosPanel: React.FC = () => {
               value={apNombre}
               onChange={(e) => setApNombre(e.target.value)}
               placeholder={t('masters.personName')}
-              className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-xs"
+              className="bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-2.5 py-1.5 text-xs"
               required
             />
             <input
@@ -236,20 +236,20 @@ export const MaestrosPanel: React.FC = () => {
               value={apNif}
               onChange={(e) => setApNif(e.target.value)}
               placeholder="NIF"
-              className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-xs"
+              className="bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-2.5 py-1.5 text-xs"
             />
             <input
               type="text"
               value={apCarne}
               onChange={(e) => setApCarne(e.target.value)}
               placeholder={t('masters.ropoCard')}
-              className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-xs"
+              className="bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-2.5 py-1.5 text-xs"
               required
             />
             <select
               value={apNivel}
               onChange={(e) => setApNivel(e.target.value)}
-              className="border border-nkz-border-strong rounded px-2 py-1.5 text-xs bg-white"
+              className="border border-nkz-border-strong rounded px-2 py-1.5 text-xs bg-nkz-surface"
             >
               <option value="basico">Básico</option>
               <option value="cualificado">Cualificado</option>
@@ -262,18 +262,18 @@ export const MaestrosPanel: React.FC = () => {
               value={apCaducidad}
               onChange={(e) => setApCaducidad(e.target.value)}
               title={t('masters.expiry')}
-              className="border border-nkz-border-strong rounded px-2 py-1.5 text-xs"
+              className="bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-2 py-1.5 text-xs"
             />
             <button
               type="submit"
-              className="px-3 py-1.5 bg-nkz-accent-base text-white rounded text-xs font-medium hover:bg-nkz-accent-strong flex items-center justify-center gap-1"
+              className="px-3 py-1.5 bg-nkz-accent-base text-nkz-text-on-accent rounded text-xs font-medium hover:bg-nkz-accent-strong flex items-center justify-center gap-1"
             >
               <Plus className="h-3.5 w-3.5" />
               {t('common.create')}
             </button>
           </form>
 
-          <div className="bg-white border border-nkz-border rounded-lg overflow-x-auto">
+          <div className="bg-nkz-surface border border-nkz-border rounded-lg overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-nkz-surface-sunken border-b">
                 <tr>
@@ -287,7 +287,7 @@ export const MaestrosPanel: React.FC = () => {
               </thead>
               <tbody>
                 {aplicadores.length === 0 ? (
-                  <tr><td colSpan={6} className="p-4 text-center text-gray-400">{t('common.noData')}</td></tr>
+                  <tr><td colSpan={6} className="p-4 text-center text-nkz-text-muted">{t('common.noData')}</td></tr>
                 ) : (
                   aplicadores.map((ap) => (
                     <tr key={ap.id} className="border-b hover:bg-nkz-surface-sunken">
@@ -305,7 +305,7 @@ export const MaestrosPanel: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => maestrosApi.deleteAplicador(ap.id).then(loadAll)}
-                          className="text-gray-400 hover:text-red-600 p-1"
+                          className="text-nkz-text-muted p-1"
                           title={t('common.delete')}
                         >
                           <Trash2 className="h-3.5 w-3.5" />

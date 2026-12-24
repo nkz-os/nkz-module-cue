@@ -27,26 +27,26 @@ export const GestorFarmSelector: React.FC<GestorFarmSelectorProps> = ({ onSelect
   };
 
   if (loading) {
-    return React.createElement('div', { className: 'p-4 text-center text-gray-400 text-sm' }, 'Cargando explotaciones...');
+    return React.createElement('div', { className: 'p-4 text-center text-nkz-text-muted text-sm' }, 'Cargando explotaciones...');
   }
 
   if (error) {
-    return React.createElement('div', { className: 'p-4 bg-red-50 text-red-600 text-sm rounded' }, 'Error: ' + error);
+    return React.createElement('div', { className: 'p-4 bg-nkz-danger-soft text-nkz-danger-strong text-sm rounded' }, 'Error: ' + error);
   }
 
   if (tenants.length === 0) {
     return React.createElement('div', { className: 'p-4 text-center' },
-      React.createElement('div', { className: 'text-gray-400 text-sm mb-2' }, 'No tiene explotaciones autorizadas'),
-      React.createElement('div', { className: 'text-gray-400 text-xs' }, 'Solicite a sus clientes que le autoricen desde la pestaña "Gestoría"')
+      React.createElement('div', { className: 'text-nkz-text-muted text-sm mb-2' }, 'No tiene explotaciones autorizadas'),
+      React.createElement('div', { className: 'text-nkz-text-muted text-xs' }, 'Solicite a sus clientes que le autoricen desde la pestaña "Gestoría"')
     );
   }
 
   return React.createElement('div', { className: 'p-2' },
-    React.createElement('label', { className: 'block text-sm font-medium text-gray-700 mb-1' }, 'Seleccionar explotación'),
+    React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, 'Seleccionar explotación'),
     React.createElement('select', {
       value: selected,
       onChange: handleSelect,
-      className: 'border border-gray-300 rounded px-3 py-2 w-full text-sm'
+      className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full text-sm'
     },
       React.createElement('option', { value: '' }, '-- Seleccionar --'),
       tenants.map(function (t: any) {

@@ -11,13 +11,13 @@ import {
 } from '../lib/registro';
 
 const BADGE: Record<string, string> = {
-  valido: 'bg-green-100 text-green-800',
+  valido: 'bg-nkz-success-soft text-nkz-success-strong',
   no_valido: 'bg-nkz-danger-soft text-nkz-danger-strong',
-  no_validado: 'bg-amber-100 text-amber-800',
-  none: 'bg-nkz-bg-muted text-gray-600',
+  no_validado: 'bg-nkz-warning-soft text-nkz-warning-strong',
+  none: 'bg-nkz-bg-muted text-nkz-text-secondary',
 };
 
-const BUTTON = 'px-2.5 py-1.5 text-xs border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50';
+const BUTTON = 'px-2.5 py-1.5 text-xs bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50';
 
 /** An adviser or administrator of this tenant; a gestor acting for another one is not (the backend refuses). */
 function useCanManageRecords(): boolean {
@@ -61,9 +61,9 @@ export const MoveRecordForm: React.FC<{ row: RegistroRow; onSaved: () => void }>
   }
   return (
     <div className="mt-2 space-y-2">
-      <div className="text-xs text-gray-700">{t(`registro.move.${move}Hint`)}</div>
+      <div className="text-xs text-nkz-text-secondary">{t(`registro.move.${move}Hint`)}</div>
       <div className="flex flex-wrap items-center gap-2">
-        <label className="text-xs font-medium text-gray-700" htmlFor={`motivo-${row.registro_id}`}>
+        <label className="text-xs font-medium text-nkz-text-secondary" htmlFor={`motivo-${row.registro_id}`}>
           {t('registro.move.reason')}
         </label>
         <input
@@ -72,7 +72,7 @@ export const MoveRecordForm: React.FC<{ row: RegistroRow; onSaved: () => void }>
           value={reason}
           maxLength={REASON_MAX}
           onChange={(e) => setReason(e.target.value)}
-          className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-white flex-1"
+          className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-nkz-surface flex-1"
         />
         <button type="button" onClick={save} disabled={saving} className={BUTTON}>
           {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
@@ -131,7 +131,7 @@ export const AdviserForm: React.FC<{ row: RegistroRow; onSaved: () => void }> = 
   };
 
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-700">
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-nkz-text-secondary">
       {!advisers && (
         <button type="button" onClick={open} disabled={busy} className={BUTTON}>
           {t(row.asesor_nombre ? 'registro.adviser.change' : 'registro.adviser.add')}
@@ -141,12 +141,12 @@ export const AdviserForm: React.FC<{ row: RegistroRow; onSaved: () => void }> = 
       {advisers && advisers.length > 0 && (
         <>
           <select value={chosen} onChange={(e) => setChosen(e.target.value)} aria-label={t('registro.adviser.label')}
-            className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-white">
+            className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-nkz-surface">
             <option value="">—</option>
             {advisers.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
           </select>
           <input type="date" value={day} onChange={(e) => setDay(e.target.value)} aria-label={t('registro.adviser.day')}
-            className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-white" />
+            className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-nkz-surface" />
           <button type="button" onClick={save} disabled={busy} className={BUTTON}>{t('registro.adviser.save')}</button>
         </>
       )}
@@ -162,11 +162,11 @@ export const VersionList: React.FC<{ versions: RecordVersion[] }> = ({ versions 
     const key = fixedReasonKey(reason);
     return key ? t(key) : reason;
   };
-  if (versions.length === 0) return <div className="text-xs text-gray-700">{t('registro.versions.none')}</div>;
+  if (versions.length === 0) return <div className="text-xs text-nkz-text-secondary">{t('registro.versions.none')}</div>;
   return (
     <div className="space-y-2">
       {versions.map((v, i) => (
-        <div key={i} className="text-xs text-gray-700">
+        <div key={i} className="text-xs text-nkz-text-secondary">
           <div className="font-medium">
             {t('registro.versions.version', { n: v.version })} · {t(versionChangeKey(v.cambio))} ({v.hasta.slice(0, 10)})
             {v.motivo ? `: ${reasonText(v.motivo)}` : ''}
@@ -229,7 +229,7 @@ const PendingRow: React.FC<{ item: PendingTreatment; canRegister: boolean; onSav
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2 text-xs text-gray-700">
+    <div className="flex flex-wrap items-center gap-2 text-xs text-nkz-text-secondary">
       <span>
         {[isSeedUse(item) ? t('registro.seed.pendingLabel') : null,
           item.producto || (isSeedUse(item) ? null : t('registro.noProduct')), item.fecha || t('registro.pending.noDate'),
@@ -253,9 +253,9 @@ export const PendingBlock: React.FC<{ pending: Pending; canRegister: boolean; on
   const { t } = useTranslation('cue');
   if (!warnBeforeExport(pending)) return null;
   return (
-    <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-2">
+    <div className="bg-nkz-warning-soft border border-nkz-warning/30 rounded-lg p-3 space-y-2">
       {pending.kind === 'unknown' ? (
-        <div className="text-xs text-amber-800 flex items-start gap-1">
+        <div className="text-xs text-nkz-warning-strong flex items-start gap-1">
           <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
           <span>{t('registro.pending.unknown')}</span>
         </div>
@@ -263,10 +263,10 @@ export const PendingBlock: React.FC<{ pending: Pending; canRegister: boolean; on
         <>
           {pending.unregistered.length > 0 && (
             <div className="space-y-2">
-              <div className="text-xs font-medium text-amber-800">
+              <div className="text-xs font-medium text-nkz-warning-strong">
                 {t('registro.pending.unregistered', { n: pending.unregistered.length })}
               </div>
-              {!canRegister && <div className="text-xs text-amber-800">{t('registro.pending.askAdviser')}</div>}
+              {!canRegister && <div className="text-xs text-nkz-warning-strong">{t('registro.pending.askAdviser')}</div>}
               {pending.unregistered.map((item) => (
                 <PendingRow key={item.operacion_id} item={item} canRegister={canRegister} onSaved={onChanged} />
               ))}
@@ -274,7 +274,7 @@ export const PendingBlock: React.FC<{ pending: Pending; canRegister: boolean; on
           )}
           {pending.unfinished.length > 0 && (
             <div className="space-y-2">
-              <div className="text-xs font-medium text-amber-800">
+              <div className="text-xs font-medium text-nkz-warning-strong">
                 {t('registro.pending.unfinished', { n: pending.unfinished.length })}
               </div>
               {pending.unfinished.map((item) => (
@@ -314,7 +314,7 @@ const LandSituationForm: React.FC<{ row: RegistroRow; onSaved: () => void }> = (
 
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
-      <label className="text-xs font-medium text-gray-700" htmlFor={`situacion-${row.registro_id}`}>
+      <label className="text-xs font-medium text-nkz-text-secondary" htmlFor={`situacion-${row.registro_id}`}>
         {t('registro.landSituation.label')}
       </label>
       <input
@@ -324,13 +324,13 @@ const LandSituationForm: React.FC<{ row: RegistroRow; onSaved: () => void }> = (
         maxLength={LAND_SITUATION_MAX}
         placeholder={t('registro.landSituation.placeholder')}
         onChange={(e) => setText(e.target.value)}
-        className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-white flex-1"
+        className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-nkz-surface flex-1"
       />
       <button
         type="button"
         onClick={save}
         disabled={saving}
-        className="px-2.5 py-1.5 text-xs border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50"
+        className="px-2.5 py-1.5 text-xs bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50"
       >
         {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
         {t('registro.landSituation.save')}
@@ -390,9 +390,9 @@ export const EnclosuresForm: React.FC<{ row: RegistroRow; onSaved: () => void }>
 
   if (!open) {
     return (
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-700">
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-nkz-text-secondary">
         <span>{t('registro.enclosures.confirmed')}: {confirmed.join(', ')}</span>
-        {exceedsEnclosures(row, confirmed) && <span className="text-amber-800">{t('registro.enclosures.exceeds')}</span>}
+        {exceedsEnclosures(row, confirmed) && <span className="text-nkz-warning-strong">{t('registro.enclosures.exceeds')}</span>}
         <button type="button" onClick={() => setOpen(true)} className={BUTTON}>{t('registro.enclosures.change')}</button>
       </div>
     );
@@ -400,9 +400,9 @@ export const EnclosuresForm: React.FC<{ row: RegistroRow; onSaved: () => void }>
 
   return (
     <div className="mt-2 space-y-2">
-      <div className="text-xs font-medium text-gray-700">{t('registro.enclosures.label')}</div>
+      <div className="text-xs font-medium text-nkz-text-secondary">{t('registro.enclosures.label')}</div>
       {all.map((e) => (
-        <label key={e.referencia} className="flex items-center gap-1.5 text-xs text-gray-700 cursor-pointer">
+        <label key={e.referencia} className="flex items-center gap-1.5 text-xs text-nkz-text-secondary cursor-pointer">
           <input
             type="checkbox"
             checked={chosen.includes(e.referencia)}
@@ -417,7 +417,7 @@ export const EnclosuresForm: React.FC<{ row: RegistroRow; onSaved: () => void }>
         </label>
       ))}
       {exceedsEnclosures(row, chosen) && (
-        <div className="text-xs text-amber-800 flex items-start gap-1">
+        <div className="text-xs text-nkz-warning-strong flex items-start gap-1">
           <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
           <span>{t('registro.enclosures.exceeds')}</span>
         </div>
@@ -453,21 +453,21 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
   };
 
   return (
-    <div className={`border rounded-lg p-3 ${withdrawn ? 'bg-nkz-surface-sunken border-nkz-border' : 'bg-white border-nkz-border'}`}>
+    <div className={`border rounded-lg p-3 ${withdrawn ? 'bg-nkz-surface-sunken border-nkz-border' : 'bg-nkz-surface border-nkz-border'}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <div className="font-semibold text-gray-900 text-sm">{row.producto || t('registro.noProduct')}</div>
-          <div className="text-xs text-gray-500">
+          <div className="font-semibold text-nkz-text-primary text-sm">{row.producto || t('registro.noProduct')}</div>
+          <div className="text-xs text-nkz-text-muted">
             {[row.numero_registro, row.fecha, row.hora_inicio, row.parcela_nombre || row.parcela_id].filter(Boolean).join(' · ')}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {withdrawn && (
-            <span className="text-xs font-medium px-2 py-0.5 rounded bg-gray-200 text-gray-700">{t('registro.withdrawn')}</span>
+            <span className="text-xs font-medium px-2 py-0.5 rounded bg-nkz-surface-sunken text-nkz-text-secondary">{t('registro.withdrawn')}</span>
           )}
           <span className={`text-xs font-medium px-2 py-0.5 rounded ${BADGE[state] || BADGE.none}`}>{t(validationKey(row))}</span>
           {isSendable(row) && (
-            <span className="text-xs text-emerald-700 flex items-center gap-1">
+            <span className="text-xs text-nkz-success-strong flex items-center gap-1">
               <CheckCircle className="h-3.5 w-3.5" />
               {t('registro.sendable')}
             </span>
@@ -475,7 +475,7 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
         </div>
       </div>
 
-      <div className="text-xs text-gray-700 mt-2 grid grid-cols-2 gap-1">
+      <div className="text-xs text-nkz-text-secondary mt-2 grid grid-cols-2 gap-1">
         <div>
           {t('registro.cropOrSituation')}: {crop.kind === 'none' ? '—' : crop.text}
           {crop.kind === 'situation' ? ` (${t('registro.situationTag')})` : ''}
@@ -493,34 +493,34 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
       </div>
 
       {(cause || rules.length > 0) && (
-        <div className="mt-2 text-xs text-amber-800 flex items-start gap-1">
+        <div className="mt-2 text-xs text-nkz-warning-strong flex items-start gap-1">
           <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
           <span>{[cause ? t(cause) : null, ...rules.map((r) => t(ruleKey(r)))].filter(Boolean).join(' · ')}</span>
         </div>
       )}
 
       {row.cosecha_no_antes_de && !withdrawn && (
-        <div className="mt-1 text-xs text-gray-700">
+        <div className="mt-1 text-xs text-nkz-text-secondary">
           {t('registro.harvestNotBefore', { date: row.cosecha_no_antes_de })}
         </div>
       )}
 
       {missing.length > 0 && !withdrawn && (
-        <div className="mt-1 text-xs text-red-800">
+        <div className="mt-1 text-xs text-nkz-danger-strong">
           {t('registro.missingLabel')}: {missing.map((m) => t(missingKey(m))).join(', ')}
         </div>
       )}
 
       {row.copia_legal !== 'presente' && !withdrawn && (
-        <div className="mt-1 text-xs text-gray-600">{t(`registro.legalCopy.${row.copia_legal}`)}</div>
+        <div className="mt-1 text-xs text-nkz-text-secondary">{t(`registro.legalCopy.${row.copia_legal}`)}</div>
       )}
 
       {notices.length > 0 && (
-        <div className="mt-1 text-xs text-gray-600">{notices.map((key) => t(key)).join(' · ')}</div>
+        <div className="mt-1 text-xs text-nkz-text-secondary">{notices.map((key) => t(key)).join(' · ')}</div>
       )}
 
       {row.asesor_nombre && (
-        <div className="mt-1 text-xs text-gray-700">
+        <div className="mt-1 text-xs text-nkz-text-secondary">
           {t('registro.adviser.label')}: {row.asesor_nombre}{row.asesor_validado_el ? ` (${row.asesor_validado_el})` : ''}
         </div>
       )}
@@ -533,7 +533,7 @@ const RegistroCard: React.FC<{ row: RegistroRow; canManage: boolean; onChanged: 
       {needsLandSituation(row) && <LandSituationForm row={row} onSaved={onChanged} />}
 
       {withdrawn && row.baja_motivo && (
-        <div className="mt-1 text-xs text-gray-700">
+        <div className="mt-1 text-xs text-nkz-text-secondary">
           {t('registro.move.withdrawnBecause')}: {row.baja_motivo}{row.baja_fecha ? ` (${row.baja_fecha.slice(0, 10)})` : ''}
         </div>
       )}
@@ -553,17 +553,17 @@ export const SeedUseCard: React.FC<{ row: RegistroRow; canManage: boolean; onCha
   const withdrawn = row.estado_registro === 'anulado';
   const notices = seedNoticeKeys(row);
   return (
-    <div className={`border rounded-lg p-3 ${withdrawn ? 'bg-nkz-surface-sunken border-nkz-border' : 'bg-white border-nkz-border'}`}>
+    <div className={`border rounded-lg p-3 ${withdrawn ? 'bg-nkz-surface-sunken border-nkz-border' : 'bg-nkz-surface border-nkz-border'}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <div className="font-semibold text-gray-900 text-sm">{row.producto || t('registro.noProduct')}</div>
-          <div className="text-xs text-gray-500">{[t('registro.seed.use'), row.numero_registro].filter(Boolean).join(' · ')}</div>
+          <div className="font-semibold text-nkz-text-primary text-sm">{row.producto || t('registro.noProduct')}</div>
+          <div className="text-xs text-nkz-text-muted">{[t('registro.seed.use'), row.numero_registro].filter(Boolean).join(' · ')}</div>
         </div>
         {withdrawn && (
-          <span className="text-xs font-medium px-2 py-0.5 rounded bg-gray-200 text-gray-700">{t('registro.withdrawn')}</span>
+          <span className="text-xs font-medium px-2 py-0.5 rounded bg-nkz-surface-sunken text-nkz-text-secondary">{t('registro.withdrawn')}</span>
         )}
       </div>
-      <div className="text-xs text-gray-700 mt-2 grid grid-cols-2 gap-1">
+      <div className="text-xs text-nkz-text-secondary mt-2 grid grid-cols-2 gap-1">
         <div>
           {t('registro.cropOrSituation')}: {crop.kind === 'none' ? '—' : crop.text}
           {row.cultivo_variedad ? ` · ${row.cultivo_variedad}` : ''}
@@ -572,17 +572,17 @@ export const SeedUseCard: React.FC<{ row: RegistroRow; canManage: boolean; onCha
         <div>{t('registro.seed.kg')}: {row.semilla_kg != null ? `${row.semilla_kg} kg` : '—'}</div>
       </div>
       {missing.length > 0 && !withdrawn && (
-        <div className="mt-1 text-xs text-red-800">
+        <div className="mt-1 text-xs text-nkz-danger-strong">
           {t('registro.missingLabel')}: {missing.map((m) => t(missingKey(m))).join(', ')}
         </div>
       )}
       {row.copia_legal !== 'presente' && !withdrawn && (
-        <div className="mt-1 text-xs text-gray-600">{t(`registro.legalCopy.${row.copia_legal}`)}</div>
+        <div className="mt-1 text-xs text-nkz-text-secondary">{t(`registro.legalCopy.${row.copia_legal}`)}</div>
       )}
-      <div className="mt-1 text-xs text-gray-600">{[...notices, 'registro.seed.notSent'].map((key) => t(key)).join(' · ')}</div>
+      <div className="mt-1 text-xs text-nkz-text-secondary">{[...notices, 'registro.seed.notSent'].map((key) => t(key)).join(' · ')}</div>
       {canChooseEnclosures(row) && <EnclosuresForm row={row} onSaved={onChanged} />}
       {withdrawn && row.baja_motivo && (
-        <div className="mt-1 text-xs text-gray-700">
+        <div className="mt-1 text-xs text-nkz-text-secondary">
           {t('registro.move.withdrawnBecause')}: {row.baja_motivo}{row.baja_fecha ? ` (${row.baja_fecha.slice(0, 10)})` : ''}
         </div>
       )}
@@ -599,10 +599,10 @@ export const SeedUsesBlock: React.FC<{ rows: RegistroRow[]; canManage: boolean; 
   if (groups.length === 0) return null;
   return (
     <div className="space-y-2">
-      <div className="text-sm font-semibold text-gray-900">{t('registro.seed.title')}</div>
+      <div className="text-sm font-semibold text-nkz-text-primary">{t('registro.seed.title')}</div>
       {groups.map(({ sowing, uses }) => (
         <div key={sowing} className="space-y-2">
-          <div className="text-xs text-gray-600">
+          <div className="text-xs text-nkz-text-secondary">
             {[t('registro.seed.sowing'), uses[0].fecha, uses[0].parcela_nombre || uses[0].parcela_id].filter(Boolean).join(' · ')}
           </div>
           {uses.map((row) => (
@@ -674,14 +674,14 @@ export const RegistroFitosanitarioPanel: React.FC<{ draft: DirectDraft }> = ({ d
         <span>{t('registro.notice')}</span>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-nkz-border rounded-lg p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-nkz-surface border border-nkz-border rounded-lg p-3">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
-            <label className="text-xs font-medium text-gray-700">{t('notebook.campaign')}</label>
+            <label className="text-xs font-medium text-nkz-text-secondary">{t('notebook.campaign')}</label>
             <select
               value={campaign}
               onChange={(e) => setCampaign(Number(e.target.value))}
-              className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-white"
+              className="border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-nkz-surface"
             >
               {years.map((y) => (
                 <option key={y} value={y}>{y}</option>
@@ -692,7 +692,7 @@ export const RegistroFitosanitarioPanel: React.FC<{ draft: DirectDraft }> = ({ d
             type="button"
             onClick={load}
             disabled={loading}
-            className="px-2.5 py-1.5 text-xs border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50"
+            className="px-2.5 py-1.5 text-xs bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             {t('notebook.refresh')}
@@ -712,7 +712,7 @@ export const RegistroFitosanitarioPanel: React.FC<{ draft: DirectDraft }> = ({ d
             type="button"
             onClick={() => askDownload('json')}
             disabled={loading || exporting !== null}
-            className="px-3 py-1.5 text-xs font-medium bg-nkz-accent-base text-white rounded hover:bg-nkz-accent-strong flex items-center gap-1.5 disabled:opacity-50"
+            className="px-3 py-1.5 text-xs font-medium bg-nkz-accent-base text-nkz-text-on-accent rounded hover:bg-nkz-accent-strong flex items-center gap-1.5 disabled:opacity-50"
           >
             {exporting === 'json' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
             {t('registro.exportJson')}
@@ -728,7 +728,7 @@ export const RegistroFitosanitarioPanel: React.FC<{ draft: DirectDraft }> = ({ d
       )}
 
       {confirmFormat && (
-        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 flex flex-wrap items-center gap-2 text-xs text-amber-800">
+        <div className="bg-nkz-warning-soft border border-nkz-warning/30 rounded-lg p-3 flex flex-wrap items-center gap-2 text-xs text-nkz-warning-strong">
           <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
           <span>
             {pending?.kind === 'known'
@@ -760,7 +760,7 @@ export const RegistroFitosanitarioPanel: React.FC<{ draft: DirectDraft }> = ({ d
           <Loader2 className="h-6 w-6 animate-spin text-nkz-accent-base" />
         </div>
       ) : !error && rows.length === 0 ? (
-        <div className="text-center py-12 text-gray-400 text-sm">{t('registro.empty')}</div>
+        <div className="text-center py-12 text-nkz-text-muted text-sm">{t('registro.empty')}</div>
       ) : (
         <div className="space-y-4">
           <div className="space-y-2">
