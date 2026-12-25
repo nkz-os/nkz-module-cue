@@ -254,7 +254,7 @@ export const CUEMainPanel: React.FC = () => {
   const renderRecintosTab = function () {
     if (recintoMode === 'create' || recintoMode === 'edit') {
       if (!declarationId.trim()) {
-        return React.createElement('div', { className: 'p-4 text-center text-gray-400 text-sm' },
+        return React.createElement('div', { className: 'p-4 text-center text-nkz-text-muted text-sm' },
           'Seleccione una declaración primero'
         );
       }
@@ -269,7 +269,7 @@ export const CUEMainPanel: React.FC = () => {
     return React.createElement('div', { className: 'space-y-4' },
       // Declaration ID input
       React.createElement('div', null,
-        React.createElement('label', { className: 'block text-sm font-medium text-gray-700 mb-1' },
+        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' },
           'ID de Declaración'
         ),
         React.createElement('div', { className: 'flex gap-2' },
@@ -284,7 +284,7 @@ export const CUEMainPanel: React.FC = () => {
               }
             },
             placeholder: 'UUID de la declaración...',
-            className: 'border border-gray-300 rounded px-3 py-2 w-full text-sm flex-1',
+            className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full text-sm flex-1',
           }),
           React.createElement('button', {
             onClick: fetchRecintos,
@@ -306,7 +306,7 @@ export const CUEMainPanel: React.FC = () => {
 
       // Content area
       !declarationId.trim()
-        ? React.createElement('div', { className: 'text-center py-12 text-gray-400' },
+        ? React.createElement('div', { className: 'text-center py-12 text-nkz-text-muted' },
             React.createElement('p', { className: 'text-sm' }, 'Seleccione una línea de declaración primero')
           )
         : batchRecintos
@@ -317,20 +317,20 @@ export const CUEMainPanel: React.FC = () => {
             })
           : recintoListLoading
           ? React.createElement('div', { className: 'flex justify-center py-8' },
-              React.createElement(Loader2, { className: 'h-6 w-6 animate-spin text-green-600' })
+              React.createElement(Loader2, { className: 'h-6 w-6 animate-spin text-nkz-success-strong' })
             )
           : recintoListError
-            ? React.createElement('div', { className: 'bg-red-50 border border-red-200 rounded p-3 flex items-center gap-2' },
-                React.createElement(AlertCircle, { className: 'h-5 w-5 text-red-500 flex-shrink-0' }),
-                React.createElement('span', { className: 'text-red-700 text-sm' }, recintoListError)
+            ? React.createElement('div', { className: 'bg-nkz-danger-soft border border-nkz-danger/30 rounded p-3 flex items-center gap-2' },
+                React.createElement(AlertCircle, { className: 'h-5 w-5 text-nkz-danger-strong flex-shrink-0' }),
+                React.createElement('span', { className: 'text-nkz-danger-strong text-sm' }, recintoListError)
               )
             : recintoList.length === 0
-              ? React.createElement('div', { className: 'text-center py-12 text-gray-400' },
+              ? React.createElement('div', { className: 'text-center py-12 text-nkz-text-muted' },
                   React.createElement('p', { className: 'text-sm' }, 'No hay recintos para esta declaración')
                 )
               : React.createElement('div', { className: 'space-y-2' },
                   React.createElement('div', { className: 'flex items-center justify-between' },
-                    React.createElement('span', { className: 'text-sm font-medium text-gray-700' },
+                    React.createElement('span', { className: 'text-sm font-medium text-nkz-text-secondary' },
                       recintoList.length + ' recinto(s)'
                     ),
                     React.createElement('div', { className: 'flex items-center gap-2' },
@@ -343,7 +343,7 @@ export const CUEMainPanel: React.FC = () => {
                     ),
                     React.createElement('button', {
                       onClick: () => setBatchRecintos(!batchRecintos),
-                      className: 'px-3 py-1.5 text-xs rounded ' + (batchRecintos ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-700'),
+                      className: 'px-3 py-1.5 text-xs rounded ' + (batchRecintos ? 'bg-blue-600 text-white' : 'bg-nkz-surface-sunken text-nkz-text-secondary'),
                     }, batchRecintos ? 'Individual' : 'Crear en lote')
                   )
                   ),
@@ -351,15 +351,15 @@ export const CUEMainPanel: React.FC = () => {
                     recintoList.map(function (recinto: any, i: number) {
                       return React.createElement('div', {
                         key: recinto.id || recinto.orion_entity_id || i,
-                        className: 'bg-white rounded-lg shadow p-3 cursor-pointer hover:shadow-md transition-shadow border border-gray-100',
+                        className: 'bg-nkz-surface rounded-lg shadow p-3 cursor-pointer hover:shadow-md transition-shadow border border-nkz-border',
                         onClick: function () { handleRecintoSelect(recinto); },
                       },
                         React.createElement('div', { className: 'flex items-center justify-between' },
                           React.createElement('div', null,
-                            React.createElement('h4', { className: 'font-medium text-gray-900 text-sm' },
+                            React.createElement('h4', { className: 'font-medium text-nkz-text-primary text-sm' },
                               recinto.sigpacReference || recinto.referencia_sigpac || 'Recinto ' + (i + 1)
                             ),
-                            React.createElement('div', { className: 'text-xs text-gray-500 mt-0.5' },
+                            React.createElement('div', { className: 'text-xs text-nkz-text-muted mt-0.5' },
                               recinto.area_ha != null
                                 ? recinto.area_ha.toFixed(2) + ' ha'
                                 : recinto.superficie_admisible_ha != null
@@ -368,7 +368,7 @@ export const CUEMainPanel: React.FC = () => {
                             )
                           ),
                           recinto.geometria || recinto.geometry
-                            ? React.createElement('span', { className: 'text-xs bg-blue-50 text-blue-600 px-2 py-0.5 rounded' }, 'MAP')
+                            ? React.createElement('span', { className: 'text-xs bg-nkz-info-soft text-nkz-info-strong px-2 py-0.5 rounded' }, 'MAP')
                             : null
                         )
                       );
@@ -410,18 +410,18 @@ export const CUEMainPanel: React.FC = () => {
         return renderRecintosTab();
       case 'gestoria':
         return React.createElement('div', { className: 'space-y-4' },
-          React.createElement('h3', { className: 'text-lg font-bold text-gray-900' }, 'Gestoría — Autorizaciones'),
+          React.createElement('h3', { className: 'text-lg font-bold text-nkz-text-primary' }, 'Gestoría — Autorizaciones'),
 
-          React.createElement('p', { className: 'text-sm text-gray-500' },
+          React.createElement('p', { className: 'text-sm text-nkz-text-muted' },
             'Autorice a una gestoría para que pueda gestionar su cuaderno de campo y realizar envíos al IUWS en su nombre. '
             + 'Solo un gestor puede estar autorizado a la vez.'
           ),
 
           // ── Existing authorizations ──
-          loadingAuth && React.createElement('div', { className: 'text-gray-400 text-sm' }, 'Cargando...'),
+          loadingAuth && React.createElement('div', { className: 'text-nkz-text-muted text-sm' }, 'Cargando...'),
 
           !loadingAuth && autorizaciones.length === 0 &&
-            React.createElement('div', { className: 'text-gray-400 text-sm py-4 text-center bg-gray-50 rounded border' },
+            React.createElement('div', { className: 'text-nkz-text-muted text-sm py-4 text-center bg-nkz-surface-sunken rounded border' },
               'No hay gestores autorizados ni solicitudes pendientes.'
             ),
 
@@ -430,20 +430,20 @@ export const CUEMainPanel: React.FC = () => {
             const isActive = a.autorizado;
             return React.createElement('div', {
               key: a.id,
-              className: 'flex items-center justify-between bg-white border rounded-lg p-4 ' +
-                (isPending ? 'border-yellow-300 bg-yellow-50' : 'border-green-200')
+              className: 'flex items-center justify-between bg-nkz-surface border rounded-lg p-4 ' +
+                (isPending ? 'border-nkz-warning/30 bg-nkz-warning-soft' : 'border-nkz-success/30')
             },
               React.createElement('div', { className: 'flex-1' },
                 React.createElement('div', { className: 'flex items-center gap-2' },
                   React.createElement('span', { className: 'font-medium text-sm' }, a.gestor_username),
                   isActive && React.createElement('span', {
-                    className: 'px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700'
+                    className: 'px-2 py-0.5 rounded-full text-xs font-medium bg-nkz-success-soft text-nkz-success-strong'
                   }, 'Activo'),
                   isPending && React.createElement('span', {
-                    className: 'px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-700'
+                    className: 'px-2 py-0.5 rounded-full text-xs font-medium bg-nkz-warning-soft text-nkz-warning-strong'
                   }, 'Pendiente de aprobación')
                 ),
-                React.createElement('div', { className: 'text-xs text-gray-400 mt-1' },
+                React.createElement('div', { className: 'text-xs text-nkz-text-secondary mt-1' },
                   'Autorizado el ' + (a.autorizado_at
                     ? new Date(a.autorizado_at).toLocaleDateString('es-ES')
                     : new Date(a.created_at).toLocaleDateString('es-ES'))
@@ -475,7 +475,7 @@ export const CUEMainPanel: React.FC = () => {
                       })
                       .catch(function (err: any) { alert(err.error || 'Error al rechazar'); });
                   },
-                  className: 'px-3 py-1 text-xs bg-gray-200 text-gray-600 rounded hover:bg-gray-300'
+                  className: 'px-3 py-1 text-xs bg-nkz-surface-sunken text-nkz-text-secondary rounded hover:text-nkz-text-primary'
                 }, 'Rechazar'),
                 isActive && React.createElement('button', {
                   onClick: function () {
@@ -491,19 +491,19 @@ export const CUEMainPanel: React.FC = () => {
                       })
                       .catch(function (err: any) { alert(err.error || 'Error al revocar'); });
                   },
-                  className: 'px-3 py-1 text-xs bg-red-100 text-red-600 rounded hover:bg-red-200 font-medium'
+                  className: 'px-3 py-1 text-xs bg-nkz-danger-soft text-nkz-danger-strong rounded hover:bg-nkz-danger-soft font-medium'
                 }, 'Revocar acceso')
               )
             );
           }),
 
           // ── Authorize new gestor form (Fix #1: single email field) ──
-          React.createElement('div', { className: 'bg-blue-50 border border-blue-200 rounded-lg p-4 mt-4' },
-            React.createElement('h4', { className: 'text-sm font-medium text-blue-800 mb-2' }, 'Autorizar a una gestoría'),
-            React.createElement('p', { className: 'text-xs text-blue-600 mb-3' },
+          React.createElement('div', { className: 'bg-nkz-info-soft border border-nkz-info/30 rounded-lg p-4 mt-4' },
+            React.createElement('h4', { className: 'text-sm font-medium text-nkz-info-strong mb-2' }, 'Autorizar a una gestoría'),
+            React.createElement('p', { className: 'text-xs text-nkz-info-strong mb-3' },
               'Introduzca el email del gestor. El sistema verificará que tiene el rol GestorCUE y lo autorizará automáticamente.'
             ),
-            authError && React.createElement('div', { className: 'mb-3 bg-red-50 border border-red-200 rounded p-2 text-xs text-red-600' }, authError),
+            authError && React.createElement('div', { className: 'mb-3 bg-nkz-danger-soft border border-nkz-danger/30 rounded p-2 text-xs text-nkz-danger-strong' }, authError),
             React.createElement('div', { className: 'flex gap-2' },
               React.createElement('input', {
                 type: 'email',
@@ -511,7 +511,7 @@ export const CUEMainPanel: React.FC = () => {
                 onChange: function (e) { setGestorEmail(e.target.value); setAuthError(null); },
                 onKeyDown: function (e) { if (e.key === 'Enter') { e.preventDefault(); } },
                 placeholder: 'email@example.com',
-                className: 'border border-blue-300 rounded px-3 py-2 flex-1 text-sm'
+                className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-info/30 rounded px-3 py-2 flex-1 text-sm'
               }),
               React.createElement('button', {
                 onClick: function () {
@@ -551,10 +551,10 @@ export const CUEMainPanel: React.FC = () => {
         return React.createElement('div', { className: 'space-y-4' },
           React.createElement('h3', { className: 'text-lg font-bold' }, 'Endpoints IUWS por Comunidad Autónoma'),
 
-          loadingEndpoints && React.createElement('div', { className: 'text-gray-500 text-sm' }, 'Cargando...'),
+          loadingEndpoints && React.createElement('div', { className: 'text-nkz-text-muted text-sm' }, 'Cargando...'),
 
           !loadingEndpoints && endpoints.length === 0 &&
-            React.createElement('div', { className: 'text-gray-400 text-sm' }, 'No hay endpoints configurados'),
+            React.createElement('div', { className: 'text-nkz-text-muted text-sm' }, 'No hay endpoints configurados'),
 
           !loadingEndpoints && endpoints.length > 0 &&
             React.createElement('div', { className: 'overflow-x-auto' },
@@ -570,15 +570,15 @@ export const CUEMainPanel: React.FC = () => {
                 ),
                 React.createElement('tbody', null,
                   endpoints.map(function (ep: any) {
-                    return React.createElement('tr', { key: ep.codigo_provincia, className: 'border-b hover:bg-gray-50' },
+                    return React.createElement('tr', { key: ep.codigo_provincia, className: 'border-b hover:bg-nkz-surface-sunken' },
                       React.createElement('td', { className: 'p-2 font-mono' }, ep.codigo_provincia),
                       React.createElement('td', { className: 'p-2' }, ep.comunidad),
                       React.createElement('td', { className: 'p-2 text-xs font-mono truncate max-w-[200px]' }, ep.iuws_base_url),
-                      React.createElement('td', { className: 'p-2 text-xs text-gray-400' }, ep.sandbox_url || '—'),
+                      React.createElement('td', { className: 'p-2 text-xs text-nkz-text-muted' }, ep.sandbox_url || '—'),
                       React.createElement('td', { className: 'p-2 text-center' },
                         ep.activo
-                          ? React.createElement('span', { className: 'text-green-600' }, '✓')
-                          : React.createElement('span', { className: 'text-red-400' }, '—')
+                          ? React.createElement('span', { className: 'text-nkz-success-strong' }, '✓')
+                          : React.createElement('span', { className: 'text-nkz-danger-strong' }, '—')
                       )
                     );
                   })
@@ -586,7 +586,7 @@ export const CUEMainPanel: React.FC = () => {
               )
             ),
 
-          React.createElement('div', { className: 'bg-blue-50 text-blue-700 p-3 rounded text-xs' },
+          React.createElement('div', { className: 'bg-nkz-info-soft text-nkz-info-strong p-3 rounded text-xs' },
             'Los endpoints IUWS son específicos de cada comunidad autónoma. Se resuelven automáticamente a partir del código provincial del REGEPA de la explotación.'
           )
         );
@@ -599,12 +599,12 @@ export const CUEMainPanel: React.FC = () => {
   if (isGestor && gestorView === 'dashboard') {
     return React.createElement('div', { className: 'space-y-4' },
       // "Solicitar acceso" section (Fix #5)
-      React.createElement('div', { className: 'bg-white border rounded-lg p-4' },
-        React.createElement('h4', { className: 'text-sm font-medium text-gray-700 mb-2' }, 'Solicitar acceso a nueva explotación'),
-        React.createElement('p', { className: 'text-xs text-gray-500 mb-3' },
+      React.createElement('div', { className: 'bg-nkz-surface border rounded-lg p-4' },
+        React.createElement('h4', { className: 'text-sm font-medium text-nkz-text-secondary mb-2' }, 'Solicitar acceso a nueva explotación'),
+        React.createElement('p', { className: 'text-xs text-nkz-text-muted mb-3' },
           'Introduzca el email del agricultor para solicitar acceso a su cuaderno de campo. El agricultor deberá aprobar la solicitud desde su pestaña Gestoría.'
         ),
-        solicitudResult && React.createElement('div', { className: 'mb-3 bg-green-50 border border-green-200 rounded p-2 text-xs text-green-700' }, solicitudResult),
+        solicitudResult && React.createElement('div', { className: 'mb-3 bg-nkz-success-soft border border-nkz-success/30 rounded p-2 text-xs text-nkz-success-strong' }, solicitudResult),
         React.createElement('div', { className: 'flex gap-2' },
           React.createElement('input', {
             type: 'email',
@@ -612,7 +612,7 @@ export const CUEMainPanel: React.FC = () => {
             onChange: function (e) { setSolicitarEmail(e.target.value); setSolicitudResult(null); },
             onKeyDown: function (e) { if (e.key === 'Enter') { e.preventDefault(); } },
             placeholder: 'email@example.com',
-            className: 'border border-gray-300 rounded px-3 py-2 flex-1 text-sm'
+            className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 flex-1 text-sm'
           }),
           React.createElement('button', {
             onClick: function () {
@@ -656,7 +656,7 @@ export const CUEMainPanel: React.FC = () => {
     return React.createElement('div', { className: 'space-y-4' },
       React.createElement('button', {
         onClick: function () { setGestorView('dashboard'); },
-        className: 'text-sm text-blue-600 hover:underline'
+        className: 'text-sm text-nkz-info-strong hover:underline'
       }, '← Volver al dashboard'),
       React.createElement(GestorFarmSelector, {
         onSelectFarm: function (tenantId: string, farmerName: string) {
@@ -671,18 +671,18 @@ export const CUEMainPanel: React.FC = () => {
   return React.createElement(SlotShell as React.ComponentType<any>, { moduleId: 'cue', accent: cueAccent },
     React.createElement('div', { className: 'space-y-4' },
     // Module header
-    React.createElement('div', { className: 'bg-white rounded-lg shadow p-4' },
-      React.createElement('h2', { className: 'text-lg font-bold text-gray-900' }, 'CUE — Cuaderno de Campo'),
-      React.createElement('p', { className: 'text-sm text-gray-500 mt-1' }, 'SIEX (RD 1054/2022)')
+    React.createElement('div', { className: 'bg-nkz-surface rounded-lg shadow p-4' },
+      React.createElement('h2', { className: 'text-lg font-bold text-nkz-text-primary' }, 'CUE — Cuaderno de Campo'),
+      React.createElement('p', { className: 'text-sm text-nkz-text-muted mt-1' }, 'SIEX (RD 1054/2022)')
     ),
 
     // Gestor banner when managing a specific farm (Fix #4: show farmer_name)
-    isGestor && gestorTargetTenant && React.createElement('div', { className: 'flex items-center justify-between bg-blue-50 border border-blue-200 rounded-lg p-3 mb-3' },
+    isGestor && gestorTargetTenant && React.createElement('div', { className: 'flex items-center justify-between bg-nkz-info-soft border border-nkz-info/30 rounded-lg p-3 mb-3' },
       React.createElement('div', null,
-        React.createElement('span', { className: 'text-sm font-medium text-blue-800' },
+        React.createElement('span', { className: 'text-sm font-medium text-nkz-info-strong' },
           'Gestionando: ' + (gestorTargetFarmName || gestorTargetTenant)
         ),
-        React.createElement('span', { className: 'text-xs text-blue-500 ml-2' },
+        React.createElement('span', { className: 'text-xs text-nkz-info-strong ml-2' },
           '(' + gestorTargetTenant + ')'
         )
       ),
@@ -693,12 +693,12 @@ export const CUEMainPanel: React.FC = () => {
           setGestorTargetTenant(null);
           setGestorView('dashboard');
         },
-        className: 'text-xs text-blue-600 hover:underline font-medium'
+        className: 'text-xs text-nkz-info-strong hover:underline font-medium'
       }, '← Volver al dashboard')
     ),
 
     // Tab navigation
-    React.createElement('div', { className: 'border-b border-gray-200' },
+    React.createElement('div', { className: 'border-b border-nkz-border' },
       React.createElement('nav', { className: 'flex gap-0 -mb-px overflow-x-auto' },
         TABS.map(tab =>
           React.createElement('button', {
@@ -706,8 +706,8 @@ export const CUEMainPanel: React.FC = () => {
             onClick: () => handleTabChange(tab.id),
             className: 'px-4 py-2 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ' +
               (activeTab === tab.id
-                ? 'border-green-600 text-green-600'
-                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'),
+                ? 'border-nkz-success text-nkz-success-strong'
+                : 'border-transparent text-nkz-text-muted hover:text-nkz-text-primary hover:border-nkz-border-strong'),
           }, tab.label)
         )
       )
@@ -721,18 +721,18 @@ export const CUEMainPanel: React.FC = () => {
     // =========================================================================
     // Submit section (Enviar a IUWS)
     // =========================================================================
-    React.createElement('div', { className: 'bg-white rounded-lg shadow p-4' },
-      React.createElement('h3', { className: 'text-md font-bold text-gray-900 mb-3' }, 'Enviar a administración'),
+    React.createElement('div', { className: 'bg-nkz-surface rounded-lg shadow p-4' },
+      React.createElement('h3', { className: 'text-md font-bold text-nkz-text-primary mb-3' }, 'Enviar a administración'),
 
       // Vía B — Certificado personal flow
-      React.createElement('p', { className: 'text-xs text-gray-500 mb-3' },
+      React.createElement('p', { className: 'text-xs text-nkz-text-muted mb-3' },
         'Vía B — Certificado personal: si la entidad habilitada no tiene sello de empresa, ',
         'suba su certificado digital (.p12/.pfx) para firma mTLS ante IUWS.'
       ),
 
       // Farm selector dropdown (replaces manual UUID entry)
       React.createElement('div', { className: 'mb-3' },
-        React.createElement('label', { className: 'block text-sm font-medium text-gray-700 mb-1' },
+        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' },
           t('submit.selectFarm')
         ),
         React.createElement('select', {
@@ -740,7 +740,7 @@ export const CUEMainPanel: React.FC = () => {
           onChange: function (e: React.ChangeEvent<HTMLSelectElement>) {
             setSubmitFarmId(e.target.value);
           },
-          className: 'border border-gray-300 rounded px-3 py-2 w-full text-sm bg-white',
+          className: 'border border-nkz-border-strong rounded px-3 py-2 w-full text-sm bg-nkz-surface',
         },
           React.createElement('option', { value: '' }, t('submit.selectFarmPlaceholder')),
           ...farmsForSubmit.map(function (f: any) {
@@ -772,20 +772,20 @@ export const CUEMainPanel: React.FC = () => {
       ),
 
       // Error alert
-      submitError && React.createElement('div', { className: 'mt-3 bg-red-50 border border-red-200 rounded p-3 flex items-center gap-2' },
-        React.createElement(AlertCircle, { className: 'h-4 w-4 text-red-500 flex-shrink-0' }),
-        React.createElement('span', { className: 'text-red-700 text-sm' }, submitError)
+      submitError && React.createElement('div', { className: 'mt-3 bg-nkz-danger-soft border border-nkz-danger/30 rounded p-3 flex items-center gap-2' },
+        React.createElement(AlertCircle, { className: 'h-4 w-4 text-nkz-danger-strong flex-shrink-0' }),
+        React.createElement('span', { className: 'text-nkz-danger-strong text-sm' }, submitError)
       ),
 
       // Success alert
-      submitResult && React.createElement('div', { className: 'mt-3 bg-green-50 border border-green-200 rounded p-3' },
+      submitResult && React.createElement('div', { className: 'mt-3 bg-nkz-success-soft border border-nkz-success/30 rounded p-3' },
         React.createElement('div', { className: 'flex items-center gap-2' },
-          React.createElement('span', { className: 'text-green-600 text-sm font-medium' }, '✓ Enviado correctamente'),
-          React.createElement('span', { className: 'text-green-500 text-xs' },
+          React.createElement('span', { className: 'text-nkz-success-strong text-sm font-medium' }, '✓ Enviado correctamente'),
+          React.createElement('span', { className: 'text-nkz-success-strong text-xs' },
             'Ticket: ' + (submitResult.idTicket || 'pendiente')
           )
         ),
-        submitResult.comunidad && React.createElement('div', { className: 'text-xs text-green-500 mt-1' },
+        submitResult.comunidad && React.createElement('div', { className: 'text-xs text-nkz-success-strong mt-1' },
           'Comunidad: ' + submitResult.comunidad
         )
       )

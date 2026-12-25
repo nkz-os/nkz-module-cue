@@ -12,11 +12,11 @@ import {
   directGaps, directMissingKey, efficacyKey, entityIdOf, equipmentOf, offers,
 } from '../lib/registro';
 
-const BUTTON = 'px-2.5 py-1.5 text-xs border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50';
-const INPUT = 'border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-white';
+const BUTTON = 'px-2.5 py-1.5 text-xs bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded hover:bg-nkz-surface-sunken flex items-center gap-1 disabled:opacity-50';
+const INPUT = 'border border-nkz-border-strong rounded px-2.5 py-1.5 text-sm bg-nkz-surface';
 
 interface Place { id: string; tipo?: string; nombre: string | null; categoria?: string[] }
-const PRIMARY = 'px-3 py-1.5 text-sm font-medium bg-nkz-accent-base text-white rounded hover:bg-nkz-accent-strong flex items-center gap-1.5 disabled:opacity-50';
+const PRIMARY = 'px-3 py-1.5 text-sm font-medium bg-nkz-accent-base text-nkz-text-on-accent rounded hover:bg-nkz-accent-strong flex items-center gap-1.5 disabled:opacity-50';
 
 /** `campos`: the fields the backend takes; absent from older backends. */
 export interface DirectOptions { instalaciones: Place[]; explotaciones: Place[]; cultivos: MapaCrop[]; campos?: string[] }
@@ -33,9 +33,9 @@ const helpId = (id: string) => `${id}-help`;
 /** `help`: a line under the field; the control points at it with `aria-describedby={helpId(id)}`. */
 const Field: React.FC<{ id: string; label: string; help?: string; children: React.ReactNode }> = ({ id, label, help, children }) => (
   <div className="flex flex-col gap-1">
-    <label className="text-xs font-medium text-gray-700" htmlFor={id}>{label}</label>
+    <label className="text-xs font-medium text-nkz-text-secondary" htmlFor={id}>{label}</label>
     {children}
-    {help && <span id={helpId(id)} className="text-xs text-gray-600">{help}</span>}
+    {help && <span id={helpId(id)} className="text-xs text-nkz-text-secondary">{help}</span>}
   </div>
 );
 
@@ -51,7 +51,7 @@ export const CropPicker: React.FC<{
     const chosen = crops.find((c) => c.codigo === form.cultivo_mapa && (c.eppo || '') === form.cultivo_eppo);
     return (
       <div className="flex items-center gap-2">
-        <span className="text-sm font-medium text-gray-900">{chosen ? cropLabel(chosen) : form.cultivo_mapa}</span>
+        <span className="text-sm font-medium text-nkz-text-primary">{chosen ? cropLabel(chosen) : form.cultivo_mapa}</span>
         <button type="button" className={BUTTON} onClick={() => set({ cultivo_mapa: '', cultivo_eppo: '' })}>
           {t('registro.direct.cropChange')}
         </button>
@@ -75,7 +75,7 @@ export const CropPicker: React.FC<{
         </select>
       )}
       {query.trim().length >= 2 && matches.length === 0 && (
-        <span className="text-xs text-gray-600">{t('registro.direct.cropNone')}</span>
+        <span className="text-xs text-nkz-text-secondary">{t('registro.direct.cropNone')}</span>
       )}
       <input aria-label={t('registro.direct.field.cultivo_nombre')} type="text" maxLength={200} value={form.cultivo_nombre}
         onChange={(e) => set({ cultivo_nombre: e.target.value })} className={INPUT} placeholder={t('registro.direct.cropFreeText')} />
@@ -162,7 +162,7 @@ export const DetailFields: React.FC<{
               <option key={a.id} value={a.id}>{a.activo ? a.nombre : `${a.nombre} (${t('registro.direct.inactive')})`}</option>
             ))}
           </select>
-          {applicators.state === 'error' && <span className="text-xs text-amber-800">{t('registro.direct.applicatorsUnreadable')}</span>}
+          {applicators.state === 'error' && <span className="text-xs text-nkz-warning-strong">{t('registro.direct.applicatorsUnreadable')}</span>}
           {applicators.state === 'ready' && applicators.items.length === 0 && (
             <span className="text-xs text-nkz-danger-strong">{t('registro.direct.noApplicators')}</span>
           )}
@@ -190,9 +190,9 @@ export const DetailFields: React.FC<{
               placeholder={t('registro.direct.equipmentDescription')} onChange={(e) => set({ equipo_descripcion: e.target.value })} className={INPUT} />
           )}
           {!(values.equipo === EQUIPMENT_OTHER ? values.equipo_descripcion.trim() : values.equipo) && (
-            <span className="text-xs text-amber-800">{t('registro.direct.equipmentMissing')}</span>
+            <span className="text-xs text-nkz-warning-strong">{t('registro.direct.equipmentMissing')}</span>
           )}
-          {equipment.state === 'error' && <span className="text-xs text-amber-800">{t('registro.direct.equipmentUnreadable')}</span>}
+          {equipment.state === 'error' && <span className="text-xs text-nkz-warning-strong">{t('registro.direct.equipmentUnreadable')}</span>}
         </Field>
       )}
       {show.eficacia && (
@@ -298,7 +298,7 @@ export const DirectRecordForm: React.FC<{
 
   const id = (name: string) => `direct-${name}`;
   return (
-    <div className="bg-white border border-nkz-border rounded-lg p-3 space-y-3">
+    <div className="bg-nkz-surface border border-nkz-border rounded-lg p-3 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         {(['semilla', 'espacio'] as DirectKind[]).map((kind) => (
           <button key={kind} type="button" onClick={() => switchKind(kind)} disabled={saving}
@@ -307,7 +307,7 @@ export const DirectRecordForm: React.FC<{
           </button>
         ))}
       </div>
-      <div className="text-xs text-gray-600">{t(`registro.direct.hint.${form.kind}`)}</div>
+      <div className="text-xs text-nkz-text-secondary">{t(`registro.direct.hint.${form.kind}`)}</div>
 
       <div className="grid grid-cols-2 gap-3">
         <Field id={id('dia')} label={t('registro.direct.field.dia')}>
@@ -329,7 +329,7 @@ export const DirectRecordForm: React.FC<{
               ))}
             </select>
             {options.instalaciones.length === 0 && (
-              <span className="text-xs text-gray-600">{t('registro.direct.noFacilities')}</span>
+              <span className="text-xs text-nkz-text-secondary">{t('registro.direct.noFacilities')}</span>
             )}
           </Field>
         )}
@@ -397,7 +397,7 @@ export const DirectRecordForm: React.FC<{
       </div>
 
       {missing.length > 0 && (
-        <div className="text-xs text-red-800">
+        <div className="text-xs text-nkz-danger-strong">
           {t('registro.direct.missing')}: {missing.map((m) => t(`registro.direct.field.${m}`)).join(', ')}
         </div>
       )}
@@ -427,19 +427,19 @@ export const DirectRecordCard: React.FC<{ row: RegistroRow; footer?: React.React
   const crop = row.cultivo_nombre ? `${row.cultivo_nombre}${row.cultivo_eppo ? ` (${row.cultivo_eppo})` : ''}` : (row.situacion_tierra || '—');
   const dimension = row.volumen_m3 != null ? `${row.volumen_m3} m³` : row.superficie_m2 != null ? `${row.superficie_m2} m²` : '—';
   return (
-    <div className={`border rounded-lg p-3 ${withdrawn ? 'bg-nkz-surface-sunken border-nkz-border' : 'bg-white border-nkz-border'}`}>
+    <div className={`border rounded-lg p-3 ${withdrawn ? 'bg-nkz-surface-sunken border-nkz-border' : 'bg-nkz-surface border-nkz-border'}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <div className="font-semibold text-gray-900 text-sm">{row.producto || t('registro.noProduct')}</div>
-          <div className="text-xs text-gray-500">
+          <div className="font-semibold text-nkz-text-primary text-sm">{row.producto || t('registro.noProduct')}</div>
+          <div className="text-xs text-nkz-text-muted">
             {[t(seed ? 'registro.direct.kind.semilla' : 'registro.direct.kind.espacio'), row.numero_registro, row.fecha].filter(Boolean).join(' · ')}
           </div>
         </div>
         {withdrawn && (
-          <span className="text-xs font-medium px-2 py-0.5 rounded bg-gray-200 text-gray-700">{t('registro.withdrawn')}</span>
+          <span className="text-xs font-medium px-2 py-0.5 rounded bg-nkz-surface-sunken text-nkz-text-secondary">{t('registro.withdrawn')}</span>
         )}
       </div>
-      <div className="text-xs text-gray-700 mt-2 grid grid-cols-2 gap-1">
+      <div className="text-xs text-nkz-text-secondary mt-2 grid grid-cols-2 gap-1">
         {seed ? (
           <>
             <div>{t('registro.direct.field.explotacion')}: {row.explotacion_nombre || '—'}</div>
@@ -464,13 +464,13 @@ export const DirectRecordCard: React.FC<{ row: RegistroRow; footer?: React.React
         {row.eficacia && <div>{t('registro.direct.field.eficacia')}: {efficacyKey(row.eficacia) ? t(efficacyKey(row.eficacia)) : row.eficacia}</div>}
       </div>
       {missing.length > 0 && !withdrawn && (
-        <div className="mt-1 text-xs text-red-800">
+        <div className="mt-1 text-xs text-nkz-danger-strong">
           {t('registro.missingLabel')}: {missing.map((m) => t(directMissingKey(m))).join(', ')}
         </div>
       )}
-      <div className="mt-1 text-xs text-gray-600">{t('registro.direct.notSent')}</div>
+      <div className="mt-1 text-xs text-nkz-text-secondary">{t('registro.direct.notSent')}</div>
       {withdrawn && row.baja_motivo && (
-        <div className="mt-1 text-xs text-gray-700">
+        <div className="mt-1 text-xs text-nkz-text-secondary">
           {t('registro.move.withdrawnBecause')}: {row.baja_motivo}{row.baja_fecha ? ` (${row.baja_fecha.slice(0, 10)})` : ''}
         </div>
       )}
@@ -501,10 +501,10 @@ export const DirectRecordsBlock: React.FC<{
   if (!canManage && direct.length === 0) return null;
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-nkz-border rounded-lg p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-nkz-surface border border-nkz-border rounded-lg p-3">
         <div>
-          <div className="text-sm font-semibold text-gray-900">{t('registro.direct.title')}</div>
-          <div className="text-xs text-gray-600">{t('registro.direct.lead')}</div>
+          <div className="text-sm font-semibold text-nkz-text-primary">{t('registro.direct.title')}</div>
+          <div className="text-xs text-nkz-text-secondary">{t('registro.direct.lead')}</div>
         </div>
         {canManage && !open && (
           <button type="button" onClick={() => setForm(emptyDirectForm('semilla', newKey()))} className={PRIMARY}>

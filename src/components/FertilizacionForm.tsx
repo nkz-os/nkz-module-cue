@@ -120,28 +120,28 @@ export const FertilizacionForm: React.FC<FertilizacionFormProps> = ({ onSaved, f
     React.createElement('div', { className: 'flex items-center gap-2' },
       React.createElement('button', {
         onClick: onSaved,
-        className: 'text-gray-500 hover:text-gray-700 p-1',
+        className: 'text-nkz-text-muted hover:text-nkz-text-primary p-1',
       },
         React.createElement(ArrowLeft, { className: 'h-5 w-5' })
       ),
-      React.createElement('h3', { className: 'text-lg font-semibold text-gray-900' },
+      React.createElement('h3', { className: 'text-lg font-semibold text-nkz-text-primary' },
         isEdit ? 'Editar Fertilización' : 'Nueva Fertilización'
       )
     ),
 
     // Error
     error
-      ? React.createElement('div', { className: 'bg-red-50 border border-red-200 rounded p-3 flex items-center gap-2' },
-          React.createElement(AlertCircle, { className: 'h-5 w-5 text-red-500 flex-shrink-0' }),
-          React.createElement('span', { className: 'text-red-700 text-sm' }, error)
+      ? React.createElement('div', { className: 'bg-nkz-danger-soft border border-nkz-danger/30 rounded p-3 flex items-center gap-2' },
+          React.createElement(AlertCircle, { className: 'h-5 w-5 text-nkz-danger-strong flex-shrink-0' }),
+          React.createElement('span', { className: 'text-nkz-danger-strong text-sm' }, error)
         )
       : null,
 
     // Success
     success
-      ? React.createElement('div', { className: 'bg-green-50 border border-green-200 rounded p-3 flex items-center gap-2' },
-          React.createElement(CheckCircle, { className: 'h-5 w-5 text-green-500 flex-shrink-0' }),
-          React.createElement('span', { className: 'text-green-700 text-sm' }, 'Fertilización guardada correctamente')
+      ? React.createElement('div', { className: 'bg-nkz-success-soft border border-nkz-success/30 rounded p-3 flex items-center gap-2' },
+          React.createElement(CheckCircle, { className: 'h-5 w-5 text-nkz-success-strong flex-shrink-0' }),
+          React.createElement('span', { className: 'text-nkz-success-strong text-sm' }, 'Fertilización guardada correctamente')
         )
       : null,
 
@@ -149,13 +149,13 @@ export const FertilizacionForm: React.FC<FertilizacionFormProps> = ({ onSaved, f
     React.createElement('form', { onSubmit: handleSubmit, className: 'space-y-3' },
       // parcela_id — dropdown from explotaciones
       React.createElement('div', null,
-        React.createElement('label', { className: 'block text-sm font-medium text-gray-700 mb-1' },
-          'Parcela ID ', React.createElement('span', { className: 'text-red-500' }, '*')
+        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' },
+          'Parcela ID ', React.createElement('span', { className: 'text-nkz-danger-strong' }, '*')
         ),
         React.createElement('select', {
           value: formData.parcela_id,
           onChange: (e: React.ChangeEvent<HTMLSelectElement>) => updateField('parcela_id', e.target.value),
-          className: 'border border-gray-300 rounded px-3 py-2 w-full text-sm',
+          className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full text-sm',
           disabled: loadingParcelas,
         },
           React.createElement('option', { value: '' }, loadingParcelas ? 'Cargando parcelas...' : '-- Seleccionar parcela --'),
@@ -170,9 +170,9 @@ export const FertilizacionForm: React.FC<FertilizacionFormProps> = ({ onSaved, f
 
       // tipo
       React.createElement('div', null,
-        React.createElement('label', { className: 'block text-sm font-medium text-gray-700 mb-1' }, 'Tipo de fertilizante'),
+        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, 'Tipo de fertilizante'),
         React.createElement('select', {
-          className: 'border border-gray-300 rounded px-3 py-2 w-full',
+          className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full',
           value: formData.tipo,
           onChange: (e: React.ChangeEvent<HTMLSelectElement>) => updateField('tipo', e.target.value),
         },
@@ -182,11 +182,11 @@ export const FertilizacionForm: React.FC<FertilizacionFormProps> = ({ onSaved, f
 
       // dosis_kg_ha
       React.createElement('div', null,
-        React.createElement('label', { className: 'block text-sm font-medium text-gray-700 mb-1' }, 'Dosis (kg/ha)'),
+        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, 'Dosis (kg/ha)'),
         React.createElement('input', {
           type: 'number',
           step: '0.01',
-          className: 'border border-gray-300 rounded px-3 py-2 w-full',
+          className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full',
           value: formData.dosis_kg_ha,
           onChange: (e: React.ChangeEvent<HTMLInputElement>) => updateField('dosis_kg_ha', e.target.value),
           placeholder: '0.00',
@@ -196,26 +196,26 @@ export const FertilizacionForm: React.FC<FertilizacionFormProps> = ({ onSaved, f
       // contenido_n_pct + contenido_p_pct (row)
       React.createElement('div', { className: 'grid grid-cols-2 gap-3' },
         React.createElement('div', null,
-          React.createElement('label', { className: 'block text-sm font-medium text-gray-700 mb-1' }, 'Contenido N (%)'),
+          React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, 'Contenido N (%)'),
           React.createElement('input', {
             type: 'number',
             step: '0.1',
             min: '0',
             max: '100',
-            className: 'border border-gray-300 rounded px-3 py-2 w-full',
+            className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full',
             value: formData.contenido_n_pct,
             onChange: (e: React.ChangeEvent<HTMLInputElement>) => updateField('contenido_n_pct', e.target.value),
             placeholder: '0.0',
           })
         ),
         React.createElement('div', null,
-          React.createElement('label', { className: 'block text-sm font-medium text-gray-700 mb-1' }, 'Contenido P (%)'),
+          React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, 'Contenido P (%)'),
           React.createElement('input', {
             type: 'number',
             step: '0.1',
             min: '0',
             max: '100',
-            className: 'border border-gray-300 rounded px-3 py-2 w-full',
+            className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full',
             value: formData.contenido_p_pct,
             onChange: (e: React.ChangeEvent<HTMLInputElement>) => updateField('contenido_p_pct', e.target.value),
             placeholder: '0.0',
@@ -225,10 +225,10 @@ export const FertilizacionForm: React.FC<FertilizacionFormProps> = ({ onSaved, f
 
       // fecha
       React.createElement('div', null,
-        React.createElement('label', { className: 'block text-sm font-medium text-gray-700 mb-1' }, 'Fecha de aplicación'),
+        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, 'Fecha de aplicación'),
         React.createElement('input', {
           type: 'date',
-          className: 'border border-gray-300 rounded px-3 py-2 w-full',
+          className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full',
           value: formData.fecha,
           onChange: (e: React.ChangeEvent<HTMLInputElement>) => updateField('fecha', e.target.value),
         })
@@ -239,7 +239,7 @@ export const FertilizacionForm: React.FC<FertilizacionFormProps> = ({ onSaved, f
         React.createElement('button', {
           type: 'button',
           onClick: onSaved,
-          className: 'border border-gray-300 text-gray-700 px-4 py-2 rounded hover:bg-gray-50',
+          className: 'border border-nkz-border-strong text-nkz-text-secondary px-4 py-2 rounded hover:bg-nkz-surface-sunken',
           disabled: saving,
         }, 'Cancelar'),
         React.createElement('button', {

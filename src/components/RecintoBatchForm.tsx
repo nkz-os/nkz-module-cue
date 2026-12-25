@@ -45,25 +45,25 @@ export const RecintoBatchForm: React.FC<RecintoBatchFormProps> = ({ declaracionI
   // Result state
   if (result && !loading) {
     return React.createElement('div', { className: 'space-y-2' },
-      React.createElement('div', { className: 'bg-green-50 text-green-700 p-3 rounded text-sm' },
+      React.createElement('div', { className: 'bg-nkz-success-soft text-nkz-success-strong p-3 rounded text-sm' },
         'Lote completado: ' + result.created + ' creados, ' + result.errors + ' errores de ' + result.total
       ),
       result.error_details && result.error_details.length > 0 &&
-        React.createElement('div', { className: 'bg-red-50 text-red-600 p-2 rounded text-xs' },
+        React.createElement('div', { className: 'bg-nkz-danger-soft text-nkz-danger-strong p-2 rounded text-xs' },
           result.error_details.map((e: any, i: number) =>
             React.createElement('div', { key: i }, 'Fila ' + (e.index + 1) + ': ' + e.error)
           )
         ),
       React.createElement('button', {
         onClick: () => { setResult(null); setRows([{ referencia_sigpac: '', superficie_admisible_ha: '', geometria: '' }]); },
-        className: 'text-sm text-blue-600 hover:underline',
+        className: 'text-sm text-nkz-info-strong hover:underline',
       }, 'Nuevo lote')
     );
   }
 
   // Form state
   return React.createElement('div', { className: 'space-y-3' },
-    error && React.createElement('div', { className: 'bg-red-50 text-red-600 p-2 rounded text-sm' }, error),
+    error && React.createElement('div', { className: 'bg-nkz-danger-soft text-nkz-danger-strong p-2 rounded text-sm' }, error),
 
     // Header
     React.createElement('div', { className: 'flex items-center justify-between' },
@@ -125,7 +125,7 @@ export const RecintoBatchForm: React.FC<RecintoBatchFormProps> = ({ declaracionI
               React.createElement('td', { className: 'p-1' },
                 rows.length > 1 && React.createElement('button', {
                   onClick: () => removeRow(i),
-                  className: 'text-red-500 hover:text-red-700 text-xs',
+                  className: 'text-nkz-danger-strong text-xs',
                 }, '✕')
               )
             )
