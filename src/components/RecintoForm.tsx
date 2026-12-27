@@ -189,7 +189,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
         React.createElement('button', {
           type: 'submit',
           disabled: loading || !!success,
-          className: 'bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 text-sm flex items-center gap-2 disabled:opacity-50',
+          className: 'bg-nkz-accent-base text-nkz-text-on-accent px-4 py-2 rounded hover:bg-nkz-accent-strong text-sm flex items-center gap-2 disabled:opacity-50',
         },
           loading
             ? React.createElement(Loader2, { className: 'h-4 w-4 animate-spin' })

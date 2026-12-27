@@ -115,7 +115,7 @@ export const ExplotacionForm: React.FC<ExplotacionFormProps> = ({ onSaved, explo
       row(holderInput('representante_nif'), holderInput('representante_nombre')),
       React.createElement('button', {
         type: 'submit', disabled: saving || success,
-        className: 'bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 disabled:opacity-50 flex items-center gap-2',
+        className: 'bg-nkz-accent-base text-nkz-text-on-accent px-4 py-2 rounded hover:bg-nkz-accent-strong disabled:opacity-50 flex items-center gap-2',
       },
         saving ? React.createElement(Loader2, { className: 'h-4 w-4 animate-spin' }) : null,
         t(isEdit ? 'farm.saveChanges' : 'farm.create'))));

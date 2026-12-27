@@ -175,7 +175,7 @@ export const CatalogoPanel: React.FC = () => {
         ),
         React.createElement('button', {
           onClick: searchRopo,
-          className: 'bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 text-sm',
+          className: 'bg-nkz-accent-base text-nkz-text-on-accent px-4 py-2 rounded hover:bg-nkz-accent-strong text-sm',
         }, 'Buscar')
       ),
       renderRopoTable()
@@ -198,7 +198,7 @@ export const CatalogoPanel: React.FC = () => {
         ),
         React.createElement('button', {
           onClick: searchFert,
-          className: 'bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 text-sm',
+          className: 'bg-nkz-accent-base text-nkz-text-on-accent px-4 py-2 rounded hover:bg-nkz-accent-strong text-sm',
         }, 'Buscar')
       ),
       renderFertTable()

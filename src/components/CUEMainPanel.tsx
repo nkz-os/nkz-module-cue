@@ -289,7 +289,7 @@ export const CUEMainPanel: React.FC = () => {
           React.createElement('button', {
             onClick: fetchRecintos,
             disabled: !declarationId.trim() || recintoListLoading,
-            className: 'px-3 py-2 bg-green-600 text-white rounded hover:bg-green-700 text-sm flex items-center gap-1 disabled:opacity-50',
+            className: 'px-3 py-2 bg-nkz-accent-base text-nkz-text-on-accent rounded hover:bg-nkz-accent-strong text-sm flex items-center gap-1 disabled:opacity-50',
           },
             React.createElement(Search, { className: 'h-4 w-4' }),
             'Buscar'
@@ -336,7 +336,7 @@ export const CUEMainPanel: React.FC = () => {
                     React.createElement('div', { className: 'flex items-center gap-2' },
                     React.createElement('button', {
                       onClick: handleRecintoNew,
-                      className: 'bg-green-600 text-white px-3 py-1.5 rounded text-sm hover:bg-green-700 flex items-center gap-1',
+                      className: 'bg-nkz-accent-base text-nkz-text-on-accent px-3 py-1.5 rounded text-sm hover:bg-nkz-accent-strong flex items-center gap-1',
                     },
                       React.createElement(Plus, { className: 'h-3.5 w-3.5' }),
                       'Nuevo'
@@ -464,7 +464,7 @@ export const CUEMainPanel: React.FC = () => {
                       })
                       .catch(function (err: any) { alert(err.error || 'Error al aprobar'); });
                   },
-                  className: 'px-3 py-1 text-xs bg-green-600 text-white rounded hover:bg-green-700 font-medium'
+                  className: 'px-3 py-1 text-xs bg-nkz-accent-base text-nkz-text-on-accent rounded hover:bg-nkz-accent-strong font-medium'
                 }, 'Aprobar'),
                 isPending && React.createElement('button', {
                   onClick: function () {
@@ -765,7 +765,7 @@ export const CUEMainPanel: React.FC = () => {
         React.createElement('button', {
           onClick: handleSubmit,
           disabled: !submitFarmId.trim() || submitLoading,
-          className: 'w-full px-4 py-2.5 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm font-medium disabled:opacity-50',
+          className: 'w-full px-4 py-2.5 bg-nkz-accent-base text-nkz-text-on-accent rounded-lg hover:bg-nkz-accent-strong text-sm font-medium disabled:opacity-50',
         },
           submitLoading ? 'Enviando...' : 'Enviar a IUWS'
         )
