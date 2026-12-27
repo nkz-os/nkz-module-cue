@@ -70,7 +70,7 @@ export const FertilizacionList: React.FC<FertilizacionListProps> = ({ onSelect, 
         )
       ),
       React.createElement('button', {
-        className: 'bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 flex items-center gap-1 h-[38px]',
+        className: 'bg-nkz-accent-base text-nkz-text-on-accent px-4 py-2 rounded hover:bg-nkz-accent-strong flex items-center gap-1 h-[38px]',
         onClick: onNew,
       },
         React.createElement(Plus, { className: 'h-4 w-4' }),

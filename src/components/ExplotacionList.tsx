@@ -73,7 +73,7 @@ export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNe
       // One farm per tenant (PND-773): a new one only while there is none (the API refuses a second anyway).
       !loading && !items.some((i: any) => i.isActive !== false)
         ? React.createElement('button', {
-            className: 'bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 flex items-center gap-1 h-[38px]',
+            className: 'bg-nkz-accent-base text-nkz-text-on-accent px-4 py-2 rounded hover:bg-nkz-accent-strong flex items-center gap-1 h-[38px]',
             onClick: onNew,
           },
             React.createElement(Plus, { className: 'h-4 w-4' }),

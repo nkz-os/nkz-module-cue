@@ -76,7 +76,7 @@ export const RecintoBatchForm: React.FC<RecintoBatchFormProps> = ({ declaracionI
         React.createElement('button', {
           onClick: handleSubmit,
           disabled: loading || rows.length === 0,
-          className: 'px-3 py-1 text-xs rounded text-white ' + (loading ? 'bg-gray-400' : 'bg-green-600 hover:bg-green-700'),
+          className: 'px-3 py-1 text-xs rounded ' + (loading ? 'bg-gray-400 text-white' : 'bg-nkz-accent-base text-nkz-text-on-accent hover:bg-nkz-accent-strong'),
         }, loading ? 'Creando...' : 'Crear lote')
       )
     ),
