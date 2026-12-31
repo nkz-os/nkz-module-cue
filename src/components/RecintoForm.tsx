@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from '@nekazari/sdk';
 import { recintosApi } from '../services/cueApi';
 import { Loader2, AlertCircle, CheckCircle, ArrowLeft, MapPin } from 'lucide-react';
 
@@ -9,6 +10,7 @@ interface RecintoFormProps {
 }
 
 export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved, recinto }) => {
+  const { t } = useTranslation('cue');
   const [referenciaSigpac, setReferenciaSigpac] = useState(
     recinto?.sigpacReference || recinto?.referencia_sigpac || ''
   );
@@ -37,10 +39,10 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
         setGeoText('');
         setError(null);
       } else {
-        setError('Solo se admiten polígonos GeoJSON (type: Polygon)');
+        setError(t('enclosures.onlyPolygons'));
       }
     } catch (_e) {
-      setError('JSON inválido. Pegue un polígono GeoJSON válido.');
+      setError(t('enclosures.invalidJson'));
     }
   };
 
@@ -63,7 +65,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
 
     promise
       .then(function () {
-        setSuccess(isEdit ? 'Recinto actualizado' : 'Recinto creado');
+        setSuccess(isEdit ? t('enclosures.updated') : t('enclosures.created'));
         setLoading(false);
         if (!isEdit) {
           setReferenciaSigpac('');
@@ -73,7 +75,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
         setTimeout(function () { onSaved(); }, 1500);
       })
       .catch(function (err: any) {
-        setError(err?.error || err?.message || 'Error al guardar recinto');
+        setError(err?.error || err?.message || t('enclosures.saveError'));
         setLoading(false);
       });
   };
@@ -88,7 +90,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
         React.createElement(ArrowLeft, { className: 'h-5 w-5' })
       ),
       React.createElement('h3', { className: 'text-lg font-semibold text-nkz-text-primary' },
-        isEdit ? 'Editar Recinto' : 'Nuevo Recinto'
+        isEdit ? t('enclosures.titleEdit') : t('enclosures.titleNew')
       )
     ),
 
@@ -113,7 +115,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
       // Referencia SIGPAC
       React.createElement('div', null,
         React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' },
-          'Referencia SIGPAC'
+          t('enclosures.sigpacReference')
         ),
         React.createElement('input', {
           type: 'text',
@@ -129,7 +131,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
       // Superficie admisible
       React.createElement('div', null,
         React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' },
-          'Superficie Admisible (ha)'
+          t('enclosures.eligibleArea')
         ),
         React.createElement('input', {
           type: 'number',
@@ -146,7 +148,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
       // GeoJSON paste area
       React.createElement('div', null,
         React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' },
-          'Geometría (GeoJSON Polygon)'
+          t('enclosures.geometry')
         ),
         React.createElement('div', { className: 'relative' },
           React.createElement('textarea', {
@@ -154,7 +156,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
             onChange: function (e: React.ChangeEvent<HTMLTextAreaElement>) {
               setGeoText(e.target.value);
             },
-            placeholder: 'Pegue aquí un polígono GeoJSON...',
+            placeholder: t('enclosures.geometryPlaceholder'),
             rows: 4,
             className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full text-sm font-mono resize-vertical',
           }),
@@ -167,12 +169,12 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
             className: 'px-3 py-1 bg-blue-600 text-white rounded text-sm hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1',
           },
             React.createElement(MapPin, { className: 'h-3.5 w-3.5' }),
-            'Usar geometría'
+            t('enclosures.useGeometry')
           ),
           geometria
             ? React.createElement('span', { className: 'text-nkz-success-strong text-xs flex items-center gap-1' },
                 React.createElement(CheckCircle, { className: 'h-3 w-3' }),
-                'Geometría cargada'
+                t('enclosures.geometryLoaded')
               )
             : null
         )
@@ -185,7 +187,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
           onClick: onSaved,
           className: 'border border-nkz-border-strong text-nkz-text-secondary px-4 py-2 rounded hover:bg-nkz-surface-sunken text-sm',
           disabled: loading,
-        }, 'Cancelar'),
+        }, t('common.cancel')),
         React.createElement('button', {
           type: 'submit',
           disabled: loading || !!success,
@@ -195,8 +197,8 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
             ? React.createElement(Loader2, { className: 'h-4 w-4 animate-spin' })
             : null,
           loading
-            ? 'Guardando...'
-            : (isEdit ? 'Actualizar Recinto' : 'Crear Recinto')
+            ? t('common.saving')
+            : (isEdit ? t('enclosures.update') : t('enclosures.create'))
         )
       )
     )

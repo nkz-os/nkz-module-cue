@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from '@nekazari/sdk';
 import { recintosApi } from '../services/cueApi';
 
 interface RecintoBatchFormProps {
@@ -7,6 +8,7 @@ interface RecintoBatchFormProps {
 }
 
 export const RecintoBatchForm: React.FC<RecintoBatchFormProps> = ({ declaracionId, onSaved }) => {
+  const { t } = useTranslation('cue');
   const [rows, setRows] = useState([{ referencia_sigpac: '', superficie_admisible_ha: '', geometria: '' }]);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
@@ -39,25 +41,25 @@ export const RecintoBatchForm: React.FC<RecintoBatchFormProps> = ({ declaracionI
     setError(null);
     recintosApi.createBatch(recintos)
       .then(res => { setResult(res); setLoading(false); onSaved(); })
-      .catch(err => { setError(err?.error || 'Error en lote'); setLoading(false); });
+      .catch(err => { setError(err?.error || t('batch.error')); setLoading(false); });
   };
 
   // Result state
   if (result && !loading) {
     return React.createElement('div', { className: 'space-y-2' },
       React.createElement('div', { className: 'bg-nkz-success-soft text-nkz-success-strong p-3 rounded text-sm' },
-        'Lote completado: ' + result.created + ' creados, ' + result.errors + ' errores de ' + result.total
+        t('batch.completed', { created: result.created, errors: result.errors, total: result.total })
       ),
       result.error_details && result.error_details.length > 0 &&
         React.createElement('div', { className: 'bg-nkz-danger-soft text-nkz-danger-strong p-2 rounded text-xs' },
           result.error_details.map((e: any, i: number) =>
-            React.createElement('div', { key: i }, 'Fila ' + (e.index + 1) + ': ' + e.error)
+            React.createElement('div', { key: i }, t('batch.rowError', { row: e.index + 1, message: e.error }))
           )
         ),
       React.createElement('button', {
         onClick: () => { setResult(null); setRows([{ referencia_sigpac: '', superficie_admisible_ha: '', geometria: '' }]); },
         className: 'text-sm text-nkz-info-strong hover:underline',
-      }, 'Nuevo lote')
+      }, t('batch.new'))
     );
   }
 
@@ -67,17 +69,17 @@ export const RecintoBatchForm: React.FC<RecintoBatchFormProps> = ({ declaracionI
 
     // Header
     React.createElement('div', { className: 'flex items-center justify-between' },
-      React.createElement('span', { className: 'text-sm font-medium' }, rows.length + ' recinto(s)'),
+      React.createElement('span', { className: 'text-sm font-medium' }, t('enclosures.count', { n: rows.length })),
       React.createElement('div', { className: 'space-x-2' },
         React.createElement('button', {
           onClick: addRow,
           className: 'px-2 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700',
-        }, '+ Añadir fila'),
+        }, t('batch.addRow')),
         React.createElement('button', {
           onClick: handleSubmit,
           disabled: loading || rows.length === 0,
           className: 'px-3 py-1 text-xs rounded ' + (loading ? 'bg-gray-400 text-white' : 'bg-nkz-accent-base text-nkz-text-on-accent hover:bg-nkz-accent-strong'),
-        }, loading ? 'Creando...' : 'Crear lote')
+        }, loading ? t('batch.creating') : t('batch.create'))
       )
     ),
 
@@ -86,8 +88,8 @@ export const RecintoBatchForm: React.FC<RecintoBatchFormProps> = ({ declaracionI
       React.createElement('table', { className: 'w-full text-xs' },
         React.createElement('thead', null,
           React.createElement('tr', { className: 'border-b' },
-            React.createElement('th', { className: 'text-left p-1' }, 'Ref SIGPAC'),
-            React.createElement('th', { className: 'text-left p-1' }, 'Sup. Adm. (ha)'),
+            React.createElement('th', { className: 'text-left p-1' }, t('batch.sigpacRef')),
+            React.createElement('th', { className: 'text-left p-1' }, t('batch.eligibleAreaShort')),
             React.createElement('th', { className: 'text-left p-1' }, 'GeoJSON'),
             React.createElement('th', { className: 'p-1 w-8' }, '')
           )

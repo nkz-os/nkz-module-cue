@@ -1,4 +1,4 @@
-/** The header, the submission block and the signature widget take every text from the locale files. */
+/** The panel and its forms and lists take every text from the locale files. */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -13,7 +13,26 @@ const lookup = (dict: unknown, key: string) =>
 const keysIn = (text: string) => [...text.matchAll(/\bt\('([a-zA-Z]+(?:\.[a-zA-Z0-9]+)+)'/g)].map((m) => m[1]);
 
 describe('panel texts', () => {
-  const files = ['CUEMainPanel.tsx', 'FirmaWidget.tsx'];
+  const files = [
+    'CUEMainPanel.tsx',
+    'CatalogoPanel.tsx',
+    'CuadernoCampanyaPanel.tsx',
+    'ExplotacionList.tsx',
+    'FertilizacionForm.tsx',
+    'FertilizacionList.tsx',
+    'FirmaWidget.tsx',
+    'GestorDashboard.tsx',
+    'GestorFarmSelector.tsx',
+    'MaestrosPanel.tsx',
+    'RecintoBatchForm.tsx',
+    'RecintoForm.tsx',
+    'TratamientoList.tsx',
+  ];
+  const code = (name: string) => source(name).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+  const flatten = (node: object, prefix = ''): string[] =>
+    Object.entries(node).flatMap(([key, value]) =>
+      typeof value === 'object' ? flatten(value, `${prefix}${key}.`) : [`${prefix}${key}`],
+    );
 
   it.each(files)('%s: every text key exists in Spanish and English', (name) => {
     const keys = keysIn(source(name));
@@ -22,6 +41,14 @@ describe('panel texts', () => {
       expect(typeof lookup(es, key), `es ${key}`).toBe('string');
       expect(typeof lookup(en, key), `en ${key}`).toBe('string');
     }
+  });
+
+  it.each(files)('%s: no quoted Spanish text is left', (name) => {
+    expect(code(name)).not.toMatch(/'[^'\n]*[áéíóúñ¿¡][^'\n]*'/);
+  });
+
+  it('Spanish and English have the same key set', () => {
+    expect(flatten(en).sort()).toEqual(flatten(es).sort());
   });
 
   it('the signature widget carries no text of its own', () => {

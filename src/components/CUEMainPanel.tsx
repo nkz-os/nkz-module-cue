@@ -135,11 +135,11 @@ export const CUEMainPanel: React.FC = () => {
         setRecintoListLoading(false);
       })
       .catch(function (err: any) {
-        setRecintoListError(err?.error || err?.message || 'Error al cargar recintos');
+        setRecintoListError(err?.error || err?.message || t('declaration.enclosuresLoadError'));
         dispatchRecintosCleared();
         setRecintoListLoading(false);
       });
-  }, [declarationId, dispatchRecintosCleared, dispatchRecintosUpdated]);
+  }, [declarationId, dispatchRecintosCleared, dispatchRecintosUpdated, t]);
 
   useEffect(function () {
     if (activeTab === 'recintos' && declarationId.trim()) {
@@ -206,11 +206,11 @@ export const CUEMainPanel: React.FC = () => {
   };
 
   const handleDuplicarDeclaracion = function (declId: string) {
-    const nuevaCampanya = prompt('Nueva campaña (año):', String(new Date().getFullYear()));
+    const nuevaCampanya = prompt(t('declaration.newCampaignPrompt'), String(new Date().getFullYear()));
     if (!nuevaCampanya) return;
     declaracionesApi.duplicar(declId, parseInt(nuevaCampanya))
-      .then(() => alert('Declaración duplicada correctamente'))
-      .catch(err => alert('Error: ' + (err.error || 'No se pudo duplicar')));
+      .then(() => alert(t('declaration.duplicated')))
+      .catch(err => alert(t('common.errorMessage', { message: err.error || t('declaration.duplicateFailed') })));
   };
 
   // Firma handlers (cert kept in browser memory and sent atomically with POST /submit)
@@ -241,7 +241,7 @@ export const CUEMainPanel: React.FC = () => {
       const result = await submissionsApi.submit(submitFarmId.trim(), payload);
       setSubmitResult(result);
     } catch (err: any) {
-      setSubmitError(err?.error || 'Error al enviar a IUWS');
+      setSubmitError(err?.error || t('submit.error'));
     } finally {
       // Always wipe certificate material from frontend state after submission attempt
       setFirmaLoaded(false);
@@ -255,7 +255,7 @@ export const CUEMainPanel: React.FC = () => {
     if (recintoMode === 'create' || recintoMode === 'edit') {
       if (!declarationId.trim()) {
         return React.createElement('div', { className: 'p-4 text-center text-nkz-text-muted text-sm' },
-          'Seleccione una declaración primero'
+          t('declaration.selectFirst')
         );
       }
       return React.createElement(RecintoForm, {
@@ -270,7 +270,7 @@ export const CUEMainPanel: React.FC = () => {
       // Declaration ID input
       React.createElement('div', null,
         React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' },
-          'ID de Declaración'
+          t('declaration.id')
         ),
         React.createElement('div', { className: 'flex gap-2' },
           React.createElement('input', {
@@ -283,7 +283,7 @@ export const CUEMainPanel: React.FC = () => {
                 dispatchRecintosCleared();
               }
             },
-            placeholder: 'UUID de la declaración...',
+            placeholder: t('declaration.idPlaceholder'),
             className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full text-sm flex-1',
           }),
           React.createElement('button', {
@@ -292,14 +292,14 @@ export const CUEMainPanel: React.FC = () => {
             className: 'px-3 py-2 bg-nkz-accent-base text-nkz-text-on-accent rounded hover:bg-nkz-accent-strong text-sm flex items-center gap-1 disabled:opacity-50',
           },
             React.createElement(Search, { className: 'h-4 w-4' }),
-            'Buscar'
+            t('common.search')
           ),
           declarationId.trim()
             ? React.createElement('button', {
                 onClick: function () { handleDuplicarDeclaracion(declarationId.trim()); },
                 disabled: recintoListLoading,
                 className: 'px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm flex items-center gap-1 disabled:opacity-50',
-              }, 'Duplicar campaña')
+              }, t('declaration.duplicate'))
             : null
         )
       ),
@@ -307,7 +307,7 @@ export const CUEMainPanel: React.FC = () => {
       // Content area
       !declarationId.trim()
         ? React.createElement('div', { className: 'text-center py-12 text-nkz-text-muted' },
-            React.createElement('p', { className: 'text-sm' }, 'Seleccione una línea de declaración primero')
+            React.createElement('p', { className: 'text-sm' }, t('declaration.selectLineFirst'))
           )
         : batchRecintos
           ? React.createElement(RecintoBatchForm, {
@@ -326,12 +326,12 @@ export const CUEMainPanel: React.FC = () => {
               )
             : recintoList.length === 0
               ? React.createElement('div', { className: 'text-center py-12 text-nkz-text-muted' },
-                  React.createElement('p', { className: 'text-sm' }, 'No hay recintos para esta declaración')
+                  React.createElement('p', { className: 'text-sm' }, t('declaration.noEnclosures'))
                 )
               : React.createElement('div', { className: 'space-y-2' },
                   React.createElement('div', { className: 'flex items-center justify-between' },
                     React.createElement('span', { className: 'text-sm font-medium text-nkz-text-secondary' },
-                      recintoList.length + ' recinto(s)'
+                      t('enclosures.count', { n: recintoList.length })
                     ),
                     React.createElement('div', { className: 'flex items-center gap-2' },
                     React.createElement('button', {
@@ -339,12 +339,12 @@ export const CUEMainPanel: React.FC = () => {
                       className: 'bg-nkz-accent-base text-nkz-text-on-accent px-3 py-1.5 rounded text-sm hover:bg-nkz-accent-strong flex items-center gap-1',
                     },
                       React.createElement(Plus, { className: 'h-3.5 w-3.5' }),
-                      'Nuevo'
+                      t('declaration.newEnclosure')
                     ),
                     React.createElement('button', {
                       onClick: () => setBatchRecintos(!batchRecintos),
                       className: 'px-3 py-1.5 text-xs rounded ' + (batchRecintos ? 'bg-blue-600 text-white' : 'bg-nkz-surface-sunken text-nkz-text-secondary'),
-                    }, batchRecintos ? 'Individual' : 'Crear en lote')
+                    }, batchRecintos ? t('declaration.individual') : t('declaration.createBatch'))
                   )
                   ),
                   React.createElement('div', { className: 'space-y-1 max-h-[400px] overflow-y-auto' },
@@ -357,14 +357,14 @@ export const CUEMainPanel: React.FC = () => {
                         React.createElement('div', { className: 'flex items-center justify-between' },
                           React.createElement('div', null,
                             React.createElement('h4', { className: 'font-medium text-nkz-text-primary text-sm' },
-                              recinto.sigpacReference || recinto.referencia_sigpac || 'Recinto ' + (i + 1)
+                              recinto.sigpacReference || recinto.referencia_sigpac || t('declaration.enclosureNumber', { n: i + 1 })
                             ),
                             React.createElement('div', { className: 'text-xs text-nkz-text-muted mt-0.5' },
                               recinto.area_ha != null
                                 ? recinto.area_ha.toFixed(2) + ' ha'
                                 : recinto.superficie_admisible_ha != null
-                                  ? recinto.superficie_admisible_ha.toFixed(2) + ' ha admisibles'
-                                  : 'Sin superficie'
+                                  ? t('declaration.eligibleHectares', { ha: recinto.superficie_admisible_ha.toFixed(2) })
+                                  : t('declaration.noArea')
                             )
                           ),
                           recinto.geometria || recinto.geometry
@@ -410,19 +410,18 @@ export const CUEMainPanel: React.FC = () => {
         return renderRecintosTab();
       case 'gestoria':
         return React.createElement('div', { className: 'space-y-4' },
-          React.createElement('h3', { className: 'text-lg font-bold text-nkz-text-primary' }, 'Gestoría — Autorizaciones'),
+          React.createElement('h3', { className: 'text-lg font-bold text-nkz-text-primary' }, t('manager.title')),
 
           React.createElement('p', { className: 'text-sm text-nkz-text-muted' },
-            'Autorice a una gestoría para que pueda gestionar su cuaderno de campo y realizar envíos al IUWS en su nombre. '
-            + 'Solo un gestor puede estar autorizado a la vez.'
+            t('manager.intro')
           ),
 
           // ── Existing authorizations ──
-          loadingAuth && React.createElement('div', { className: 'text-nkz-text-muted text-sm' }, 'Cargando...'),
+          loadingAuth && React.createElement('div', { className: 'text-nkz-text-muted text-sm' }, t('common.loading')),
 
           !loadingAuth && autorizaciones.length === 0 &&
             React.createElement('div', { className: 'text-nkz-text-muted text-sm py-4 text-center bg-nkz-surface-sunken rounded border' },
-              'No hay gestores autorizados ni solicitudes pendientes.'
+              t('manager.none')
             ),
 
           autorizaciones.map(function (a: any) {
@@ -438,23 +437,22 @@ export const CUEMainPanel: React.FC = () => {
                   React.createElement('span', { className: 'font-medium text-sm' }, a.gestor_username),
                   isActive && React.createElement('span', {
                     className: 'px-2 py-0.5 rounded-full text-xs font-medium bg-nkz-success-soft text-nkz-success-strong'
-                  }, 'Activo'),
+                  }, t('manager.active')),
                   isPending && React.createElement('span', {
                     className: 'px-2 py-0.5 rounded-full text-xs font-medium bg-nkz-warning-soft text-nkz-warning-strong'
-                  }, 'Pendiente de aprobación')
+                  }, t('manager.pendingApproval'))
                 ),
                 React.createElement('div', { className: 'text-xs text-nkz-text-secondary mt-1' },
-                  'Autorizado el ' + (a.autorizado_at
+                  t('manager.authorisedOn', { date: a.autorizado_at
                     ? new Date(a.autorizado_at).toLocaleDateString('es-ES')
-                    : new Date(a.created_at).toLocaleDateString('es-ES'))
+                    : new Date(a.created_at).toLocaleDateString('es-ES') })
                 )
               ),
               React.createElement('div', { className: 'flex items-center gap-2' },
                 isPending && React.createElement('button', {
                   onClick: function () {
                     if (!window.confirm(
-                      '¿Autorizar a ' + a.gestor_username + ' para gestionar su cuaderno de campo?\n\n'
-                      + 'Podrá ver y modificar todos sus datos, y realizar envíos al IUWS en su nombre.'
+                      t('manager.confirmApprove', { name: a.gestor_username })
                     )) return;
                     autorizacionesApi.aprobar(a.id)
                       .then(function () {
@@ -462,26 +460,25 @@ export const CUEMainPanel: React.FC = () => {
                           return prev.map(function (x: any) { return x.id === a.id ? { ...x, autorizado: true } : x; });
                         });
                       })
-                      .catch(function (err: any) { alert(err.error || 'Error al aprobar'); });
+                      .catch(function (err: any) { alert(err.error || t('manager.approveError')); });
                   },
                   className: 'px-3 py-1 text-xs bg-nkz-accent-base text-nkz-text-on-accent rounded hover:bg-nkz-accent-strong font-medium'
-                }, 'Aprobar'),
+                }, t('manager.approve')),
                 isPending && React.createElement('button', {
                   onClick: function () {
-                    if (!window.confirm('¿Rechazar la solicitud de ' + a.gestor_username + '?')) return;
+                    if (!window.confirm(t('manager.confirmReject', { name: a.gestor_username }))) return;
                     autorizacionesApi.rechazar(a.id)
                       .then(function () {
                         setAutorizaciones(function (prev: any[]) { return prev.filter(function (x: any) { return x.id !== a.id; }); });
                       })
-                      .catch(function (err: any) { alert(err.error || 'Error al rechazar'); });
+                      .catch(function (err: any) { alert(err.error || t('manager.rejectError')); });
                   },
                   className: 'px-3 py-1 text-xs bg-nkz-surface-sunken text-nkz-text-secondary rounded hover:text-nkz-text-primary'
-                }, 'Rechazar'),
+                }, t('manager.reject')),
                 isActive && React.createElement('button', {
                   onClick: function () {
                     if (!window.confirm(
-                      '¿Revocar el acceso de ' + a.gestor_username + '?\n\n'
-                      + 'Dejará de poder acceder a su cuaderno de campo inmediatamente.'
+                      t('manager.confirmRevoke', { name: a.gestor_username })
                     )) return;
                     autorizacionesApi.revocar(a.id)
                       .then(function () {
@@ -489,19 +486,19 @@ export const CUEMainPanel: React.FC = () => {
                           return prev.map(function (x: any) { return x.id === a.id ? { ...x, autorizado: false } : x; });
                         });
                       })
-                      .catch(function (err: any) { alert(err.error || 'Error al revocar'); });
+                      .catch(function (err: any) { alert(err.error || t('manager.revokeError')); });
                   },
                   className: 'px-3 py-1 text-xs bg-nkz-danger-soft text-nkz-danger-strong rounded hover:bg-nkz-danger-soft font-medium'
-                }, 'Revocar acceso')
+                }, t('manager.revoke'))
               )
             );
           }),
 
           // ── Authorize new gestor form (Fix #1: single email field) ──
           React.createElement('div', { className: 'bg-nkz-info-soft border border-nkz-info/30 rounded-lg p-4 mt-4' },
-            React.createElement('h4', { className: 'text-sm font-medium text-nkz-info-strong mb-2' }, 'Autorizar a una gestoría'),
+            React.createElement('h4', { className: 'text-sm font-medium text-nkz-info-strong mb-2' }, t('manager.authoriseTitle')),
             React.createElement('p', { className: 'text-xs text-nkz-info-strong mb-3' },
-              'Introduzca el email del gestor. El sistema verificará que tiene el rol GestorCUE y lo autorizará automáticamente.'
+              t('manager.authoriseHint')
             ),
             authError && React.createElement('div', { className: 'mb-3 bg-nkz-danger-soft border border-nkz-danger/30 rounded p-2 text-xs text-nkz-danger-strong' }, authError),
             React.createElement('div', { className: 'flex gap-2' },
@@ -516,14 +513,9 @@ export const CUEMainPanel: React.FC = () => {
               React.createElement('button', {
                 onClick: function () {
                   var email = gestorEmail.trim();
-                  if (!email) { setAuthError('Introduzca un email'); return; }
+                  if (!email) { setAuthError(t('manager.emailRequired')); return; }
                   if (!window.confirm(
-                    '¿Autorizar a ' + email + ' para gestionar su cuaderno de campo?\n\n'
-                    + 'Esta persona/empresa podrá:\n'
-                    + '• Ver y modificar todos sus datos de explotación\n'
-                    + '• Gestionar tratamientos, fertilizaciones y recintos\n'
-                    + '• Realizar envíos oficiales al IUWS en su nombre\n\n'
-                    + 'Puede revocar este acceso en cualquier momento.'
+                    t('manager.confirmAuthorise', { name: email })
                   )) return;
                   setAuthorizing(true);
                   setAuthError(null);
@@ -536,36 +528,36 @@ export const CUEMainPanel: React.FC = () => {
                         .then(function (d: any) { setAutorizaciones(Array.isArray(d) ? d : []); });
                     })
                     .catch(function (err: any) {
-                      setAuthError(err.error || 'Error al autorizar');
+                      setAuthError(err.error || t('manager.authoriseError'));
                       setAuthorizing(false);
                     });
                 },
                 disabled: !gestorEmail.trim() || authorizing,
                 className: 'px-4 py-2 text-sm rounded text-white font-medium whitespace-nowrap ' +
                   (!gestorEmail.trim() || authorizing ? 'bg-gray-300 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700')
-              }, authorizing ? 'Autorizando...' : 'Autorizar gestor')
+              }, authorizing ? t('manager.authorising') : t('manager.authorise'))
             )
           )
         );
       case 'comunidades':
         return React.createElement('div', { className: 'space-y-4' },
-          React.createElement('h3', { className: 'text-lg font-bold' }, 'Endpoints IUWS por Comunidad Autónoma'),
+          React.createElement('h3', { className: 'text-lg font-bold' }, t('endpoints.title')),
 
-          loadingEndpoints && React.createElement('div', { className: 'text-nkz-text-muted text-sm' }, 'Cargando...'),
+          loadingEndpoints && React.createElement('div', { className: 'text-nkz-text-muted text-sm' }, t('common.loading')),
 
           !loadingEndpoints && endpoints.length === 0 &&
-            React.createElement('div', { className: 'text-nkz-text-muted text-sm' }, 'No hay endpoints configurados'),
+            React.createElement('div', { className: 'text-nkz-text-muted text-sm' }, t('endpoints.none')),
 
           !loadingEndpoints && endpoints.length > 0 &&
             React.createElement('div', { className: 'overflow-x-auto' },
               React.createElement('table', { className: 'w-full text-sm' },
                 React.createElement('thead', null,
                   React.createElement('tr', { className: 'border-b' },
-                    React.createElement('th', { className: 'text-left p-2' }, 'Provincia'),
-                    React.createElement('th', { className: 'text-left p-2' }, 'Comunidad'),
+                    React.createElement('th', { className: 'text-left p-2' }, t('farm.fields.provincia')),
+                    React.createElement('th', { className: 'text-left p-2' }, t('endpoints.community')),
                     React.createElement('th', { className: 'text-left p-2' }, 'URL IUWS'),
                     React.createElement('th', { className: 'text-left p-2' }, 'Sandbox'),
-                    React.createElement('th', { className: 'text-center p-2' }, 'Activo')
+                    React.createElement('th', { className: 'text-center p-2' }, t('endpoints.active'))
                   )
                 ),
                 React.createElement('tbody', null,
@@ -587,7 +579,7 @@ export const CUEMainPanel: React.FC = () => {
             ),
 
           React.createElement('div', { className: 'bg-nkz-info-soft text-nkz-info-strong p-3 rounded text-xs' },
-            'Los endpoints IUWS son específicos de cada comunidad autónoma. Se resuelven automáticamente a partir del código provincial del REGEPA de la explotación.'
+            t('endpoints.note')
           )
         );
       default:
@@ -600,9 +592,9 @@ export const CUEMainPanel: React.FC = () => {
     return React.createElement('div', { className: 'space-y-4' },
       // "Solicitar acceso" section (Fix #5)
       React.createElement('div', { className: 'bg-nkz-surface border rounded-lg p-4' },
-        React.createElement('h4', { className: 'text-sm font-medium text-nkz-text-secondary mb-2' }, 'Solicitar acceso a nueva explotación'),
+        React.createElement('h4', { className: 'text-sm font-medium text-nkz-text-secondary mb-2' }, t('manager.requestTitle')),
         React.createElement('p', { className: 'text-xs text-nkz-text-muted mb-3' },
-          'Introduzca el email del agricultor para solicitar acceso a su cuaderno de campo. El agricultor deberá aprobar la solicitud desde su pestaña Gestoría.'
+          t('manager.requestHint')
         ),
         solicitudResult && React.createElement('div', { className: 'mb-3 bg-nkz-success-soft border border-nkz-success/30 rounded p-2 text-xs text-nkz-success-strong' }, solicitudResult),
         React.createElement('div', { className: 'flex gap-2' },
@@ -623,18 +615,18 @@ export const CUEMainPanel: React.FC = () => {
               gestorApi.solicitarAcceso(email)
                 .then(function (data: any) {
                   setSolicitarEmail('');
-                  setSolicitudResult(data.message || 'Solicitud enviada correctamente');
+                  setSolicitudResult(data.message || t('manager.requestSent'));
                   setSolicitandoAcceso(false);
                 })
                 .catch(function (err: any) {
-                  setSolicitudResult(err.error || 'Error al solicitar acceso');
+                  setSolicitudResult(err.error || t('manager.requestError'));
                   setSolicitandoAcceso(false);
                 });
             },
             disabled: !solicitarEmail.trim() || solicitandoAcceso,
             className: 'px-4 py-2 text-sm rounded text-white font-medium whitespace-nowrap ' +
               (!solicitarEmail.trim() || solicitandoAcceso ? 'bg-gray-300 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700')
-          }, solicitandoAcceso ? 'Solicitando...' : 'Solicitar acceso')
+          }, solicitandoAcceso ? t('manager.requesting') : t('manager.request'))
         )
       ),
       React.createElement(GestorDashboard, {
@@ -657,7 +649,7 @@ export const CUEMainPanel: React.FC = () => {
       React.createElement('button', {
         onClick: function () { setGestorView('dashboard'); },
         className: 'text-sm text-nkz-info-strong hover:underline'
-      }, '← Volver al dashboard'),
+      }, t('manager.backToDashboard')),
       React.createElement(GestorFarmSelector, {
         onSelectFarm: function (tenantId: string, farmerName: string) {
           setGestorTargetTenantState(tenantId);
@@ -680,7 +672,7 @@ export const CUEMainPanel: React.FC = () => {
     isGestor && gestorTargetTenant && React.createElement('div', { className: 'flex items-center justify-between bg-nkz-info-soft border border-nkz-info/30 rounded-lg p-3 mb-3' },
       React.createElement('div', null,
         React.createElement('span', { className: 'text-sm font-medium text-nkz-info-strong' },
-          'Gestionando: ' + (gestorTargetFarmName || gestorTargetTenant)
+          t('manager.managing', { name: gestorTargetFarmName || gestorTargetTenant })
         ),
         React.createElement('span', { className: 'text-xs text-nkz-info-strong ml-2' },
           '(' + gestorTargetTenant + ')'
@@ -694,7 +686,7 @@ export const CUEMainPanel: React.FC = () => {
           setGestorView('dashboard');
         },
         className: 'text-xs text-nkz-info-strong hover:underline font-medium'
-      }, '← Volver al dashboard')
+      }, t('manager.backToDashboard'))
     ),
 
     // Tab navigation

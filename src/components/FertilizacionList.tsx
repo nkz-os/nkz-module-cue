@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Search, Loader2, AlertCircle, Plus } from 'lucide-react';
+import { useTranslation } from '@nekazari/sdk';
 import { fertilizacionesApi } from '../services/cueApi';
 
 interface FertilizacionListProps {
@@ -8,6 +9,7 @@ interface FertilizacionListProps {
 }
 
 export const FertilizacionList: React.FC<FertilizacionListProps> = ({ onSelect, onNew }) => {
+  const { t } = useTranslation('cue');
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -25,17 +27,17 @@ export const FertilizacionList: React.FC<FertilizacionListProps> = ({ onSelect, 
       const data = await fertilizacionesApi.list(filters);
       setItems(Array.isArray(data) ? data : data?.data || []);
     } catch (err: any) {
-      setError(err?.error || err?.message || 'Error al cargar fertilizaciones');
+      setError(err?.error || err?.message || t('fertilisation.loadError'));
     } finally {
       setLoading(false);
     }
-  }, [searchParcela, showDeleted, refreshKey]);
+  }, [searchParcela, showDeleted, refreshKey, t]);
 
   const handleRestore = (item: any) => {
     const id = item.id || item.orion_entity_id;
     fertilizacionesApi.restore(id)
       .then(() => setRefreshKey(k => k + 1))
-      .catch((err: any) => alert('Error: ' + (err.error || 'No se pudo restaurar')));
+      .catch((err: any) => alert(t('common.errorMessage', { message: err.error || t('common.restoreFailed') })));
   };
 
   useEffect(() => { fetchItems(); }, [fetchItems]);
@@ -46,24 +48,24 @@ export const FertilizacionList: React.FC<FertilizacionListProps> = ({ onSelect, 
   };
 
   const tipoLabels: Record<string, string> = {
-    mineral: 'Mineral',
-    orgánico: 'Orgánico',
-    estiércol: 'Estiércol',
-    purín: 'Purín',
-    compost: 'Compost',
+    mineral: t('fertilisation.typeMineral'),
+    orgánico: t('fertilisation.typeOrganic'),
+    estiércol: t('fertilisation.typeManure'),
+    purín: t('fertilisation.typeSlurry'),
+    compost: t('fertilisation.typeCompost'),
   };
 
   return React.createElement('div', { className: 'space-y-4' },
     // Search and action bar
     React.createElement('div', { className: 'flex gap-2 items-end flex-wrap' },
       React.createElement('div', { className: 'flex-1 min-w-[200px]' },
-        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, 'Filtrar por parcela'),
+        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, t('common.filterByParcel')),
         React.createElement('div', { className: 'relative' },
           React.createElement(Search, { className: 'absolute left-2 top-2.5 h-4 w-4 text-nkz-text-muted' }),
           React.createElement('input', {
             type: 'text',
             className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded pl-8 pr-3 py-2 w-full',
-            placeholder: 'ID de parcela...',
+            placeholder: t('common.parcelIdPlaceholder'),
             value: searchParcela,
             onChange: (e: React.ChangeEvent<HTMLInputElement>) => setSearchParcela(e.target.value),
           })
@@ -74,12 +76,12 @@ export const FertilizacionList: React.FC<FertilizacionListProps> = ({ onSelect, 
         onClick: onNew,
       },
         React.createElement(Plus, { className: 'h-4 w-4' }),
-        React.createElement('span', null, 'Nueva')
+        React.createElement('span', null, t('fertilisation.new'))
       ),
       React.createElement('button', {
         onClick: () => setShowDeleted(!showDeleted),
         className: `px-3 py-1 text-xs rounded h-[38px] ${showDeleted ? 'bg-nkz-danger-soft text-nkz-danger-strong border border-nkz-danger/30' : 'bg-nkz-surface-sunken text-nkz-text-secondary border border-nkz-border'}`,
-      }, showDeleted ? 'Papelera' : 'Ver papelera')
+      }, showDeleted ? t('common.trash') : t('common.viewTrash'))
     ),
 
     // Content
@@ -94,7 +96,7 @@ export const FertilizacionList: React.FC<FertilizacionListProps> = ({ onSelect, 
           )
         : items.length === 0
           ? React.createElement('div', { className: 'text-center py-12 text-nkz-text-muted' },
-              React.createElement('p', { className: 'text-sm' }, 'No hay fertilizaciones registradas')
+              React.createElement('p', { className: 'text-sm' }, t('fertilisation.empty'))
             )
           : React.createElement('div', { className: 'space-y-2 max-h-[500px] overflow-y-auto' },
               items.map((item: any) => {
@@ -106,16 +108,16 @@ export const FertilizacionList: React.FC<FertilizacionListProps> = ({ onSelect, 
                 },
                   React.createElement('div', { className: 'flex justify-between items-start' },
                     React.createElement('h3', { className: 'font-semibold text-nkz-text-primary' },
-                      tipoLabels[item.tipo] || item.tipo || 'Fertilización'
+                      tipoLabels[item.tipo] || item.tipo || t('fertilisation.untitled')
                     ),
                     isInactive
-                      ? React.createElement('span', { className: 'text-xs text-nkz-danger-strong font-medium bg-nkz-danger-soft px-2 py-0.5 rounded' }, 'Inactivo')
+                      ? React.createElement('span', { className: 'text-xs text-nkz-danger-strong font-medium bg-nkz-danger-soft px-2 py-0.5 rounded' }, t('common.inactive'))
                       : item.fecha
                         ? React.createElement('span', { className: 'text-xs text-nkz-text-muted' }, formatDate(item.fecha))
                         : null
                   ),
                   React.createElement('div', { className: 'text-sm text-nkz-text-secondary mt-1' },
-                    [item.parcela_id ? `Parcela: ${item.parcela_id}` : null, item.dosis_kg_ha ? `Dosis: ${item.dosis_kg_ha} kg/ha` : null].filter(Boolean).join(' | ')
+                    [item.parcela_id ? t('common.parcelLine', { parcel: item.parcela_id }) : null, item.dosis_kg_ha ? t('fertilisation.doseLine', { dose: item.dosis_kg_ha }) : null].filter(Boolean).join(' | ')
                   ),
                   (item.contenido_n_pct || item.contenido_p_pct)
                     ? React.createElement('div', { className: 'text-xs text-nkz-text-secondary mt-1' },
@@ -126,7 +128,7 @@ export const FertilizacionList: React.FC<FertilizacionListProps> = ({ onSelect, 
                     ? React.createElement('button', {
                         onClick: (e: React.MouseEvent) => { e.stopPropagation(); handleRestore(item); },
                         className: 'text-xs text-nkz-success-strong underline mt-2',
-                      }, 'Restaurar')
+                      }, t('registro.move.restore'))
                     : null
                 );
               })

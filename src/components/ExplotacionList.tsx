@@ -29,17 +29,17 @@ export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNe
       const data = await explotacionesApi.list(filters);
       setItems(Array.isArray(data) ? data : data?.data || []);
     } catch (err: any) {
-      setError(err?.error || err?.message || 'Error al cargar explotaciones');
+      setError(err?.error || err?.message || t('farmList.loadError'));
     } finally {
       setLoading(false);
     }
-  }, [searchNombre, searchMunicipio, showDeleted, refreshKey]);
+  }, [searchNombre, searchMunicipio, showDeleted, refreshKey, t]);
 
   const handleRestore = (item: any) => {
     const id = item.id || item.orion_entity_id;
     explotacionesApi.restore(id)
       .then(() => setRefreshKey(k => k + 1))
-      .catch((err: any) => alert('Error: ' + (err.error || 'No se pudo restaurar')));
+      .catch((err: any) => alert(t('common.errorMessage', { message: err.error || t('common.restoreFailed') })));
   };
 
   useEffect(() => { fetchItems(); }, [fetchItems]);
@@ -48,24 +48,24 @@ export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNe
     // Search and action bar
     React.createElement('div', { className: 'flex gap-2 items-end flex-wrap' },
       React.createElement('div', { className: 'flex-1 min-w-[200px]' },
-        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, 'Nombre'),
+        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, t('farm.fields.nombre')),
         React.createElement('div', { className: 'relative' },
           React.createElement(Search, { className: 'absolute left-2 top-2.5 h-4 w-4 text-nkz-text-muted' }),
           React.createElement('input', {
             type: 'text',
             className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded pl-8 pr-3 py-2 w-full',
-            placeholder: 'Buscar por nombre...',
+            placeholder: t('farmList.searchByName'),
             value: searchNombre,
             onChange: (e: React.ChangeEvent<HTMLInputElement>) => setSearchNombre(e.target.value),
           })
         )
       ),
       React.createElement('div', { className: 'flex-1 min-w-[200px]' },
-        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, 'Municipio'),
+        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, t('farm.fields.municipio')),
         React.createElement('input', {
           type: 'text',
           className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full',
-          placeholder: 'Filtrar por municipio...',
+          placeholder: t('farmList.filterByMunicipality'),
           value: searchMunicipio,
           onChange: (e: React.ChangeEvent<HTMLInputElement>) => setSearchMunicipio(e.target.value),
         })
@@ -83,7 +83,7 @@ export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNe
       React.createElement('button', {
         onClick: () => setShowDeleted(!showDeleted),
         className: `px-3 py-1 text-xs rounded h-[38px] ${showDeleted ? 'bg-nkz-danger-soft text-nkz-danger-strong border border-nkz-danger/30' : 'bg-nkz-surface-sunken text-nkz-text-secondary border border-nkz-border'}`,
-      }, showDeleted ? 'Papelera' : 'Ver papelera')
+      }, showDeleted ? t('common.trash') : t('common.viewTrash'))
     ),
 
     // Content area
@@ -98,7 +98,7 @@ export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNe
           )
         : items.length === 0
           ? React.createElement('div', { className: 'text-center py-12 text-nkz-text-muted' },
-              React.createElement('p', { className: 'text-sm' }, 'No hay explotaciones registradas')
+              React.createElement('p', { className: 'text-sm' }, t('farmList.empty'))
             )
           : React.createElement('div', { className: 'space-y-2 max-h-[500px] overflow-y-auto' },
               items.map((item: any) => {
@@ -109,9 +109,9 @@ export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNe
                   onClick: () => onSelect(item),
                 },
                   React.createElement('div', { className: 'flex justify-between items-start' },
-                    React.createElement('h3', { className: 'font-semibold text-nkz-text-primary' }, item.nombre || 'Sin nombre'),
+                    React.createElement('h3', { className: 'font-semibold text-nkz-text-primary' }, item.nombre || t('common.unnamed')),
                     isInactive
-                      ? React.createElement('span', { className: 'text-xs text-nkz-danger-strong font-medium bg-nkz-danger-soft px-2 py-0.5 rounded' }, 'Inactivo')
+                      ? React.createElement('span', { className: 'text-xs text-nkz-danger-strong font-medium bg-nkz-danger-soft px-2 py-0.5 rounded' }, t('common.inactive'))
                       : null
                   ),
                   React.createElement('div', { className: 'text-sm text-nkz-text-secondary mt-1' },
@@ -127,7 +127,7 @@ export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNe
                     ? React.createElement('button', {
                         onClick: (e: React.MouseEvent) => { e.stopPropagation(); handleRestore(item); },
                         className: 'text-xs text-nkz-success-strong underline mt-2',
-                      }, 'Restaurar')
+                      }, t('registro.move.restore'))
                     : null
                 );
               })

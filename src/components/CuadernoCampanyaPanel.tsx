@@ -295,7 +295,7 @@ export const CuadernoCampanyaPanel: React.FC = () => {
                           <td className="p-2">{row.parcela_nombre}</td>
                           <td className="p-2 font-medium">
                             {row.producto}{' '}
-                            {row.organico && <span className="text-[10px] px-1.5 py-0.5 bg-nkz-warning-soft text-nkz-warning-strong rounded">Org.</span>}
+                            {row.organico && <span className="text-[10px] px-1.5 py-0.5 bg-nkz-warning-soft text-nkz-warning-strong rounded">{t('notebook.organicBadge')}</span>}
                           </td>
                           <td className="p-2">{row.dosis_kg_ha} kg/ha</td>
                           <td className="p-2 font-mono">
