@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { cuadernoApi } from '../services/cueApi';
+import { shownFailure } from '../lib/failure';
 
 type SectionId = 'fitosanitarios' | 'fertilizacion' | 'riegos' | 'labores' | 'parcelas' | 'incidencias';
 
@@ -33,8 +34,8 @@ export const CuadernoCampanyaPanel: React.FC = () => {
     try {
       const data = await cuadernoApi.getCampaign(campaign, zvn);
       setNotebook(data);
-    } catch (err: any) {
-      setError(err?.error || err?.message || t('notebook.loadError'));
+    } catch (err: unknown) {
+      setError(shownFailure(err, t('notebook.loadError'), 'campaign logbook not loaded'));
     } finally {
       setLoading(false);
     }
@@ -49,8 +50,8 @@ export const CuadernoCampanyaPanel: React.FC = () => {
     setError(null);
     try {
       await cuadernoApi.downloadExport(campaign, fmt, zvn);
-    } catch (err: any) {
-      setError(err?.error || err?.message || t('notebook.exportError'));
+    } catch (err: unknown) {
+      setError(shownFailure(err, t('notebook.exportError'), 'campaign logbook not exported'));
     } finally {
       setExporting(null);
     }
