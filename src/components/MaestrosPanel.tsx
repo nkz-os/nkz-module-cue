@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from '@nekazari/sdk';
 import { Loader2, Plus, Trash2, AlertCircle } from 'lucide-react';
 import { maestrosApi } from '../services/cueApi';
+import { shownFailure } from '../lib/failure';
 
 type SubTab = 'roma' | 'ropo';
 
@@ -37,7 +38,7 @@ export const MaestrosPanel: React.FC = () => {
       setEquipos(Array.isArray(eq) ? eq : []);
       setAplicadores(Array.isArray(ap) ? ap : []);
     } catch (err: any) {
-      setError(err?.error || err?.message || t('common.error'));
+      setError(shownFailure(err, t('masters.loadError'), 'masters not loaded'));
     } finally {
       setLoading(false);
     }
@@ -151,10 +152,10 @@ export const MaestrosPanel: React.FC = () => {
               onChange={(e) => setEqTipo(e.target.value)}
               className="border border-nkz-border-strong rounded px-2 py-1.5 text-xs bg-nkz-surface"
             >
-              <option value="pulverizador_hidraulico">Pulverizador hidráulico</option>
-              <option value="atomizador">Atomizador</option>
-              <option value="espolvoreador">Espolvoreador</option>
-              <option value="abonadora">Abonadora</option>
+              <option value="pulverizador_hidraulico">{t('masters.typeHydraulicSprayer')}</option>
+              <option value="atomizador">{t('masters.typeAtomiser')}</option>
+              <option value="espolvoreador">{t('masters.typeDuster')}</option>
+              <option value="abonadora">{t('masters.typeSpreader')}</option>
             </select>
             <input
               type="date"
@@ -251,11 +252,11 @@ export const MaestrosPanel: React.FC = () => {
               onChange={(e) => setApNivel(e.target.value)}
               className="border border-nkz-border-strong rounded px-2 py-1.5 text-xs bg-nkz-surface"
             >
-              <option value="basico">Básico</option>
-              <option value="cualificado">Cualificado</option>
-              <option value="fumigador">Fumigador</option>
-              <option value="piloto">Piloto</option>
-              <option value="asesor_gip">Asesor GIP</option>
+              <option value="basico">{t('masters.levelBasic')}</option>
+              <option value="cualificado">{t('masters.levelQualified')}</option>
+              <option value="fumigador">{t('masters.levelFumigator')}</option>
+              <option value="piloto">{t('masters.levelPilot')}</option>
+              <option value="asesor_gip">{t('masters.levelAdviser')}</option>
             </select>
             <input
               type="date"

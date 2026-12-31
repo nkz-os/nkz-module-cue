@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from '@nekazari/sdk';
+import { shownFailure } from '../lib/failure';
 
 interface GestorDashboardProps {
   onSelectSubmission?: (submission: any) => void;
@@ -6,6 +8,7 @@ interface GestorDashboardProps {
 }
 
 export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmission, onManageFarm }) => {
+  const { t } = useTranslation('cue');
   const [submissions, setSubmissions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -24,7 +27,7 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
     fetch(url, { credentials: 'include' })
       .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(data => { setSubmissions(Array.isArray(data) ? data : []); setLoading(false); })
-      .catch(err => { setError(err.message); setLoading(false); });
+      .catch(err => { setError(shownFailure(err, t('manager.submissionsLoadError'), 'submissions not loaded')); setLoading(false); });
   };
 
   useEffect(() => { fetchSubmissions(); }, [estadoFilter, farmerFilter]);
@@ -43,17 +46,17 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
 
   // Loading state
   if (loading && submissions.length === 0) {
-    return React.createElement('div', { className: 'p-4 text-center text-nkz-text-muted text-sm' }, 'Cargando envíos...');
+    return React.createElement('div', { className: 'p-4 text-center text-nkz-text-muted text-sm' }, t('manager.loadingSubmissions'));
   }
 
   // Error state
   if (error) {
     return React.createElement('div', { className: 'p-4' },
-      React.createElement('div', { className: 'bg-nkz-danger-soft text-nkz-danger-strong p-3 rounded text-sm' }, 'Error: ' + error),
+      React.createElement('div', { className: 'bg-nkz-danger-soft text-nkz-danger-strong p-3 rounded text-sm' }, error),
       React.createElement('button', {
         onClick: fetchSubmissions,
         className: 'mt-2 text-sm text-nkz-info-strong hover:underline'
-      }, 'Reintentar')
+      }, t('manager.retry'))
     );
   }
 
@@ -61,13 +64,13 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
     // Header
     React.createElement('div', { className: 'flex items-center justify-between' },
       React.createElement('div', { className: 'flex items-center gap-3' },
-        React.createElement('h3', { className: 'text-lg font-bold text-nkz-text-primary' }, 'Envíos a IUWS'),
-        React.createElement('span', { className: 'text-sm text-nkz-text-muted' }, submissions.length + ' envíos')
+        React.createElement('h3', { className: 'text-lg font-bold text-nkz-text-primary' }, t('manager.submissionsTitle')),
+        React.createElement('span', { className: 'text-sm text-nkz-text-muted' }, t('manager.submissionCount', { n: submissions.length }))
       ),
       React.createElement('button', {
         onClick: function () { onManageFarm?.(); },
         className: 'px-3 py-1.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 font-medium'
-      }, 'Gestionar explotación')
+      }, t('manager.manageFarm'))
     ),
 
     // Filters
@@ -77,25 +80,25 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
         onChange: (e) => setEstadoFilter(e.target.value),
         className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-2 py-1 text-xs'
       },
-        React.createElement('option', { value: '' }, 'Todos los estados'),
-        React.createElement('option', { value: 'pendiente' }, 'Pendiente'),
-        React.createElement('option', { value: 'procesando' }, 'Procesando'),
-        React.createElement('option', { value: 'firmado' }, 'Firmado'),
-        React.createElement('option', { value: 'aceptado' }, 'Aceptado'),
-        React.createElement('option', { value: 'rechazado_con_errores' }, 'Rechazado'),
-        React.createElement('option', { value: 'borrador' }, 'Borrador'),
-        React.createElement('option', { value: 'validado' }, 'Validado')
+        React.createElement('option', { value: '' }, t('manager.allStates')),
+        React.createElement('option', { value: 'pendiente' }, t('manager.statePending')),
+        React.createElement('option', { value: 'procesando' }, t('manager.stateProcessing')),
+        React.createElement('option', { value: 'firmado' }, t('manager.stateSigned')),
+        React.createElement('option', { value: 'aceptado' }, t('manager.stateAccepted')),
+        React.createElement('option', { value: 'rechazado_con_errores' }, t('manager.stateRejected')),
+        React.createElement('option', { value: 'borrador' }, t('manager.stateDraft')),
+        React.createElement('option', { value: 'validado' }, t('manager.stateValidated'))
       ),
       React.createElement('button', {
         onClick: fetchSubmissions,
         className: 'px-3 py-1 text-xs bg-nkz-surface-sunken text-nkz-text-secondary rounded hover:text-nkz-text-primary'
-      }, 'Actualizar')
+      }, t('notebook.refresh'))
     ),
 
     // Empty state
     !loading && submissions.length === 0 &&
       React.createElement('div', { className: 'p-4 text-center text-nkz-text-muted text-sm' },
-        'No hay envíos registrados para sus explotaciones autorizadas'
+        t('manager.noSubmissions')
       ),
 
     // Table
@@ -103,10 +106,10 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
       React.createElement('table', { className: 'w-full text-sm' },
         React.createElement('thead', null,
           React.createElement('tr', { className: 'border-b bg-nkz-surface-sunken' },
-            React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, 'Explotación'),
-            React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, 'Fecha'),
-            React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, 'Tipo'),
-            React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, 'Estado'),
+            React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, t('farm.sectionFarm')),
+            React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, t('notebook.colDate')),
+            React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, t('notebook.colType')),
+            React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, t('masters.status')),
             React.createElement('th', { className: 'text-left p-2 font-medium text-nkz-text-secondary' }, 'Ticket')
           )
         ),
@@ -118,13 +121,13 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
               onClick: function () { onSelectSubmission?.(s); }
             },
               React.createElement('td', { className: 'p-2' },
-                React.createElement('div', { className: 'font-medium' }, s.farmer_name || s.tenant_id || 'Sin nombre'),
+                React.createElement('div', { className: 'font-medium' }, s.farmer_name || s.tenant_id || t('common.unnamed')),
                 React.createElement('div', { className: 'text-xs text-nkz-text-muted' }, s.tenant_id)
               ),
               React.createElement('td', { className: 'p-2 text-xs' },
                 s.fecha_presentacion ? new Date(s.fecha_presentacion).toLocaleDateString('es-ES') : (s.created_at ? new Date(s.created_at).toLocaleDateString('es-ES') : '—')
               ),
-              React.createElement('td', { className: 'p-2 text-xs' }, s.payload_type || 'Alta'),
+              React.createElement('td', { className: 'p-2 text-xs' }, s.payload_type || t('manager.defaultSubmissionType')),
               React.createElement('td', { className: 'p-2' },
                 React.createElement('span', { className: 'px-2 py-0.5 rounded-full text-xs font-medium ' + getEstadoColor(s.estado) }, s.estado)
               ),

@@ -1,8 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Search, Loader2, AlertCircle } from 'lucide-react';
+import { useTranslation } from '@nekazari/sdk';
 import { catalogosApi } from '../services/cueApi';
+import { shownFailure } from '../lib/failure';
 
 export const CatalogoPanel: React.FC = () => {
+  const { t } = useTranslation('cue');
   // ROPO search
   const [ropoTerm, setRopoTerm] = useState('');
   const [ropoResults, setRopoResults] = useState<any[]>([]);
@@ -26,12 +29,12 @@ export const CatalogoPanel: React.FC = () => {
       const data = await catalogosApi.productosRopo({ nombre: ropoTerm.trim() });
       setRopoResults(Array.isArray(data) ? data : data?.data || []);
     } catch (err: any) {
-      setRopoError(err?.error || err?.message || 'Error al buscar productos ROPO');
+      setRopoError(shownFailure(err, t('catalog.ropoSearchError'), 'product search failed'));
       setRopoResults([]);
     } finally {
       setRopoLoading(false);
     }
-  }, [ropoTerm]);
+  }, [ropoTerm, t]);
 
   const searchFert = useCallback(async () => {
     if (!fertTerm.trim()) return;
@@ -42,12 +45,12 @@ export const CatalogoPanel: React.FC = () => {
       const data = await catalogosApi.productosFertilizantes({ nombre: fertTerm.trim() });
       setFertResults(Array.isArray(data) ? data : data?.data || []);
     } catch (err: any) {
-      setFertError(err?.error || err?.message || 'Error al buscar fertilizantes');
+      setFertError(shownFailure(err, t('catalog.fertiliserSearchError'), 'fertiliser search failed'));
       setFertResults([]);
     } finally {
       setFertLoading(false);
     }
-  }, [fertTerm]);
+  }, [fertTerm, t]);
 
   // Auto-search on enter
   const handleRopoKeyDown = (e: React.KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); searchRopo(); } };
@@ -66,7 +69,7 @@ export const CatalogoPanel: React.FC = () => {
       );
     }
     if (ropoSearched && ropoResults.length === 0) {
-      return React.createElement('div', { className: 'text-center py-6 text-nkz-text-muted text-sm' }, 'No se encontraron productos ROPO');
+      return React.createElement('div', { className: 'text-center py-6 text-nkz-text-muted text-sm' }, t('catalog.noRopoProducts'));
     }
     if (ropoResults.length === 0) {
       return null;
@@ -75,10 +78,10 @@ export const CatalogoPanel: React.FC = () => {
       React.createElement('table', { className: 'w-full text-sm' },
         React.createElement('thead', null,
           React.createElement('tr', { className: 'bg-nkz-surface-sunken' },
-            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, 'Nº Registro'),
-            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, 'Nombre Comercial'),
-            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, 'Sustancia Activa'),
-            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, 'Estado')
+            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, t('notebook.colRegNo')),
+            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, t('catalog.tradeName')),
+            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, t('catalog.activeSubstance')),
+            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, t('masters.status'))
           )
         ),
         React.createElement('tbody', null,
@@ -118,7 +121,7 @@ export const CatalogoPanel: React.FC = () => {
       );
     }
     if (fertSearched && fertResults.length === 0) {
-      return React.createElement('div', { className: 'text-center py-6 text-nkz-text-muted text-sm' }, 'No se encontraron fertilizantes');
+      return React.createElement('div', { className: 'text-center py-6 text-nkz-text-muted text-sm' }, t('catalog.noFertilisers'));
     }
     if (fertResults.length === 0) {
       return null;
@@ -127,10 +130,10 @@ export const CatalogoPanel: React.FC = () => {
       React.createElement('table', { className: 'w-full text-sm' },
         React.createElement('thead', null,
           React.createElement('tr', { className: 'bg-nkz-surface-sunken' },
-            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, 'Nº Registro'),
-            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, 'Nombre Comercial'),
+            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, t('notebook.colRegNo')),
+            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, t('catalog.tradeName')),
             React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, 'NPK'),
-            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, 'Estado')
+            React.createElement('th', { className: 'text-left px-3 py-2 font-medium text-nkz-text-secondary text-xs uppercase' }, t('masters.status'))
           )
         ),
         React.createElement('tbody', null,
@@ -160,14 +163,14 @@ export const CatalogoPanel: React.FC = () => {
   return React.createElement('div', { className: 'space-y-6' },
     // Section 1: ROPO Products
     React.createElement('div', { className: 'bg-nkz-surface rounded-lg shadow p-4' },
-      React.createElement('h3', { className: 'text-md font-semibold text-nkz-text-primary mb-3' }, 'Productos ROPO (Fitosanitarios)'),
+      React.createElement('h3', { className: 'text-md font-semibold text-nkz-text-primary mb-3' }, t('catalog.ropoTitle')),
       React.createElement('div', { className: 'flex gap-2 mb-3' },
         React.createElement('div', { className: 'relative flex-1' },
           React.createElement(Search, { className: 'absolute left-2 top-2.5 h-4 w-4 text-nkz-text-muted' }),
           React.createElement('input', {
             type: 'text',
             className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded pl-8 pr-3 py-2 w-full',
-            placeholder: 'Buscar por nombre, ingrediente o nº registro...',
+            placeholder: t('catalog.ropoSearchPlaceholder'),
             value: ropoTerm,
             onChange: (e: React.ChangeEvent<HTMLInputElement>) => setRopoTerm(e.target.value),
             onKeyDown: handleRopoKeyDown,
@@ -176,21 +179,21 @@ export const CatalogoPanel: React.FC = () => {
         React.createElement('button', {
           onClick: searchRopo,
           className: 'bg-nkz-accent-base text-nkz-text-on-accent px-4 py-2 rounded hover:bg-nkz-accent-strong text-sm',
-        }, 'Buscar')
+        }, t('common.search'))
       ),
       renderRopoTable()
     ),
 
     // Section 2: Fertilizer Products
     React.createElement('div', { className: 'bg-nkz-surface rounded-lg shadow p-4' },
-      React.createElement('h3', { className: 'text-md font-semibold text-nkz-text-primary mb-3' }, 'Productos Fertilizantes'),
+      React.createElement('h3', { className: 'text-md font-semibold text-nkz-text-primary mb-3' }, t('catalog.fertiliserTitle')),
       React.createElement('div', { className: 'flex gap-2 mb-3' },
         React.createElement('div', { className: 'relative flex-1' },
           React.createElement(Search, { className: 'absolute left-2 top-2.5 h-4 w-4 text-nkz-text-muted' }),
           React.createElement('input', {
             type: 'text',
             className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded pl-8 pr-3 py-2 w-full',
-            placeholder: 'Buscar por nombre o nº registro...',
+            placeholder: t('catalog.fertiliserSearchPlaceholder'),
             value: fertTerm,
             onChange: (e: React.ChangeEvent<HTMLInputElement>) => setFertTerm(e.target.value),
             onKeyDown: handleFertKeyDown,
@@ -199,7 +202,7 @@ export const CatalogoPanel: React.FC = () => {
         React.createElement('button', {
           onClick: searchFert,
           className: 'bg-nkz-accent-base text-nkz-text-on-accent px-4 py-2 rounded hover:bg-nkz-accent-strong text-sm',
-        }, 'Buscar')
+        }, t('common.search'))
       ),
       renderFertTable()
     )
