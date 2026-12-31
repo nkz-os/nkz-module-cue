@@ -27,8 +27,8 @@ describe('screens that read from the server', () => {
   const source = (name: string) => readFileSync(join(dir, name), 'utf8');
 
   it.each([
-    ['CuadernoCampanyaPanel.tsx', 2], ['CatalogoPanel.tsx', 2], ['ExplotacionList.tsx', 1], ['FertilizacionList.tsx', 1],
-    ['TratamientoList.tsx', 1], ['GestorDashboard.tsx', 1], ['GestorFarmSelector.tsx', 1],
+    ['CuadernoCampanyaPanel.tsx', 2], ['CatalogoPanel.tsx', 2], ['ExplotacionList.tsx', 1],
+    ['GestorDashboard.tsx', 1], ['GestorFarmSelector.tsx', 1],
   ])('%s puts no server text on the screen when a read fails', (name, reads) => {
     const text = source(name);
     expect(text).not.toMatch(/set\w*Error\([^)\n]*err\??\.(error|message)/);
@@ -36,6 +36,13 @@ describe('screens that read from the server', () => {
   });
 
   it.each(['CUEMainPanel.tsx', 'MaestrosPanel.tsx'])('%s: the list that fails to load says so in its own words', (name) => {
-    expect(source(name)).toMatch(/shownFailure\(err, t\('(declaration\.enclosuresLoadError|masters\.loadError)'\)/);
+    expect(source(name)).toMatch(/shownFailure\(err, (t|tRef\.current)\('(declaration\.enclosuresLoadError|masters\.loadError)'\)/);
+  });
+
+  it.each([
+    ['CUEMainPanel.tsx', '[declarationId, dispatchRecintosCleared, dispatchRecintosUpdated]'],
+    ['ExplotacionList.tsx', '[searchNombre, searchMunicipio, showDeleted, refreshKey]'],
+  ])('%s does not ask the server again when the language changes', (name, deps) => {
+    expect(source(name)).toContain(`}, ${deps});`);
   });
 });

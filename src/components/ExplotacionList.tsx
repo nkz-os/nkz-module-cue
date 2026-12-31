@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Search, Loader2, AlertCircle, Plus } from 'lucide-react';
 import { useTranslation } from '@nekazari/sdk';
 import { explotacionesApi } from '../services/cueApi';
@@ -11,6 +11,9 @@ interface ExplotacionListProps {
 
 export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNew }) => {
   const { t } = useTranslation('cue');
+  // The text of a failed read is taken when it fails: a change of language must not ask the server again.
+  const tRef = useRef(t);
+  tRef.current = t;
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -30,11 +33,11 @@ export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNe
       const data = await explotacionesApi.list(filters);
       setItems(Array.isArray(data) ? data : data?.data || []);
     } catch (err: any) {
-      setError(shownFailure(err, t('farmList.loadError'), 'farms not loaded'));
+      setError(shownFailure(err, tRef.current('farmList.loadError'), 'farms not loaded'));
     } finally {
       setLoading(false);
     }
-  }, [searchNombre, searchMunicipio, showDeleted, refreshKey, t]);
+  }, [searchNombre, searchMunicipio, showDeleted, refreshKey]);
 
   const handleRestore = (item: any) => {
     const id = item.id || item.orion_entity_id;

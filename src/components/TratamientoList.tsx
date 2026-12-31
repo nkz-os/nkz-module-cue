@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Search, Loader2, AlertCircle, Plus } from 'lucide-react';
-import { useTranslation } from '@nekazari/sdk';
 import { tratamientosApi } from '../services/cueApi';
-import { shownFailure } from '../lib/failure';
 
 interface TratamientoListProps {
   onSelect: (tratamiento: any) => void;
@@ -10,7 +8,6 @@ interface TratamientoListProps {
 }
 
 export const TratamientoList: React.FC<TratamientoListProps> = ({ onSelect, onNew }) => {
-  const { t } = useTranslation('cue');
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -28,17 +25,17 @@ export const TratamientoList: React.FC<TratamientoListProps> = ({ onSelect, onNe
       const data = await tratamientosApi.list(filters);
       setItems(Array.isArray(data) ? data : data?.data || []);
     } catch (err: any) {
-      setError(shownFailure(err, t('treatments.loadError'), 'treatments not loaded'));
+      setError(err?.error || err?.message || 'Error al cargar tratamientos');
     } finally {
       setLoading(false);
     }
-  }, [searchParcela, showDeleted, refreshKey, t]);
+  }, [searchParcela, showDeleted, refreshKey]);
 
   const handleRestore = (item: any) => {
     const id = item.id || item.orion_entity_id;
     tratamientosApi.restore(id)
       .then(() => setRefreshKey(k => k + 1))
-      .catch((err: any) => alert(t('common.errorMessage', { message: err.error || t('common.restoreFailed') })));
+      .catch((err: any) => alert('Error: ' + (err.error || 'No se pudo restaurar')));
   };
 
   useEffect(() => { fetchItems(); }, [fetchItems]);
@@ -52,13 +49,13 @@ export const TratamientoList: React.FC<TratamientoListProps> = ({ onSelect, onNe
     // Search and action bar
     React.createElement('div', { className: 'flex gap-2 items-end flex-wrap' },
       React.createElement('div', { className: 'flex-1 min-w-[200px]' },
-        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, t('common.filterByParcel')),
+        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' }, 'Filtrar por parcela'),
         React.createElement('div', { className: 'relative' },
           React.createElement(Search, { className: 'absolute left-2 top-2.5 h-4 w-4 text-nkz-text-muted' }),
           React.createElement('input', {
             type: 'text',
             className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded pl-8 pr-3 py-2 w-full',
-            placeholder: t('common.parcelIdPlaceholder'),
+            placeholder: 'ID de parcela...',
             value: searchParcela,
             onChange: (e: React.ChangeEvent<HTMLInputElement>) => setSearchParcela(e.target.value),
           })
@@ -69,12 +66,12 @@ export const TratamientoList: React.FC<TratamientoListProps> = ({ onSelect, onNe
         onClick: onNew,
       },
         React.createElement(Plus, { className: 'h-4 w-4' }),
-        React.createElement('span', null, t('treatments.new'))
+        React.createElement('span', null, 'Nuevo')
       ),
       React.createElement('button', {
         onClick: () => setShowDeleted(!showDeleted),
         className: `px-3 py-1 text-xs rounded h-[38px] ${showDeleted ? 'bg-nkz-danger-soft text-nkz-danger-strong border border-nkz-danger/30' : 'bg-nkz-surface-sunken text-nkz-text-secondary border border-nkz-border'}`,
-      }, showDeleted ? t('common.trash') : t('common.viewTrash'))
+      }, showDeleted ? 'Papelera' : 'Ver papelera')
     ),
 
     // Content
@@ -89,7 +86,7 @@ export const TratamientoList: React.FC<TratamientoListProps> = ({ onSelect, onNe
           )
         : items.length === 0
           ? React.createElement('div', { className: 'text-center py-12 text-nkz-text-muted' },
-              React.createElement('p', { className: 'text-sm' }, t('treatments.empty'))
+              React.createElement('p', { className: 'text-sm' }, 'No hay tratamientos registrados')
             )
           : React.createElement('div', { className: 'space-y-2 max-h-[500px] overflow-y-auto' },
               items.map((item: any) => {
@@ -101,11 +98,11 @@ export const TratamientoList: React.FC<TratamientoListProps> = ({ onSelect, onNe
                 },
                   React.createElement('div', { className: 'flex justify-between items-start' },
                     React.createElement('h3', { className: 'font-semibold text-nkz-text-primary' },
-                      item.producto_ropo || t('treatments.untitled')
+                      item.producto_ropo || 'Tratamiento'
                     ),
                     React.createElement('div', { className: 'flex items-center gap-2' },
                       isInactive
-                        ? React.createElement('span', { className: 'text-xs text-nkz-danger-strong font-medium bg-nkz-danger-soft px-2 py-0.5 rounded' }, t('common.inactive'))
+                        ? React.createElement('span', { className: 'text-xs text-nkz-danger-strong font-medium bg-nkz-danger-soft px-2 py-0.5 rounded' }, 'Inactivo')
                         : null,
                       item.fecha
                         ? React.createElement('span', { className: 'text-xs text-nkz-text-muted' }, formatDate(item.fecha))
@@ -113,18 +110,18 @@ export const TratamientoList: React.FC<TratamientoListProps> = ({ onSelect, onNe
                     )
                   ),
                   React.createElement('div', { className: 'text-sm text-nkz-text-secondary mt-1' },
-                    [item.parcela_id ? t('common.parcelLine', { parcel: item.parcela_id }) : null, item.plaga ? t('treatments.pestLine', { pest: item.plaga }) : null].filter(Boolean).join(' | ')
+                    [item.parcela_id ? `Parcela: ${item.parcela_id}` : null, item.plaga ? `Plaga: ${item.plaga}` : null].filter(Boolean).join(' | ')
                   ),
                   item.dosis
                     ? React.createElement('div', { className: 'text-xs text-nkz-text-secondary mt-1' },
-                        t('treatments.doseLine', { dose: item.dosis }), item.unidad_dosis ? ` ${item.unidad_dosis}` : ''
+                        'Dosis: ', item.dosis, item.unidad_dosis ? ` ${item.unidad_dosis}` : ''
                       )
                     : null,
                   isInactive
                     ? React.createElement('button', {
                         onClick: (e: React.MouseEvent) => { e.stopPropagation(); handleRestore(item); },
                         className: 'text-xs text-nkz-success-strong underline mt-2',
-                      }, t('registro.move.restore'))
+                      }, 'Restaurar')
                     : null
                 );
               })

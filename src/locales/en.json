@@ -133,16 +133,12 @@
     "error": "Error",
     "noData": "No data",
     "saving": "Saving...",
-    "update": "Update",
     "unnamed": "Unnamed",
     "inactive": "Inactive",
     "restoreFailed": "It could not be restored",
     "trash": "Bin",
     "viewTrash": "View bin",
-    "errorMessage": "Error: {{message}}",
-    "filterByParcel": "Filter by parcel",
-    "parcelIdPlaceholder": "Parcel ID...",
-    "parcelLine": "Parcel: {{parcel}}"
+    "errorMessage": "Error: {{message}}"
   },
   "registro": {
     "notice": "Electronic register of phytosanitary treatments (Regulation (EU) 2023/564). It shows the legal copy fixed when each treatment was recorded; only valid, complete treatments can be sent to SIEX.",
@@ -514,40 +510,6 @@
     "searchByName": "Search by name...",
     "filterByMunicipality": "Filter by municipality...",
     "empty": "No farms recorded"
-  },
-  "fertilisation": {
-    "typeMineral": "Mineral",
-    "typeOrganic": "Organic",
-    "typeManure": "Manure",
-    "typeSlurry": "Slurry",
-    "typeCompost": "Compost",
-    "parcelRequired": "The \"Parcel ID\" field is required",
-    "saveError": "Error saving the fertilization",
-    "titleEdit": "Edit fertilization",
-    "titleNew": "New fertilization",
-    "saved": "Fertilization saved",
-    "parcelId": "Parcel ID ",
-    "loadingParcels": "Loading parcels...",
-    "selectParcel": "-- Select parcel --",
-    "noCrop": "no crop",
-    "type": "Fertilizer type",
-    "rate": "Dose (kg/ha)",
-    "nitrogenContent": "N content (%)",
-    "phosphorusContent": "P content (%)",
-    "applicationDate": "Application date",
-    "loadError": "Error loading fertilizations",
-    "new": "New",
-    "empty": "No fertilizations recorded",
-    "untitled": "Fertilization",
-    "doseLine": "Dose: {{dose}} kg/ha"
-  },
-  "treatments": {
-    "loadError": "Error loading treatments",
-    "new": "New",
-    "empty": "No treatments recorded",
-    "untitled": "Treatment",
-    "pestLine": "Pest: {{pest}}",
-    "doseLine": "Dose: {{dose}}"
   },
   "declaration": {
     "selectFirst": "Select a declaration first",

@@ -133,16 +133,12 @@
     "error": "Error",
     "noData": "Sin datos",
     "saving": "Guardando...",
-    "update": "Actualizar",
     "unnamed": "Sin nombre",
     "inactive": "Inactivo",
     "restoreFailed": "No se pudo restaurar",
     "trash": "Papelera",
     "viewTrash": "Ver papelera",
-    "errorMessage": "Error: {{message}}",
-    "filterByParcel": "Filtrar por parcela",
-    "parcelIdPlaceholder": "ID de parcela...",
-    "parcelLine": "Parcela: {{parcel}}"
+    "errorMessage": "Error: {{message}}"
   },
   "registro": {
     "notice": "Registro electrónico de tratamientos fitosanitarios (Reglamento (UE) 2023/564). Se muestra la copia legal fijada al anotar cada tratamiento; solo los válidos y completos pueden enviarse a SIEX.",
@@ -514,40 +510,6 @@
     "searchByName": "Buscar por nombre...",
     "filterByMunicipality": "Filtrar por municipio...",
     "empty": "No hay explotaciones registradas"
-  },
-  "fertilisation": {
-    "typeMineral": "Mineral",
-    "typeOrganic": "Orgánico",
-    "typeManure": "Estiércol",
-    "typeSlurry": "Purín",
-    "typeCompost": "Compost",
-    "parcelRequired": "El campo \"Parcela ID\" es obligatorio",
-    "saveError": "Error al guardar la fertilización",
-    "titleEdit": "Editar Fertilización",
-    "titleNew": "Nueva Fertilización",
-    "saved": "Fertilización guardada correctamente",
-    "parcelId": "Parcela ID ",
-    "loadingParcels": "Cargando parcelas...",
-    "selectParcel": "-- Seleccionar parcela --",
-    "noCrop": "sin cultivo",
-    "type": "Tipo de fertilizante",
-    "rate": "Dosis (kg/ha)",
-    "nitrogenContent": "Contenido N (%)",
-    "phosphorusContent": "Contenido P (%)",
-    "applicationDate": "Fecha de aplicación",
-    "loadError": "Error al cargar fertilizaciones",
-    "new": "Nueva",
-    "empty": "No hay fertilizaciones registradas",
-    "untitled": "Fertilización",
-    "doseLine": "Dosis: {{dose}} kg/ha"
-  },
-  "treatments": {
-    "loadError": "Error al cargar tratamientos",
-    "new": "Nuevo",
-    "empty": "No hay tratamientos registrados",
-    "untitled": "Tratamiento",
-    "pestLine": "Plaga: {{pest}}",
-    "doseLine": "Dosis: {{dose}}"
   },
   "declaration": {
     "selectFirst": "Seleccione una declaración primero",

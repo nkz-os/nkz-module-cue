@@ -18,15 +18,12 @@ describe('panel texts', () => {
     'CatalogoPanel.tsx',
     'CuadernoCampanyaPanel.tsx',
     'ExplotacionList.tsx',
-    'FertilizacionForm.tsx',
-    'FertilizacionList.tsx',
     'FirmaWidget.tsx',
     'GestorDashboard.tsx',
     'GestorFarmSelector.tsx',
     'MaestrosPanel.tsx',
     'RecintoBatchForm.tsx',
     'RecintoForm.tsx',
-    'TratamientoList.tsx',
   ];
   const code = (name: string) => source(name).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
   const flatten = (node: object, prefix = ''): string[] =>

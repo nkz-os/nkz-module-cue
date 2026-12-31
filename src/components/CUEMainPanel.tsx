@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from '@nekazari/sdk';
 import { SlotShell } from '@nekazari/viewer-kit';
 import { Loader2, AlertCircle, Plus, Search } from 'lucide-react';
@@ -24,6 +24,9 @@ const cueAccent = { base: '#0891B2', soft: '#CFFAFE', strong: '#155E75' };
 
 export const CUEMainPanel: React.FC = () => {
   const { t } = useTranslation('cue');
+  // The text of a failed read is taken when it fails: a change of language must not ask the server again.
+  const tRef = useRef(t);
+  tRef.current = t;
   const [activeTab, setActiveTab] = useState<TabId>('cuaderno');
   const [selectedEntity, setSelectedEntity] = useState<any>(null);
   // Kept here so that going to the masters and back loses nothing typed.
@@ -136,11 +139,11 @@ export const CUEMainPanel: React.FC = () => {
         setRecintoListLoading(false);
       })
       .catch(function (err: any) {
-        setRecintoListError(shownFailure(err, t('declaration.enclosuresLoadError'), 'enclosures not loaded'));
+        setRecintoListError(shownFailure(err, tRef.current('declaration.enclosuresLoadError'), 'enclosures not loaded'));
         dispatchRecintosCleared();
         setRecintoListLoading(false);
       });
-  }, [declarationId, dispatchRecintosCleared, dispatchRecintosUpdated, t]);
+  }, [declarationId, dispatchRecintosCleared, dispatchRecintosUpdated]);
 
   useEffect(function () {
     if (activeTab === 'recintos' && declarationId.trim()) {

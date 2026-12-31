@@ -52,9 +52,9 @@ export const GestorFarmSelector: React.FC<GestorFarmSelectorProps> = ({ onSelect
       className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full text-sm'
     },
       React.createElement('option', { value: '' }, t('manager.selectPlaceholder')),
-      tenants.map(function (t: any) {
-        return React.createElement('option', { key: t.farmer_tenant, value: t.farmer_tenant },
-          (t.farmer_name || t.farmer_tenant)
+      tenants.map(function (tenant: any) {
+        return React.createElement('option', { key: tenant.farmer_tenant, value: tenant.farmer_tenant },
+          (tenant.farmer_name || tenant.farmer_tenant)
         );
       })
     )
