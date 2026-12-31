@@ -25,8 +25,8 @@
     "refresh": "Actualizar",
     "exportPdf": "Descargar PDF",
     "exportXlsx": "Descargar Excel",
-    "loadError": "Error al cargar el cuaderno de campaña",
-    "exportError": "Error al exportar el cuaderno",
+    "loadError": "Error al cargar el cuaderno de campaña; inténtelo más tarde",
+    "exportError": "Error al exportar el cuaderno; inténtelo más tarde",
     "kpiParcels": "Parcelas",
     "kpiSpraying": "Fitosanitarios",
     "kpiFertilization": "Fertilizaciones",
@@ -72,7 +72,7 @@
     "organicBadge": "Org."
   },
   "masters": {
-    "loadError": "No se pudieron cargar los datos maestros",
+    "loadError": "No se pudieron cargar los datos maestros; inténtelo más tarde",
     "romaTab": "Equipos ROMA (ITEAF)",
     "ropoTab": "Personal y Asesores ROPO",
     "equipmentName": "Nombre del equipo",
@@ -494,8 +494,8 @@
     }
   },
   "catalog": {
-    "ropoSearchError": "Error al buscar productos ROPO",
-    "fertiliserSearchError": "Error al buscar fertilizantes",
+    "ropoSearchError": "Error al buscar productos ROPO; inténtelo más tarde",
+    "fertiliserSearchError": "Error al buscar fertilizantes; inténtelo más tarde",
     "noRopoProducts": "No se encontraron productos ROPO",
     "noFertilisers": "No se encontraron fertilizantes",
     "tradeName": "Nombre Comercial",
@@ -506,7 +506,7 @@
     "fertiliserSearchPlaceholder": "Buscar por nombre o nº registro..."
   },
   "farmList": {
-    "loadError": "Error al cargar explotaciones",
+    "loadError": "Error al cargar explotaciones; inténtelo más tarde",
     "searchByName": "Buscar por nombre...",
     "filterByMunicipality": "Filtrar por municipio...",
     "empty": "No hay explotaciones registradas"
@@ -520,7 +520,7 @@
     "duplicated": "Declaración duplicada correctamente",
     "duplicateFailed": "No se pudo duplicar",
     "selectLineFirst": "Seleccione una línea de declaración primero",
-    "enclosuresLoadError": "Error al cargar recintos",
+    "enclosuresLoadError": "Error al cargar recintos; inténtelo más tarde",
     "noEnclosures": "No hay recintos para esta declaración",
     "newEnclosure": "Nuevo",
     "createBatch": "Crear en lote",
@@ -559,8 +559,8 @@
     "eligibleAreaShort": "Sup. Adm. (ha)"
   },
   "manager": {
-    "submissionsLoadError": "No se pudieron cargar los envíos",
-    "farmsLoadError": "No se pudieron cargar las explotaciones autorizadas",
+    "submissionsLoadError": "No se pudieron cargar los envíos; inténtelo más tarde",
+    "farmsLoadError": "No se pudieron cargar las explotaciones autorizadas; inténtelo más tarde",
     "title": "Gestoría — Autorizaciones",
     "intro": "Autorice a una gestoría para que pueda gestionar su cuaderno de campo y realizar envíos al IUWS en su nombre. Solo un gestor puede estar autorizado a la vez.",
     "none": "No hay gestores autorizados ni solicitudes pendientes.",

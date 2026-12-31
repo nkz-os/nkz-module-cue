@@ -25,8 +25,8 @@
     "refresh": "Refresh",
     "exportPdf": "Download PDF",
     "exportXlsx": "Download Excel",
-    "loadError": "Error loading campaign logbook",
-    "exportError": "Error exporting logbook",
+    "loadError": "Error loading campaign logbook; try again later",
+    "exportError": "Error exporting logbook; try again later",
     "kpiParcels": "Parcels",
     "kpiSpraying": "Spraying",
     "kpiFertilization": "Fertilization",
@@ -72,7 +72,7 @@
     "organicBadge": "Org."
   },
   "masters": {
-    "loadError": "The master data could not be loaded",
+    "loadError": "The master data could not be loaded; try again later",
     "romaTab": "ROMA Equipment (ITEAF)",
     "ropoTab": "ROPO Applicators & Advisors",
     "equipmentName": "Equipment name",
@@ -494,8 +494,8 @@
     }
   },
   "catalog": {
-    "ropoSearchError": "Error searching ROPO products",
-    "fertiliserSearchError": "Error searching fertilizers",
+    "ropoSearchError": "Error searching ROPO products; try again later",
+    "fertiliserSearchError": "Error searching fertilizers; try again later",
     "noRopoProducts": "No ROPO products found",
     "noFertilisers": "No fertilizers found",
     "tradeName": "Trade name",
@@ -506,7 +506,7 @@
     "fertiliserSearchPlaceholder": "Search by name or registration no...."
   },
   "farmList": {
-    "loadError": "Error loading farms",
+    "loadError": "Error loading farms; try again later",
     "searchByName": "Search by name...",
     "filterByMunicipality": "Filter by municipality...",
     "empty": "No farms recorded"
@@ -520,7 +520,7 @@
     "duplicated": "Declaration duplicated",
     "duplicateFailed": "It could not be duplicated",
     "selectLineFirst": "Select a declaration line first",
-    "enclosuresLoadError": "Error loading enclosures",
+    "enclosuresLoadError": "Error loading enclosures; try again later",
     "noEnclosures": "There are no enclosures for this declaration",
     "newEnclosure": "New",
     "createBatch": "Create in batch",
@@ -559,8 +559,8 @@
     "eligibleAreaShort": "Elig. area (ha)"
   },
   "manager": {
-    "submissionsLoadError": "The submissions could not be loaded",
-    "farmsLoadError": "The authorised farms could not be loaded",
+    "submissionsLoadError": "The submissions could not be loaded; try again later",
+    "farmsLoadError": "The authorised farms could not be loaded; try again later",
     "title": "Advisory — Authorisations",
     "intro": "Authorise an agency to manage your farm logbook and send submissions to IUWS on your behalf. Only one manager can be authorised at a time.",
     "none": "There are no authorised managers or pending requests.",

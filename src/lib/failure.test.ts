@@ -46,3 +46,18 @@ describe('screens that read from the server', () => {
     expect(source(name)).toContain(`}, ${deps});`);
   });
 });
+
+describe('texts shown when a read fails', () => {
+  const locales = join(dirname(fileURLToPath(import.meta.url)), '..', 'locales');
+  const texts = (lang: string) => JSON.parse(readFileSync(join(locales, `${lang}.json`), 'utf8'));
+  const keys = [
+    'catalog.fertiliserSearchError', 'catalog.ropoSearchError', 'declaration.enclosuresLoadError', 'farmList.loadError',
+    'manager.farmsLoadError', 'manager.submissionsLoadError', 'masters.loadError', 'notebook.exportError', 'notebook.loadError',
+  ];
+
+  it.each(keys)('%s tells the user to try again later, in both languages', (key) => {
+    const [section, name] = key.split('.');
+    expect(texts('es')[section][name]).toMatch(/inténtelo más tarde$/);
+    expect(texts('en')[section][name]).toMatch(/try again later$/);
+  });
+});
