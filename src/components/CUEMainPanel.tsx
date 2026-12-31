@@ -672,7 +672,7 @@ export const CUEMainPanel: React.FC = () => {
     React.createElement('div', { className: 'space-y-4' },
     // Module header
     React.createElement('div', { className: 'bg-nkz-surface rounded-lg shadow p-4' },
-      React.createElement('h2', { className: 'text-lg font-bold text-nkz-text-primary' }, 'CUE — Cuaderno de Campo'),
+      React.createElement('h2', { className: 'text-lg font-bold text-nkz-text-primary' }, t('module.panelTitle')),
       React.createElement('p', { className: 'text-sm text-nkz-text-muted mt-1' }, 'SIEX (RD 1054/2022)')
     ),
 
@@ -722,12 +722,11 @@ export const CUEMainPanel: React.FC = () => {
     // Submit section (Enviar a IUWS)
     // =========================================================================
     React.createElement('div', { className: 'bg-nkz-surface rounded-lg shadow p-4' },
-      React.createElement('h3', { className: 'text-md font-bold text-nkz-text-primary mb-3' }, 'Enviar a administración'),
+      React.createElement('h3', { className: 'text-md font-bold text-nkz-text-primary mb-3' }, t('submit.title')),
 
       // Vía B — Certificado personal flow
       React.createElement('p', { className: 'text-xs text-nkz-text-muted mb-3' },
-        'Vía B — Certificado personal: si la entidad habilitada no tiene sello de empresa, ',
-        'suba su certificado digital (.p12/.pfx) para firma mTLS ante IUWS.'
+        t('submit.personalCertificate')
       ),
 
       // Farm selector dropdown (replaces manual UUID entry)
@@ -767,7 +766,7 @@ export const CUEMainPanel: React.FC = () => {
           disabled: !submitFarmId.trim() || submitLoading,
           className: 'w-full px-4 py-2.5 bg-nkz-accent-base text-nkz-text-on-accent rounded-lg hover:bg-nkz-accent-strong text-sm font-medium disabled:opacity-50',
         },
-          submitLoading ? 'Enviando...' : 'Enviar a IUWS'
+          submitLoading ? t('submit.sending') : t('submit.send')
         )
       ),
 
@@ -780,13 +779,13 @@ export const CUEMainPanel: React.FC = () => {
       // Success alert
       submitResult && React.createElement('div', { className: 'mt-3 bg-nkz-success-soft border border-nkz-success/30 rounded p-3' },
         React.createElement('div', { className: 'flex items-center gap-2' },
-          React.createElement('span', { className: 'text-nkz-success-strong text-sm font-medium' }, '✓ Enviado correctamente'),
+          React.createElement('span', { className: 'text-nkz-success-strong text-sm font-medium' }, t('submit.sent')),
           React.createElement('span', { className: 'text-nkz-success-strong text-xs' },
-            'Ticket: ' + (submitResult.idTicket || 'pendiente')
+            t('submit.ticket', { ticket: submitResult.idTicket || t('submit.ticketPending') })
           )
         ),
         submitResult.comunidad && React.createElement('div', { className: 'text-xs text-nkz-success-strong mt-1' },
-          'Comunidad: ' + submitResult.comunidad
+          t('submit.community', { community: submitResult.comunidad })
         )
       )
     )

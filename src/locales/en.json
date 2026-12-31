@@ -1,5 +1,6 @@
 {
   "module": {
+    "panelTitle": "CUE — Farm Logbook",
     "name": "Farm Logbook",
     "description": "Single Farm Logbook — SIEX (RD 1054/2022)"
   },
@@ -84,8 +85,30 @@
     "expiry": "Expiry"
   },
   "submit": {
+    "title": "Send to the administration",
+    "personalCertificate": "Route B — Personal certificate: if the authorised entity has no company seal, upload its digital certificate (.p12/.pfx) to sign over mTLS before IUWS.",
+    "send": "Send to IUWS",
+    "sending": "Sending...",
+    "sent": "✓ Sent",
+    "ticket": "Ticket: {{ticket}}",
+    "ticketPending": "pending",
+    "community": "Region: {{community}}",
     "selectFarm": "Farm to submit",
     "selectFarmPlaceholder": "-- Select farm --"
+  },
+  "signature": {
+    "title": "Electronic signature (AutoFirma)",
+    "onlyPkcs12": "Only PKCS#12 files (.p12 or .pfx) are accepted",
+    "tooLarge": "The file cannot be larger than 10 MB",
+    "readError": "The file could not be read",
+    "loaded": "✓ Certificate loaded",
+    "remove": "Remove",
+    "inServerMemory": "Certificate in the server's memory...",
+    "fileLabel": "Digital certificate (.p12 / .pfx)",
+    "passwordLabel": "Certificate password",
+    "passwordPlaceholder": "Certificate password...",
+    "passwordNeeded": "Enter the password to activate the certificate",
+    "transport": "The certificate is sent encrypted (HTTPS) and removed from the server's memory after sending. It is never stored on disk."
   },
   "common": {
     "save": "Save",

@@ -1,5 +1,6 @@
 {
   "module": {
+    "panelTitle": "CUE — Cuaderno de Campo",
     "name": "Cuaderno de Campo",
     "description": "Cuaderno de Explotación Único — SIEX (RD 1054/2022)"
   },
@@ -84,8 +85,30 @@
     "expiry": "Caducidad"
   },
   "submit": {
+    "title": "Enviar a administración",
+    "personalCertificate": "Vía B — Certificado personal: si la entidad habilitada no tiene sello de empresa, suba su certificado digital (.p12/.pfx) para firma mTLS ante IUWS.",
+    "send": "Enviar a IUWS",
+    "sending": "Enviando...",
+    "sent": "✓ Enviado correctamente",
+    "ticket": "Ticket: {{ticket}}",
+    "ticketPending": "pendiente",
+    "community": "Comunidad: {{community}}",
     "selectFarm": "Explotación a enviar",
     "selectFarmPlaceholder": "-- Seleccionar explotación --"
+  },
+  "signature": {
+    "title": "Firma electrónica (AutoFirma)",
+    "onlyPkcs12": "Solo se admiten archivos PKCS#12 (.p12 o .pfx)",
+    "tooLarge": "El archivo no puede superar 10 MB",
+    "readError": "Error al leer el archivo",
+    "loaded": "✓ Certificado cargado",
+    "remove": "Quitar",
+    "inServerMemory": "Certificado en memoria RAM del servidor...",
+    "fileLabel": "Certificado digital (.p12 / .pfx)",
+    "passwordLabel": "Contraseña del certificado",
+    "passwordPlaceholder": "Contraseña del certificado...",
+    "passwordNeeded": "Introduzca la contraseña para activar el certificado",
+    "transport": "El certificado se transmite cifrado (HTTPS) y se elimina de la memoria del servidor tras el envío. Nunca se almacena en disco."
   },
   "common": {
     "save": "Guardar",

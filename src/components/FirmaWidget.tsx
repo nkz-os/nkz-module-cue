@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { useTranslation } from '@nekazari/sdk';
 
 interface FirmaWidgetProps {
   onCertLoaded: (certB64: string, password: string) => void;
@@ -13,6 +14,7 @@ export const FirmaWidget: React.FC<FirmaWidgetProps> = ({
   certLoaded,
   loading,
 }) => {
+  const { t } = useTranslation('cue');
   const [fileName, setFileName] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -30,14 +32,14 @@ export const FirmaWidget: React.FC<FirmaWidgetProps> = ({
 
     const ext = file.name.split('.').pop()?.toLowerCase();
     if (ext !== 'p12' && ext !== 'pfx') {
-      setError('Solo se admiten archivos PKCS#12 (.p12 o .pfx)');
+      setError(t('signature.onlyPkcs12'));
       setFileName(null);
       if (fileRef.current) fileRef.current.value = '';
       return;
     }
 
     if (file.size > 10 * 1024 * 1024) {
-      setError('El archivo no puede superar 10 MB');
+      setError(t('signature.tooLarge'));
       setFileName(null);
       if (fileRef.current) fileRef.current.value = '';
       return;
@@ -54,7 +56,7 @@ export const FirmaWidget: React.FC<FirmaWidgetProps> = ({
       }
     };
     reader.onerror = () => {
-      setError('Error al leer el archivo');
+      setError(t('signature.readError'));
       setFileName(null);
     };
     reader.readAsDataURL(file);
@@ -87,26 +89,26 @@ export const FirmaWidget: React.FC<FirmaWidgetProps> = ({
   if (certLoaded && fileName) {
     return React.createElement('div', { className: 'bg-nkz-success-soft border border-nkz-success/30 rounded p-3' },
       React.createElement('div', { className: 'flex items-center gap-2' },
-        React.createElement('span', { className: 'text-nkz-success-strong text-sm font-medium' }, '✓ Certificado cargado'),
+        React.createElement('span', { className: 'text-nkz-success-strong text-sm font-medium' }, t('signature.loaded')),
         React.createElement('span', { className: 'text-nkz-success-strong text-xs' }, fileName),
         !loading && React.createElement('button', {
           onClick: handleClear,
           className: 'ml-auto text-xs text-nkz-danger-strong underline'
-        }, 'Quitar')
+        }, t('signature.remove'))
       ),
-      loading && React.createElement('div', { className: 'text-nkz-success-strong text-xs mt-1' }, 'Certificado en memoria RAM del servidor...')
+      loading && React.createElement('div', { className: 'text-nkz-success-strong text-xs mt-1' }, t('signature.inServerMemory'))
     );
   }
 
   // Default state — file picker + password
   return React.createElement('div', { className: 'bg-nkz-warning-soft border border-nkz-warning/30 rounded p-3 space-y-3' },
-    React.createElement('div', { className: 'text-sm font-medium text-nkz-warning-strong' }, 'Firma electrónica (AutoFirma)'),
+    React.createElement('div', { className: 'text-sm font-medium text-nkz-warning-strong' }, t('signature.title')),
 
     error && React.createElement('div', { className: 'bg-nkz-danger-soft text-nkz-danger-strong text-xs p-2 rounded' }, error),
 
     // File input
     React.createElement('div', null,
-      React.createElement('label', { className: 'block text-xs text-nkz-warning-strong mb-1' }, 'Certificado digital (.p12 / .pfx)'),
+      React.createElement('label', { className: 'block text-xs text-nkz-warning-strong mb-1' }, t('signature.fileLabel')),
       React.createElement('input', {
         ref: fileRef,
         type: 'file',
@@ -118,22 +120,22 @@ export const FirmaWidget: React.FC<FirmaWidgetProps> = ({
 
     // Password
     fileName && React.createElement('div', null,
-      React.createElement('label', { className: 'block text-xs text-nkz-warning-strong mb-1' }, 'Contraseña del certificado'),
+      React.createElement('label', { className: 'block text-xs text-nkz-warning-strong mb-1' }, t('signature.passwordLabel')),
       React.createElement('input', {
         type: 'password',
         value: password,
         onChange: handlePasswordChange,
-        placeholder: 'Contraseña del certificado...',
+        placeholder: t('signature.passwordPlaceholder'),
         className: 'border border-nkz-warning/30 rounded px-3 py-2 w-full text-sm'
       })
     ),
 
     fileName && !password && React.createElement('div', { className: 'text-xs text-nkz-warning-strong' },
-      'Introduzca la contraseña para activar el certificado'
+      t('signature.passwordNeeded')
     ),
 
     React.createElement('p', { className: 'text-xs text-nkz-warning-strong' },
-      'El certificado se transmite cifrado (HTTPS) y se elimina de la memoria del servidor tras el envío. Nunca se almacena en disco.'
+      t('signature.transport')
     )
   );
 };
