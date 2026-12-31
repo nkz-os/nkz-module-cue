@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Search, Loader2, AlertCircle, Plus } from 'lucide-react';
 import { useTranslation } from '@nekazari/sdk';
 import { explotacionesApi } from '../services/cueApi';
+import { shownFailure } from '../lib/failure';
 
 interface ExplotacionListProps {
   onSelect: (explotacion: any) => void;
@@ -29,7 +30,7 @@ export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNe
       const data = await explotacionesApi.list(filters);
       setItems(Array.isArray(data) ? data : data?.data || []);
     } catch (err: any) {
-      setError(err?.error || err?.message || t('farmList.loadError'));
+      setError(shownFailure(err, t('farmList.loadError'), 'farms not loaded'));
     } finally {
       setLoading(false);
     }

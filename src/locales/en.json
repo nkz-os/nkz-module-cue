@@ -72,6 +72,7 @@
     "organicBadge": "Org."
   },
   "masters": {
+    "loadError": "The master data could not be loaded",
     "romaTab": "ROMA Equipment (ITEAF)",
     "ropoTab": "ROPO Applicators & Advisors",
     "equipmentName": "Equipment name",
@@ -596,6 +597,8 @@
     "eligibleAreaShort": "Elig. area (ha)"
   },
   "manager": {
+    "submissionsLoadError": "The submissions could not be loaded",
+    "farmsLoadError": "The authorised farms could not be loaded",
     "title": "Advisory — Authorisations",
     "intro": "Authorise an agency to manage your farm logbook and send submissions to IUWS on your behalf. Only one manager can be authorised at a time.",
     "none": "There are no authorised managers or pending requests.",

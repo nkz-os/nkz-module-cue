@@ -15,6 +15,7 @@ import { recintosApi, declaracionesApi, explotacionesApi, firmaApi, submissionsA
 import { FirmaWidget } from './FirmaWidget';
 import { GestorDashboard } from './GestorDashboard';
 import { GestorFarmSelector } from './GestorFarmSelector';
+import { shownFailure } from '../lib/failure';
 
 type TabId = 'cuaderno' | 'registro' | 'maestros' | 'explotaciones' | 'catalogos' | 'recintos' | 'comunidades' | 'gestoria';
 type ViewMode = 'list' | 'create' | 'edit';
@@ -135,7 +136,7 @@ export const CUEMainPanel: React.FC = () => {
         setRecintoListLoading(false);
       })
       .catch(function (err: any) {
-        setRecintoListError(err?.error || err?.message || t('declaration.enclosuresLoadError'));
+        setRecintoListError(shownFailure(err, t('declaration.enclosuresLoadError'), 'enclosures not loaded'));
         dispatchRecintosCleared();
         setRecintoListLoading(false);
       });

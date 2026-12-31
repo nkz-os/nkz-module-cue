@@ -72,6 +72,7 @@
     "organicBadge": "Org."
   },
   "masters": {
+    "loadError": "No se pudieron cargar los datos maestros",
     "romaTab": "Equipos ROMA (ITEAF)",
     "ropoTab": "Personal y Asesores ROPO",
     "equipmentName": "Nombre del equipo",
@@ -596,6 +597,8 @@
     "eligibleAreaShort": "Sup. Adm. (ha)"
   },
   "manager": {
+    "submissionsLoadError": "No se pudieron cargar los envíos",
+    "farmsLoadError": "No se pudieron cargar las explotaciones autorizadas",
     "title": "Gestoría — Autorizaciones",
     "intro": "Autorice a una gestoría para que pueda gestionar su cuaderno de campo y realizar envíos al IUWS en su nombre. Solo un gestor puede estar autorizado a la vez.",
     "none": "No hay gestores autorizados ni solicitudes pendientes.",

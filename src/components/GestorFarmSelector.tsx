@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from '@nekazari/sdk';
+import { shownFailure } from '../lib/failure';
 
 interface GestorFarmSelectorProps {
   onSelectFarm: (tenantId: string, farmerName: string) => void;
@@ -17,7 +18,7 @@ export const GestorFarmSelector: React.FC<GestorFarmSelectorProps> = ({ onSelect
     fetch(apiUrl + '/api/cue/gestor/tenants', { credentials: 'include' })
       .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(data => { setTenants(Array.isArray(data) ? data : []); setLoading(false); })
-      .catch(err => { setError(err.message); setLoading(false); });
+      .catch(err => { setError(shownFailure(err, t('manager.farmsLoadError'), 'authorised farms not loaded')); setLoading(false); });
   }, []);
 
   const handleSelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -33,7 +34,7 @@ export const GestorFarmSelector: React.FC<GestorFarmSelectorProps> = ({ onSelect
   }
 
   if (error) {
-    return React.createElement('div', { className: 'p-4 bg-nkz-danger-soft text-nkz-danger-strong text-sm rounded' }, t('common.errorMessage', { message: error }));
+    return React.createElement('div', { className: 'p-4 bg-nkz-danger-soft text-nkz-danger-strong text-sm rounded' }, error);
   }
 
   if (tenants.length === 0) {

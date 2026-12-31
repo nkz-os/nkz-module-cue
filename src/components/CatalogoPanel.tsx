@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Search, Loader2, AlertCircle } from 'lucide-react';
 import { useTranslation } from '@nekazari/sdk';
 import { catalogosApi } from '../services/cueApi';
+import { shownFailure } from '../lib/failure';
 
 export const CatalogoPanel: React.FC = () => {
   const { t } = useTranslation('cue');
@@ -28,7 +29,7 @@ export const CatalogoPanel: React.FC = () => {
       const data = await catalogosApi.productosRopo({ nombre: ropoTerm.trim() });
       setRopoResults(Array.isArray(data) ? data : data?.data || []);
     } catch (err: any) {
-      setRopoError(err?.error || err?.message || t('catalog.ropoSearchError'));
+      setRopoError(shownFailure(err, t('catalog.ropoSearchError'), 'product search failed'));
       setRopoResults([]);
     } finally {
       setRopoLoading(false);
@@ -44,7 +45,7 @@ export const CatalogoPanel: React.FC = () => {
       const data = await catalogosApi.productosFertilizantes({ nombre: fertTerm.trim() });
       setFertResults(Array.isArray(data) ? data : data?.data || []);
     } catch (err: any) {
-      setFertError(err?.error || err?.message || t('catalog.fertiliserSearchError'));
+      setFertError(shownFailure(err, t('catalog.fertiliserSearchError'), 'fertiliser search failed'));
       setFertResults([]);
     } finally {
       setFertLoading(false);

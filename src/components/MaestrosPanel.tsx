@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from '@nekazari/sdk';
 import { Loader2, Plus, Trash2, AlertCircle } from 'lucide-react';
 import { maestrosApi } from '../services/cueApi';
+import { shownFailure } from '../lib/failure';
 
 type SubTab = 'roma' | 'ropo';
 
@@ -37,7 +38,7 @@ export const MaestrosPanel: React.FC = () => {
       setEquipos(Array.isArray(eq) ? eq : []);
       setAplicadores(Array.isArray(ap) ? ap : []);
     } catch (err: any) {
-      setError(err?.error || err?.message || t('common.error'));
+      setError(shownFailure(err, t('masters.loadError'), 'masters not loaded'));
     } finally {
       setLoading(false);
     }

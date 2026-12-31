@@ -22,11 +22,20 @@ describe('shownFailure', () => {
   });
 });
 
-describe('campaign logbook panel', () => {
-  const panel = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'components', 'CuadernoCampanyaPanel.tsx'), 'utf8');
+describe('screens that read from the server', () => {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'components');
+  const source = (name: string) => readFileSync(join(dir, name), 'utf8');
 
-  it('puts no server text on the screen when loading or exporting fails', () => {
-    expect(panel).not.toMatch(/setError\([^)]*err\??\.(error|message)/);
-    expect(panel.match(/setError\(shownFailure\(/g)).toHaveLength(2);
+  it.each([
+    ['CuadernoCampanyaPanel.tsx', 2], ['CatalogoPanel.tsx', 2], ['ExplotacionList.tsx', 1], ['FertilizacionList.tsx', 1],
+    ['TratamientoList.tsx', 1], ['GestorDashboard.tsx', 1], ['GestorFarmSelector.tsx', 1],
+  ])('%s puts no server text on the screen when a read fails', (name, reads) => {
+    const text = source(name);
+    expect(text).not.toMatch(/set\w*Error\([^)\n]*err\??\.(error|message)/);
+    expect(text.match(/shownFailure\(/g)).toHaveLength(reads);
+  });
+
+  it.each(['CUEMainPanel.tsx', 'MaestrosPanel.tsx'])('%s: the list that fails to load says so in its own words', (name) => {
+    expect(source(name)).toMatch(/shownFailure\(err, t\('(declaration\.enclosuresLoadError|masters\.loadError)'\)/);
   });
 });

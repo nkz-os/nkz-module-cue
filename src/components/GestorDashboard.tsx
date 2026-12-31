@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from '@nekazari/sdk';
+import { shownFailure } from '../lib/failure';
 
 interface GestorDashboardProps {
   onSelectSubmission?: (submission: any) => void;
@@ -26,7 +27,7 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
     fetch(url, { credentials: 'include' })
       .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(data => { setSubmissions(Array.isArray(data) ? data : []); setLoading(false); })
-      .catch(err => { setError(err.message); setLoading(false); });
+      .catch(err => { setError(shownFailure(err, t('manager.submissionsLoadError'), 'submissions not loaded')); setLoading(false); });
   };
 
   useEffect(() => { fetchSubmissions(); }, [estadoFilter, farmerFilter]);
@@ -51,7 +52,7 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
   // Error state
   if (error) {
     return React.createElement('div', { className: 'p-4' },
-      React.createElement('div', { className: 'bg-nkz-danger-soft text-nkz-danger-strong p-3 rounded text-sm' }, t('common.errorMessage', { message: error })),
+      React.createElement('div', { className: 'bg-nkz-danger-soft text-nkz-danger-strong p-3 rounded text-sm' }, error),
       React.createElement('button', {
         onClick: fetchSubmissions,
         className: 'mt-2 text-sm text-nkz-info-strong hover:underline'
