@@ -422,3 +422,47 @@ def test_one_enclosure_refuses_an_unusable_id(client, broker, h, bad):
     r = client.post(f'{API}/recintos', json={**_row(0, DECL), 'id': bad}, headers=h)
     assert r.status_code == 400 and r.get_json() == {'error': 'invalid_reference'}
     assert not _writes(broker)
+
+
+OTHER_SHAPE = {"type": "Polygon", "coordinates": [[[-1.7, 42.8], [-1.69, 42.8], [-1.69, 42.81], [-1.7, 42.8]]]}
+
+
+@pytest.mark.parametrize('first, again, stored', [
+    ({'superficie_admisible_ha': 1.5}, {'superficie_admisible_ha': 2.0}, 2.0),   # changed before the retry
+    ({}, {'superficie_admisible_ha': 2.0}, 2.0),                                 # added before the retry
+    ({'superficie_admisible_ha': 1.5}, {}, None),                                # cleared before the retry
+    ({'superficie_admisible_ha': 1.5}, {'superficie_admisible_ha': 1.5}, 1.5),   # the same
+])
+def test_a_retry_saves_the_area_sent_last_never_an_older_one(client, broker, h, monkeypatch, first, again, stored):
+    row = _row(0, DECL)
+    real = _timeout_after_saving(monkeypatch)
+    client.post(f'{API}/recintos/batch', json={'recintos': [{**row, **first}]}, headers=h)
+    monkeypatch.setattr(cue_api, 'create_entity', real)
+    r = client.post(f'{API}/recintos/batch', json={'recintos': [{**row, **again}]}, headers=h)
+    assert r.status_code == 201 and r.get_json()['results'][0]['status'] == 'already_saved'
+    e = broker.entity('acme', 'urn:ngsi-ld:SigpacEnclosure:acme:b0')
+    assert cue_api._area_value(e.get('eligibleArea')) == stored
+    assert _count(broker) == 1
+
+
+def test_a_retry_of_one_enclosure_saves_the_shape_and_area_sent_last(client, broker, h, monkeypatch):
+    body = {**_row(0, DECL), 'id': 'pick-2', 'superficie_admisible_ha': 1.5}
+    real = _timeout_after_saving(monkeypatch)
+    client.post(f'{API}/recintos', json=body, headers=h)
+    monkeypatch.setattr(cue_api, 'create_entity', real)
+    r = client.post(f'{API}/recintos', json={**body, 'geometria': OTHER_SHAPE, 'superficie_admisible_ha': 3.0},
+                    headers=h)
+    assert r.status_code == 200, r.get_json()
+    e = broker.entity('acme', 'urn:ngsi-ld:SigpacEnclosure:acme:pick-2')
+    assert e['location']['value'] == OTHER_SHAPE and cue_api._area_value(e['eligibleArea']) == 3.0
+
+
+def test_a_retry_whose_correction_cannot_be_written_is_not_saved(client, broker, h, monkeypatch):
+    row = _row(0, DECL)
+    real = _timeout_after_saving(monkeypatch)
+    client.post(f'{API}/recintos/batch', json={'recintos': [{**row, 'superficie_admisible_ha': 1.5}]}, headers=h)
+    monkeypatch.setattr(cue_api, 'create_entity', real)
+    broker.fail[('POST', '/attrs')] = 500
+    r = client.post(f'{API}/recintos/batch', json={'recintos': [{**row, 'superficie_admisible_ha': 2.0}]}, headers=h)
+    assert r.status_code == 503
+    assert r.get_json()['error_details'] == [{'index': 0, 'id': 'b0', 'error': 'broker_unavailable'}]

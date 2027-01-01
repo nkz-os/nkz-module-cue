@@ -25,7 +25,7 @@ from .common.db import get_postgres_url
 from .orion_client import (
     _entity_uri, _property, _relationship, _geo_property,
     create_entity, get_entity, get_entity_by_uri, query_entities, update_entity, delete_entity,
-    update_entity_by_uri, append_attrs_by_uri, has_null,
+    update_entity_by_uri, append_attrs_by_uri, delete_attr, has_null,
     ACTIVE_Q, OrionReadError, SourceReadError, query_all,
 )
 from .common.tenant_utils import normalize_tenant_id
@@ -327,16 +327,42 @@ def _refuse_nulls(body: dict, keys) -> None:
 _SAFE_ID = re.compile(r'^[A-Za-z0-9_-]+$')  # a row id the module may give an entity (as orion_client checks)
 
 
-def _same_enclosure(tenant: str, enclosure_id: str, decl_uri, reference) -> bool:
-    """Whether the enclosure already stored under ``enclosure_id`` is this one: active, under the same declaration
-    and with the same SIGPAC reference. A save sent again (its first answer was lost) finds it saved; any other
-    enclosure under that id is a conflict. A broker that gives no answer: 503."""
-    status, stored = get_entity_by_uri(tenant, _entity_uri('SigpacEnclosure', tenant, enclosure_id))
+def _geometry(node):
+    """A GeoJSON geometry from a key-values value (the geometry itself) or a GeoProperty ``{"type", "value"}``."""
+    if isinstance(node, dict) and node.get('type') == 'GeoProperty':
+        return node.get('value')
+    return node
+
+
+def _taken_id(tenant: str, enclosure_id: str, attributes: dict) -> bool:
+    """A create answered 409: whether the enclosure stored under ``enclosure_id`` is this one, sent again after
+    its first answer was lost. The same one is active, under the same declaration and with the same SIGPAC
+    reference; anything else is a conflict (False). When it is the same, what was sent last is what counts: an
+    area or a shape changed since the lost answer is written now (the person saw it on screen), so "saved"
+    never hides an older value. A broker that gives no answer: 503."""
+    uri = _entity_uri('SigpacEnclosure', tenant, enclosure_id)
+    status, stored = get_entity_by_uri(tenant, uri)
     if status != 200 or not isinstance(stored, dict):
         raise _BrokerError(503)
-    return (_plain(stored.get('isActive')) is not False
-            and _plain(stored.get('hasAgriCropDeclaration')) == decl_uri
-            and _plain(stored.get('sigpacReference')) == reference)
+    if not (_plain(stored.get('isActive')) is not False
+            and _plain(stored.get('hasAgriCropDeclaration')) == _plain(attributes.get('hasAgriCropDeclaration'))
+            and _plain(stored.get('sigpacReference')) == _plain(attributes.get('sigpacReference'))):
+        return False
+    set_whole = {}
+    if _geometry(stored.get('location')) != _geometry(attributes.get('location')):
+        set_whole['location'] = attributes['location']
+    sent_area = attributes.get('eligibleArea')
+    if sent_area and _area_value(stored.get('eligibleArea')) != _area_value(sent_area):
+        set_whole['eligibleArea'] = sent_area
+    if set_whole:
+        status, _ = append_attrs_by_uri(tenant, uri, set_whole)
+        if status not in (200, 204):
+            raise _BrokerError(503)
+    if not sent_area and stored.get('eligibleArea') is not None:
+        status, _ = delete_attr('SigpacEnclosure', tenant, enclosure_id, 'eligibleArea')
+        if status not in (200, 204, 404):
+            raise _BrokerError(503)
+    return True
 
 
 def _plain(node):
@@ -911,9 +937,8 @@ def create_recintos_batch():
             errors.append({'index': i, 'id': recinto_id, 'error': 'broker_unavailable'})
         elif status == 409:
             # The id is taken. The same enclosure (a retry whose first answer was lost) counts as saved.
-            decl_uri = _plain(attributes.get('hasAgriCropDeclaration'))
             try:
-                same = _same_enclosure(tenant, recinto_id, decl_uri, recinto_data.get('referencia_sigpac', ''))
+                same = _taken_id(tenant, recinto_id, attributes)
             except _BrokerError:
                 lost = True
                 errors.append({'index': i, 'id': recinto_id, 'error': 'broker_unavailable'})
@@ -984,8 +1009,7 @@ def create_recinto():
     status, resp = create_entity('SigpacEnclosure', tenant, enclosure_id, attributes)
     created = status in (201, 204)
     if status == 409 and given_id:
-        if not _same_enclosure(tenant, enclosure_id, _plain(attributes.get('hasAgriCropDeclaration')),
-                               body.get('referencia_sigpac', '')):
+        if not _taken_id(tenant, enclosure_id, attributes):
             return jsonify({'error': 'id_conflict'}), 409
     elif not created:
         if status >= 500:

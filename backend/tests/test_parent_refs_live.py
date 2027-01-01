@@ -102,3 +102,20 @@ def test_a_row_sent_again_with_the_same_id_is_saved_once(client, monkeypatch, te
     r = client.post(f'{API}/recintos', json={**row, 'id': row['id'] + 's'}, headers=h)
     assert r.status_code == 200
     assert len(_enclosures(a)) == 2
+
+
+def test_a_retry_saves_the_area_sent_last(client, monkeypatch, tenants):
+    a, _ = tenants
+    h = user_headers(monkeypatch, a)
+    decl = client.post(f'{API}/declaraciones', json={'campanya': 2027, 'cultivo': 'trigo'}, headers=h).get_json()['id']
+    row = {'id': f'r{uuid.uuid4().hex[:8]}', 'referencia_sigpac': '31:1:0:0:1:2:4', 'geometria': POLYGON,
+           'declaracion_id': decl, 'superficie_admisible_ha': 1.5}
+    uri = f'urn:ngsi-ld:SigpacEnclosure:{a}:{row["id"]}'
+    assert client.post(f'{API}/recintos/batch', json={'recintos': [row]}, headers=h).status_code == 201
+    r = client.post(f'{API}/recintos/batch', json={'recintos': [{**row, 'superficie_admisible_ha': 2.0}]}, headers=h)
+    assert r.status_code == 201 and r.get_json()['results'][0]['status'] == 'already_saved'
+    assert _raw(a, uri)[1]['eligibleArea']['value'] == 2.0
+    del row['superficie_admisible_ha']
+    r = client.post(f'{API}/recintos/batch', json={'recintos': [row]}, headers=h)
+    assert r.status_code == 201 and 'eligibleArea' not in _raw(a, uri)[1]
+    assert len(_enclosures(a)) == 1
