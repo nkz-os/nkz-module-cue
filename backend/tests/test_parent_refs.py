@@ -1,0 +1,308 @@
+"""A child is written under its parent only if that parent exists, is of the session's organisation and is active.
+
+Enclosures under a crop declaration, declarations under a parcel, parcels under a farm, and the copy of a
+declaration. A broker that gives no answer is 503 ``broker_unavailable``, never "not found". An edit checks
+the parent only when it changes. Against tests/fake_broker.py (one store per tenant header, key-values reads).
+"""
+from urllib.parse import quote
+
+import pytest
+
+from app import cue_api
+from app.cue_api import app
+from tests import fake_broker
+from tests.auth_helpers import user_headers
+
+API = '/api/modules/cue'
+POLYGON = {"type": "Polygon", "coordinates": [[[-1.6, 42.8], [-1.59, 42.8], [-1.59, 42.81], [-1.6, 42.8]]]}
+DECL = 'urn:ngsi-ld:AgriCropDeclaration:acme:d1'
+GONE = 'urn:ngsi-ld:AgriCropDeclaration:acme:d-gone'
+PARCEL = 'urn:ngsi-ld:AgriParcel:0b7e6f1c-2d3a-4c5b-9e8f-1a2b3c4d5e6f'   # platform shape: no isActive, no tenantId
+OLD_PARCEL = 'urn:ngsi-ld:AgriParcel:acme:p-gone'
+FARM = 'urn:ngsi-ld:AgriFarm:current:1767225600000'
+OLD_FARM = 'urn:ngsi-ld:AgriFarm:acme:f-gone'
+ENCL = 'urn:ngsi-ld:SigpacEnclosure:acme:e1'
+
+
+def _prop(v):
+    return {'type': 'Property', 'value': v}
+
+
+def _rel(o):
+    return {'type': 'Relationship', 'object': o}
+
+
+def _decl(uri, active=True, parcel=PARCEL, tenant='acme'):
+    return {'id': uri, 'type': 'AgriCropDeclaration', 'campaignYear': _prop(2027), 'declaredCrop': _prop('trigo'),
+            'tenantId': _prop(tenant), 'isActive': _prop(active), 'hasAgriParcel': _rel(parcel)}
+
+
+@pytest.fixture
+def client():
+    app.config['TESTING'] = True
+    with app.test_client() as c:
+        yield c
+
+
+@pytest.fixture
+def broker(monkeypatch):
+    b = fake_broker.install(monkeypatch)
+    b.put('acme', {'id': PARCEL, 'type': 'AgriParcel', 'name': _prop('Finca Norte')})
+    b.put('acme', {'id': OLD_PARCEL, 'type': 'AgriParcel', 'isActive': _prop(False), 'tenantId': _prop('acme')})
+    b.put('acme', {'id': FARM, 'type': 'AgriFarm', 'name': _prop('Demo Coop')})
+    b.put('acme', {'id': OLD_FARM, 'type': 'AgriFarm', 'isActive': _prop(False)})
+    b.put('acme', _decl(DECL))
+    b.put('acme', _decl(GONE, active=False))
+    return b
+
+
+@pytest.fixture
+def h(monkeypatch):
+    return user_headers(monkeypatch, 'acme')
+
+
+def p(uri):
+    return quote(uri, safe='')
+
+
+def _writes(broker):
+    return [w for w in broker.writes if w[0] != 'GET']
+
+
+def _enclosure(client, h, decl):
+    return client.post(f'{API}/recintos', json={'referencia_sigpac': '31:1:0:0:1:2:1', 'geometria': POLYGON,
+                                                'declaracion_id': decl}, headers=h)
+
+
+def _broker_silent(monkeypatch):
+    """The broker gives no answer: every read fails at the connection."""
+    import requests
+
+    from app import orion_client
+
+    def down(*a, **k):
+        raise requests.ConnectionError('refused')
+    monkeypatch.setattr(orion_client.requests, 'get', down)
+
+
+# -- one enclosure -------------------------------------------------------------------------------------------------
+
+def test_an_enclosure_is_saved_under_an_active_declaration(client, broker, h):
+    r = _enclosure(client, h, DECL)
+    assert r.status_code == 201, r.get_json()
+    [e] = [e for e in broker.store('acme').values() if e['type'] == 'SigpacEnclosure']
+    assert e['hasAgriCropDeclaration'] == _rel(DECL)
+
+
+def test_the_short_id_of_the_declaration_is_read_too(client, broker, h):
+    assert _enclosure(client, h, 'd1').status_code == 201
+    r = _enclosure(client, h, 'nope')
+    assert r.status_code == 404 and r.get_json() == {'error': 'declaration_not_found'}
+
+
+@pytest.mark.parametrize('decl, status, code', [
+    ('urn:ngsi-ld:AgriCropDeclaration:acme:nope', 404, 'declaration_not_found'),
+    (GONE, 409, 'declaration_inactive'),
+    ('urn:ngsi-ld:AgriParcel:acme:x', 400, 'wrong_entity_type'),
+    ('bad id!', 400, 'invalid_reference'),
+])
+def test_an_enclosure_under_a_missing_withdrawn_or_wrong_declaration_is_not_written(client, broker, h, decl, status,
+                                                                                    code):
+    r = _enclosure(client, h, decl)
+    assert r.status_code == status and r.get_json() == {'error': code}
+    assert not _writes(broker)
+
+
+def test_another_organisations_declaration_is_not_found(client, broker, h):
+    other = 'urn:ngsi-ld:AgriCropDeclaration:tenant-b:d9'
+    broker.put('tenant-b', _decl(other, tenant='tenant-b'))
+    r = _enclosure(client, h, other)
+    assert r.status_code == 404 and r.get_json() == {'error': 'declaration_not_found'}
+    # Even where the store would show it, a tenantId naming another organisation reads as not found.
+    broker.put('acme', _decl('urn:ngsi-ld:AgriCropDeclaration:acme:d-b', tenant='tenant-b'))
+    r = _enclosure(client, h, 'urn:ngsi-ld:AgriCropDeclaration:acme:d-b')
+    assert r.status_code == 404 and r.get_json() == {'error': 'declaration_not_found'}
+    assert not _writes(broker)
+
+
+def test_a_broker_without_an_answer_is_unavailable_never_not_found(client, broker, h, monkeypatch):
+    _broker_silent(monkeypatch)
+    r = _enclosure(client, h, DECL)
+    assert r.status_code == 503 and r.get_json() == {'error': 'broker_unavailable'}
+    assert not _writes(broker)
+
+
+def test_a_broker_error_on_the_parent_is_unavailable(client, broker, h):
+    broker.fail[('GET', '')] = 500
+    r = _enclosure(client, h, DECL)
+    assert r.status_code == 503 and r.get_json() == {'error': 'broker_unavailable'}
+    assert not _writes(broker)
+
+
+@pytest.mark.parametrize('flag', [False, {'type': 'Property', 'value': False}])
+def test_withdrawn_reads_the_same_in_either_shape(monkeypatch, flag):
+    monkeypatch.setattr(cue_api, 'read_ref', lambda *a: (200, {'id': DECL, 'isActive': flag}))
+    with pytest.raises(cue_api.InputError) as e:
+        cue_api._linked('AgriCropDeclaration', 'acme', DECL, 'declaration_not_found')
+    assert (e.value.code, e.value.status) == ('declaration_inactive', 409)
+
+
+@pytest.mark.parametrize('owner', ['tenant-b', {'type': 'Property', 'value': 'tenant-b'}])
+def test_another_organisation_reads_the_same_in_either_shape(monkeypatch, owner):
+    monkeypatch.setattr(cue_api, 'read_ref', lambda *a: (200, {'id': DECL, 'tenantId': owner}))
+    with pytest.raises(cue_api.InputError) as e:
+        cue_api._linked('AgriCropDeclaration', 'acme', DECL, 'declaration_not_found')
+    assert (e.value.code, e.value.status) == ('declaration_not_found', 404)
+
+
+# -- platform parents: no isActive, no tenantId --------------------------------------------------------------------
+
+def test_a_platform_parcel_without_isactive_or_tenantid_is_a_valid_parent(client, broker, h):
+    r = client.post(f'{API}/declaraciones', json={'campanya': 2027, 'cultivo': 'trigo', 'parcela_id': PARCEL},
+                    headers=h)
+    assert r.status_code == 201, r.get_json()
+    assert client.put(f'{API}/parcelas/{p(PARCEL)}', json={'explotacion_id': FARM}, headers=h).status_code == 200
+
+
+def test_a_withdrawn_parcel_or_farm_is_not_a_parent(client, broker, h):
+    r = client.post(f'{API}/declaraciones', json={'campanya': 2027, 'cultivo': 'trigo', 'parcela_id': OLD_PARCEL},
+                    headers=h)
+    assert r.status_code == 409 and r.get_json() == {'error': 'parcel_inactive'}
+    r = client.put(f'{API}/parcelas/{p(PARCEL)}', json={'explotacion_id': OLD_FARM}, headers=h)
+    assert r.status_code == 409 and r.get_json() == {'error': 'farm_inactive'}
+    assert not _writes(broker)
+
+
+# -- edits: the parent is checked only when it changes -------------------------------------------------------------
+
+@pytest.fixture
+def under_gone(broker):
+    broker.put('acme', {'id': ENCL, 'type': 'SigpacEnclosure', 'sigpacReference': _prop('31:1'),
+                        'location': {'type': 'GeoProperty', 'value': POLYGON}, 'isActive': _prop(True),
+                        'hasAgriCropDeclaration': _rel(GONE)})
+    return broker
+
+
+@pytest.mark.parametrize('body', [{'superficie_admisible_ha': 2.5},
+                                  {'superficie_admisible_ha': 2.5, 'declaracion_id': GONE},
+                                  {'declaracion_id': 'd-gone'}])
+def test_an_edit_that_keeps_a_withdrawn_parent_is_not_blocked(client, under_gone, h, body):
+    r = client.put(f'{API}/recintos/e1', json=body, headers=h)
+    assert r.status_code == 200, r.get_json()
+
+
+@pytest.mark.parametrize('decl, status, code', [(GONE.replace('d-gone', 'nope'), 404, 'declaration_not_found')])
+def test_an_edit_that_moves_to_a_missing_parent_is_refused(client, under_gone, h, decl, status, code):
+    r = client.put(f'{API}/recintos/e1', json={'declaracion_id': decl}, headers=h)
+    assert r.status_code == status and r.get_json() == {'error': code}
+    assert not _writes(under_gone)
+
+
+def test_an_edit_that_moves_to_another_withdrawn_parent_is_refused(client, under_gone, h):
+    under_gone.put('acme', _decl('urn:ngsi-ld:AgriCropDeclaration:acme:d-gone2', active=False))
+    r = client.put(f'{API}/recintos/e1', json={'declaracion_id': 'd-gone2'}, headers=h)
+    assert r.status_code == 409 and r.get_json() == {'error': 'declaration_inactive'}
+    r = client.put(f'{API}/recintos/e1', json={'declaracion_id': 'd1'}, headers=h)
+    assert r.status_code == 200 and under_gone.entity('acme', ENCL)['hasAgriCropDeclaration'] == _rel(DECL)
+
+
+def test_a_declaration_edit_that_resends_its_withdrawn_parcel_is_not_blocked(client, broker, h):
+    broker.put('acme', _decl('urn:ngsi-ld:AgriCropDeclaration:acme:d2', parcel=OLD_PARCEL))
+    r = client.put(f'{API}/declaraciones/d2', json={'cultivo': 'cebada', 'parcela_id': OLD_PARCEL}, headers=h)
+    assert r.status_code == 200, r.get_json()
+    r = client.put(f'{API}/declaraciones/d1', json={'parcela_id': OLD_PARCEL}, headers=h)
+    assert r.status_code == 409 and r.get_json() == {'error': 'parcel_inactive'}
+
+
+def test_a_parcel_edit_that_resends_its_withdrawn_farm_is_not_blocked(client, broker, h):
+    broker.put('acme', {'id': PARCEL, 'type': 'AgriParcel', 'name': _prop('Finca Norte'),
+                        'hasAgriFarm': _rel(OLD_FARM)})
+    r = client.put(f'{API}/parcelas/{p(PARCEL)}', json={'nombre': 'Finca Sur', 'explotacion_id': OLD_FARM}, headers=h)
+    assert r.status_code == 200, r.get_json()
+
+
+def test_an_edit_whose_current_state_cannot_be_read_is_unavailable(client, under_gone, h):
+    under_gone.fail[('GET', '')] = 500
+    r = client.put(f'{API}/recintos/e1', json={'declaracion_id': 'd1'}, headers=h)
+    assert r.status_code == 503 and r.get_json() == {'error': 'broker_unavailable'}
+    assert not _writes(under_gone)
+
+
+# -- the batch -----------------------------------------------------------------------------------------------------
+
+def _row(i, decl):
+    return {'id': f'b{i}', 'referencia_sigpac': f'31:1:0:0:1:2:{i}', 'geometria': POLYGON, 'declaracion_id': decl}
+
+
+def test_a_batch_fails_only_the_rows_of_a_missing_or_withdrawn_declaration(client, broker, h):
+    rows = [_row(0, DECL), _row(1, 'nope'), _row(2, GONE), _row(3, DECL)]
+    r = client.post(f'{API}/recintos/batch', json={'recintos': rows}, headers=h)
+    body = r.get_json()
+    assert r.status_code == 201
+    assert [(e['index'], e['error']) for e in body['error_details']] == [(1, 'declaration_not_found'),
+                                                                         (2, 'declaration_inactive')]
+    assert [x['index'] for x in body['results']] == [0, 3]
+    saved = {e['id'] for e in broker.store('acme').values() if e['type'] == 'SigpacEnclosure'}
+    assert saved == {'urn:ngsi-ld:SigpacEnclosure:acme:b0', 'urn:ngsi-ld:SigpacEnclosure:acme:b3'}
+
+
+def test_a_batch_reads_each_declaration_once(client, broker, h, monkeypatch):
+    seen = []
+    real = cue_api.read_ref
+    monkeypatch.setattr(cue_api, 'read_ref', lambda t, ten, uri: seen.append(uri) or real(t, ten, uri))
+    rows = [_row(i, DECL) for i in range(4)]
+    assert client.post(f'{API}/recintos/batch', json={'recintos': rows}, headers=h).status_code == 201
+    assert seen == [DECL]
+
+
+def test_a_batch_whose_parent_cannot_be_read_writes_nothing(client, broker, h, monkeypatch):
+    _broker_silent(monkeypatch)
+    r = client.post(f'{API}/recintos/batch', json={'recintos': [_row(0, DECL), _row(1, DECL)]}, headers=h)
+    assert r.status_code == 503 and r.get_json() == {'error': 'broker_unavailable'}
+    assert not _writes(broker)
+
+
+def test_a_broker_lost_during_the_writes_says_which_rows_were_saved(client, broker, h, monkeypatch):
+    real = cue_api.create_entity
+    calls = []
+
+    def flaky(*a, **k):
+        calls.append(1)
+        return real(*a, **k) if len(calls) == 1 else (502, {'error': 'Orion-LD inaccesible'})
+    monkeypatch.setattr(cue_api, 'create_entity', flaky)
+    r = client.post(f'{API}/recintos/batch', json={'recintos': [_row(0, DECL), _row(1, DECL), _row(2, DECL)]},
+                    headers=h)
+    body = r.get_json()
+    assert r.status_code == 201
+    assert [x['index'] for x in body['results']] == [0]
+    assert [(e['index'], e['error']) for e in body['error_details']] == [(1, 'broker_unavailable'),
+                                                                         (2, 'broker_unavailable')]
+
+
+def test_a_batch_with_nothing_saved_because_the_broker_went_away_is_unavailable(client, broker, h, monkeypatch):
+    monkeypatch.setattr(cue_api, 'create_entity', lambda *a, **k: (502, {'error': 'Orion-LD inaccesible'}))
+    r = client.post(f'{API}/recintos/batch', json={'recintos': [_row(0, DECL)]}, headers=h)
+    assert r.status_code == 503 and r.get_json()['error_details'] == [
+        {'index': 0, 'id': 'b0', 'error': 'broker_unavailable'}]
+
+
+# -- the copy of a declaration -------------------------------------------------------------------------------------
+
+def test_a_declaration_is_copied_with_its_active_parcel(client, broker, h):
+    r = client.post(f'{API}/declaraciones/d1/duplicar', json={'campanya': 2028}, headers=h)
+    assert r.status_code == 201, r.get_json()
+    [copy] = [e for e in broker.store('acme').values()
+              if e['type'] == 'AgriCropDeclaration' and e['campaignYear']['value'] == 2028]
+    assert copy['hasAgriParcel'] == _rel(PARCEL)
+
+
+@pytest.mark.parametrize('decl, status, code', [
+    ('nope', 404, 'declaration_not_found'),
+    ('d-gone', 409, 'declaration_inactive'),
+    ('d3', 409, 'parcel_inactive'),
+])
+def test_a_missing_or_withdrawn_declaration_or_parcel_is_not_copied(client, broker, h, decl, status, code):
+    broker.put('acme', _decl('urn:ngsi-ld:AgriCropDeclaration:acme:d3', parcel=OLD_PARCEL))
+    r = client.post(f'{API}/declaraciones/{decl}/duplicar', json={'campanya': 2028}, headers=h)
+    assert r.status_code == status and r.get_json() == {'error': code}
+    assert not _writes(broker)
