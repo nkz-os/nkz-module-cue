@@ -14,6 +14,7 @@ from urllib.parse import unquote
 
 BASE = 'http://orion.test'
 _ENTITY = re.compile(r'^/ngsi-ld/v1/entities/([^/]+)(/attrs)?$')
+_ATTR = re.compile(r'^/ngsi-ld/v1/entities/([^/]+)/attrs/([^/]+)$')
 _EQ = re.compile(r'([A-Za-z]+)=="([^"]+)"')
 
 
@@ -85,6 +86,13 @@ class FakeBroker:
                 return _Resp(409, {'title': 'Already Exists'})
             store[body['id']] = {k: v for k, v in body.items() if k != '@context'}
             return _Resp(201)
+        m = _ATTR.match(path)
+        if m and method == 'DELETE':
+            entity = store.get(unquote(m.group(1)))
+            if entity is None or m.group(2) not in entity:
+                return _Resp(404, {'title': 'Not Found'})
+            del entity[m.group(2)]
+            return _Resp(204)
         m = _ENTITY.match(path)
         if not m:
             return _Resp(404, {'title': 'no route'})

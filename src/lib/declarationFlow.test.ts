@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   areaInput, readArea, cadastralInstalled, hectares, pointInShape, sigpacUseLabel, tapWarning,
   areaEmptiedProblem, declarationBody, draftProblems, linkedId, lookupFailureKey, plain, selectedParcel, shortId,
-  tapProblem, tappedEnclosureBody,
+  newEnclosureId, saveOutcome, tapProblem, tappedEnclosureBody,
 } from './declarationFlow';
 
 const POLY = { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] };
@@ -55,6 +55,24 @@ describe('the notebook flow, without the screen', () => {
   it('builds a tapped recinto from the lookup, with the area as confirmed', () => {
     expect(tappedEnclosureBody('d1', AT, '1,5')).toEqual({ declaracion_id: 'd1', referencia_sigpac: AT.reference, geometria: POLY, superficie_admisible_ha: 1.5 });
     expect(tappedEnclosureBody('d1', AT, ' ')).toEqual({ declaracion_id: 'd1', referencia_sigpac: AT.reference, geometria: POLY });
+    expect(tappedEnclosureBody('d1', AT, '', 'k-1')).toEqual({ declaracion_id: 'd1', referencia_sigpac: AT.reference, geometria: POLY, id: 'k-1' });
+  });
+
+  it('counts a row as saved only when the answer names it, by index or by id', () => {
+    const ids = ['a-1', 'b-2', 'c-3'];
+    expect(saveOutcome(ids, { results: [{ index: 0 }, { index: 2 }], error_details: [{ index: 1, error: 'x' }] }))
+      .toEqual({ saved: [0, 2], failed: [1], unknown: [] });
+    expect(saveOutcome(ids, { results: [{ id: 'a-1', status: 'created' }], error_details: [{ index: 2, id: 'c-3', error: 'x' }] }))
+      .toEqual({ saved: [0], failed: [2], unknown: [1] });
+    expect(saveOutcome(ids, { results: [{ id: 'urn:ngsi-ld:SigpacEnclosure:acme:b-2' }] })).toEqual({ saved: [1], failed: [], unknown: [0, 2] });
+    expect(saveOutcome(ids, {})).toEqual({ saved: [], failed: [], unknown: [0, 1, 2] });
+    expect(saveOutcome(ids, undefined)).toEqual({ saved: [], failed: [], unknown: [0, 1, 2] });
+  });
+
+  it('gives each picked enclosure an id the module accepts, never the same twice', () => {
+    const ids = Array.from({ length: 50 }, () => newEnclosureId());
+    expect(ids.every((x) => /^[A-Za-z0-9-]+$/.test(x))).toBe(true);
+    expect(new Set(ids).size).toBe(50);
   });
 
   it('names each answer of the SIGPAC lookup, and opens the pasted form when the lookup is not reachable', () => {

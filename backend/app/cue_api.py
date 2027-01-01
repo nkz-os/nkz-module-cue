@@ -25,9 +25,10 @@ from .common.db import get_postgres_url
 from .orion_client import (
     _entity_uri, _property, _relationship, _geo_property,
     create_entity, get_entity, get_entity_by_uri, query_entities, update_entity, delete_entity,
-    update_entity_by_uri, append_attrs_by_uri, has_null,
+    update_entity_by_uri, append_attrs_by_uri, delete_attr, has_null,
     ACTIVE_Q, OrionReadError, SourceReadError, query_all,
 )
+from .common.tenant_utils import normalize_tenant_id
 from .entity_refs import RefError, read_ref, resolve_uri
 from .orion_sync import process_notification
 from .farm_routes import HolderStoreError, can_manage_farm, load_holders
@@ -323,15 +324,101 @@ def _refuse_nulls(body: dict, keys) -> None:
         raise InputError('null_value')
 
 
+_SAFE_ID = re.compile(r'^[A-Za-z0-9_-]+$')  # a row id the module may give an entity (as orion_client checks)
+
+
+def _geometry(node):
+    """A GeoJSON geometry from a key-values value (the geometry itself) or a GeoProperty ``{"type", "value"}``."""
+    if isinstance(node, dict) and node.get('type') == 'GeoProperty':
+        return node.get('value')
+    return node
+
+
+def _taken_id(tenant: str, enclosure_id: str, attributes: dict) -> bool:
+    """A create answered 409: whether the enclosure stored under ``enclosure_id`` is this one, sent again after
+    its first answer was lost. The same one is active, under the same declaration and with the same SIGPAC
+    reference; anything else is a conflict (False). When it is the same, what was sent last is what counts: an
+    area or a shape changed since the lost answer is written now (the person saw it on screen), so "saved"
+    never hides an older value. A broker that gives no answer: 503."""
+    uri = _entity_uri('SigpacEnclosure', tenant, enclosure_id)
+    status, stored = get_entity_by_uri(tenant, uri)
+    if status != 200 or not isinstance(stored, dict):
+        raise _BrokerError(503)
+    if not (_plain(stored.get('isActive')) is not False
+            and _plain(stored.get('hasAgriCropDeclaration')) == _plain(attributes.get('hasAgriCropDeclaration'))
+            and _plain(stored.get('sigpacReference')) == _plain(attributes.get('sigpacReference'))):
+        return False
+    set_whole = {}
+    if _geometry(stored.get('location')) != _geometry(attributes.get('location')):
+        set_whole['location'] = attributes['location']
+    sent_area = attributes.get('eligibleArea')
+    if sent_area and _area_value(stored.get('eligibleArea')) != _area_value(sent_area):
+        set_whole['eligibleArea'] = sent_area
+    if set_whole:
+        status, _ = append_attrs_by_uri(tenant, uri, set_whole)
+        if status not in (200, 204):
+            raise _BrokerError(503)
+    if not sent_area and stored.get('eligibleArea') is not None:
+        status, _ = delete_attr('SigpacEnclosure', tenant, enclosure_id, 'eligibleArea')
+        if status not in (200, 204, 404):
+            raise _BrokerError(503)
+    return True
+
+
+def _plain(node):
+    """A key-values value or a normalized one (``{"type", "value"}`` / ``{"type", "object"}``), read the same way."""
+    if isinstance(node, dict):
+        return node.get('object', node.get('value'))
+    return node
+
+
+def _same_tenant(stored, session: str) -> bool:
+    """A stored ``tenantId`` and the session's tenant, compared in the platform's canonical form: a platform
+    entity may carry it with an underscore or in capitals (``Tenant_A`` is ``tenant-a``)."""
+    if stored == session:
+        return True
+    try:
+        return isinstance(stored, str) and normalize_tenant_id(stored) == normalize_tenant_id(session)
+    except ValueError:
+        return False
+
+
 def _linked(entity_type: str, tenant: str, raw, missing: str) -> str:
-    """The URN of an entity to link to, read first with the session's tenant: it must exist and be of that type."""
+    """The URN of a parent to link to, read first with the session's tenant (PND-1055).
+
+    It must exist and be of that type (404 ``missing``), belong to the session's organisation (a ``tenantId``
+    naming another one reads as not found; none, as on platform entities, is fine) and be active (409
+    ``<parent>_inactive``; no ``isActive``, as on platform entities, is active). A broker that gives no
+    answer is 503 ``broker_unavailable``, never "not found".
+    """
     uri = resolve_uri(entity_type, tenant, raw)
-    status, _ = read_ref(entity_type, tenant, uri)
+    status, entity = read_ref(entity_type, tenant, uri)
     if status == 404:
         raise InputError(missing, 404)
-    if status != 200:
-        raise _BrokerError(status)
+    if status == 400:
+        raise InputError('invalid_reference')
+    if status != 200 or not isinstance(entity, dict):
+        raise _BrokerError(503)
+    owner = _plain(entity.get('tenantId'))
+    if owner is not None and not _same_tenant(owner, tenant):
+        logger.warning('parent refused: its tenantId names another organisation (type=%s)', entity_type)
+        raise InputError(missing, 404)
+    if _plain(entity.get('isActive')) is False:
+        raise InputError(missing.replace('_not_found', '_inactive'), 409)
     return uri
+
+
+def _linked_on_edit(child_type: str, tenant: str, child_id: str, rel: str,
+                    parent_type: str, raw, missing: str) -> str:
+    """The parent of an edit: checked only when it changes. Sending the parent the entity already has is no
+    change, so an edit of another field never fails because that parent was withdrawn since."""
+    uri = resolve_uri(parent_type, tenant, raw)
+    status, child = get_entity_by_uri(tenant, resolve_uri(child_type, tenant, child_id))
+    if status == 200 and isinstance(child, dict) and _plain(child.get(rel)) == uri:
+        return uri
+    if status not in (200, 404):
+        raise _BrokerError(503)
+    return _linked(parent_type, tenant, uri, missing)
 
 
 # The eligible area: one key, ``superficie_admisible_ha``. ``superficie_elegible`` is accepted as its alias
@@ -494,8 +581,8 @@ def update_parcela(parcel_id):
     replace = {ld_key: _property(body[k]) for k, ld_key in _PARCEL_FIELDS.items() if k in body}
     set_whole = {}
     if 'explotacion_id' in body:
-        set_whole['hasAgriFarm'] = _relationship(
-            _linked('AgriFarm', tenant, body['explotacion_id'], 'farm_not_found'))
+        set_whole['hasAgriFarm'] = _relationship(_linked_on_edit(
+            'AgriParcel', tenant, parcel_id, 'hasAgriFarm', 'AgriFarm', body['explotacion_id'], 'farm_not_found'))
     if not replace and not set_whole:
         return jsonify({'error': 'No hay campos para actualizar'}), 400
 
@@ -621,18 +708,19 @@ def update_declaracion(decl_id):
         replace['declaredArea'] = _property(body['superficie_ha'])
     set_whole = {}
     if 'parcela_id' in body:
-        set_whole['hasAgriParcel'] = _relationship(
-            _linked('AgriParcel', tenant, body['parcela_id'], 'parcel_not_found'))
+        set_whole['hasAgriParcel'] = _relationship(_linked_on_edit(
+            'AgriCropDeclaration', tenant, decl_id, 'hasAgriParcel', 'AgriParcel', body['parcela_id'],
+            'parcel_not_found'))
 
     if not replace and not set_whole:
         return jsonify({'error': 'No hay campos para actualizar'}), 400
 
-    uri = _entity_uri('AgriCropDeclaration', tenant, decl_id)
+    uri = resolve_uri('AgriCropDeclaration', tenant, decl_id)  # a short id or the URN the list gives
     failed = _write_in_two_steps(tenant, uri, replace, set_whole)
     if failed:
         return failed
 
-    _, entity = get_entity('AgriCropDeclaration', tenant, decl_id)
+    _, entity = get_entity_by_uri(tenant, uri)
     return jsonify(entity)
 
 
@@ -665,10 +753,11 @@ def duplicar_declaracion(decl_id):
     tenant = get_current_tenant()
     data = request.json or {}
 
-    # Get the original declaration
+    # The original: it must be there and active (a withdrawn declaration is not carried to a new campaign).
+    _linked('AgriCropDeclaration', tenant, decl_id, 'declaration_not_found')
     status, original = get_entity('AgriCropDeclaration', tenant, decl_id)
     if status != 200:
-        return jsonify({'error': f'Declaración no encontrada (status {status})'}), 404
+        raise _BrokerError(503)
 
     # Determine target campaign year
     nueva_campanya = data.get('campanya')
@@ -705,12 +794,10 @@ def duplicar_declaracion(decl_id):
             attributes[ngsi_key] = _property(val if not isinstance(val, dict) else val.get('value', val))
 
     # Copy relationship to the same AgriParcel
-    parcel_rel = original.get('hasAgriParcel')
+    parcel_rel = _plain(original.get('hasAgriParcel'))
     if parcel_rel:
-        attributes['hasAgriParcel'] = {
-            "type": "Relationship",
-            "object": parcel_rel.get('object') if isinstance(parcel_rel, dict) else parcel_rel
-        }
+        attributes['hasAgriParcel'] = _relationship(
+            _linked('AgriParcel', tenant, parcel_rel, 'parcel_not_found'))
 
     status, result = create_entity('AgriCropDeclaration', tenant, new_id, attributes)
     if status in (200, 201):
@@ -777,6 +864,18 @@ def create_recintos_batch():
     results = []
     errors = []
 
+    # Each declaration is read once, before any write: one that is missing, of another organisation or withdrawn
+    # fails its rows; a broker that gives no answer fails the whole batch (503) with nothing written.
+    parents = {}
+    for row in recintos:
+        ref = row.get('declaracion_id') if isinstance(row, dict) else None
+        if ref and isinstance(ref, str) and ref not in parents:
+            try:
+                parents[ref] = (_linked('AgriCropDeclaration', tenant, ref, 'declaration_not_found'), None)
+            except (InputError, RefError) as exc:
+                parents[ref] = (None, exc.code)
+
+    lost = False
     for i, recinto_data in enumerate(recintos):
         if not isinstance(recinto_data, dict):
             errors.append({'index': i, 'error': 'invalid_row'})
@@ -786,7 +885,12 @@ def create_recintos_batch():
         except InputError as exc:
             errors.append({'index': i, 'error': exc.code})
             continue
-        recinto_id = recinto_data.get('id') or _generate_id()
+        row_id, row_decl = recinto_data.get('id'), recinto_data.get('declaracion_id')
+        if (row_id and not (isinstance(row_id, str) and _SAFE_ID.match(row_id))) \
+                or (row_decl and not isinstance(row_decl, str)):
+            errors.append({'index': i, 'error': 'invalid_reference'})
+            continue
+        recinto_id = row_id or _generate_id()
         geo = recinto_data.get('geometria', {})
 
         valid, err = _validate_polygon(geo)
@@ -813,22 +917,47 @@ def create_recintos_batch():
 
         decl_id = recinto_data.get('declaracion_id')
         if decl_id:
-            decl_uri = _entity_uri('AgriCropDeclaration', tenant, decl_id)
+            decl_uri, refused = parents.get(decl_id, (None, 'invalid_reference'))
+            if refused:
+                errors.append({'index': i, 'error': refused})
+                continue
             attributes['hasAgriCropDeclaration'] = _relationship(decl_uri)
 
+        if lost:
+            # The broker went away on an earlier row: the rest are not tried (each could hang for its timeout).
+            errors.append({'index': i, 'id': recinto_id, 'error': 'broker_unavailable'})
+            continue
         status, result = create_entity('SigpacEnclosure', tenant, recinto_id, attributes)
         if status in (200, 201):
-            results.append({'id': recinto_id, 'status': 'created'})
+            results.append({'index': i, 'id': recinto_id, 'status': 'created'})
+        elif status >= 500:
+            lost = True
+            # The broker went away during the writes. The rows in ``results`` are saved; this one is not known (a
+            # timeout may have saved it): sending it again with the same ``id`` finds it ``already_saved``.
+            errors.append({'index': i, 'id': recinto_id, 'error': 'broker_unavailable'})
+        elif status == 409:
+            # The id is taken. The same enclosure (a retry whose first answer was lost) counts as saved.
+            try:
+                same = _taken_id(tenant, recinto_id, attributes)
+            except _BrokerError:
+                lost = True
+                errors.append({'index': i, 'id': recinto_id, 'error': 'broker_unavailable'})
+                continue
+            if same:
+                results.append({'index': i, 'id': recinto_id, 'status': 'already_saved'})
+            else:
+                errors.append({'index': i, 'id': recinto_id, 'error': 'id_conflict'})
         else:
             errors.append({'index': i, 'id': recinto_id, 'error': str(result)})
 
+    unavailable = any(e['error'] == 'broker_unavailable' for e in errors)
     return jsonify({
         'total': len(recintos),
         'created': len(results),
         'errors': len(errors),
         'results': results,
         'error_details': errors if errors else None,
-    }), 201 if results else 400
+    }), 201 if results else (503 if unavailable else 400)
 
 
 @cue_bp.route('/recintos', methods=['POST'])
@@ -842,7 +971,11 @@ def create_recinto():
     body = request.get_json(silent=True)
     if not body or not isinstance(body, dict):
         return jsonify({'error': 'El cuerpo de la solicitud es obligatorio'}), 400
-    _refuse_nulls(body, ['referencia_sigpac', 'declaracion_id'])
+    _refuse_nulls(body, ['referencia_sigpac', 'declaracion_id', 'id'])
+    # The screen gives each enclosure its id when it is picked, so that sending it again never saves it twice.
+    given_id = body.get('id')
+    if given_id is not None and not (isinstance(given_id, str) and _SAFE_ID.match(given_id)):
+        raise InputError('invalid_reference')
 
     location = body.get('location') or body.get('geometria')
     if not location:
@@ -856,7 +989,7 @@ def create_recinto():
         return jsonify({'error': f'Geometría inválida: {err}'}), 400
 
     area = _eligible_area(body, updating=False)
-    enclosure_id = _generate_id()
+    enclosure_id = given_id or _generate_id()
     attributes = {
         'sigpacReference': _property(body.get('referencia_sigpac', '')),
         'location': _geo_property(location),
@@ -871,15 +1004,21 @@ def create_recinto():
     declaracion_id = body.get('declaracion_id')
     if declaracion_id:
         attributes['hasAgriCropDeclaration'] = _relationship(
-            _entity_uri('AgriCropDeclaration', tenant, declaracion_id)
-        )
+            _linked('AgriCropDeclaration', tenant, declaracion_id, 'declaration_not_found'))
 
     status, resp = create_entity('SigpacEnclosure', tenant, enclosure_id, attributes)
-    if status not in (201, 204):
+    created = status in (201, 204)
+    if status == 409 and given_id:
+        if not _taken_id(tenant, enclosure_id, attributes):
+            return jsonify({'error': 'id_conflict'}), 409
+    elif not created:
+        if status >= 500:
+            return jsonify({'error': 'broker_unavailable'}), 503
         return jsonify({'error': resp}), status
 
     _, entity = get_entity('SigpacEnclosure', tenant, enclosure_id)
-    return jsonify(_with_geometria(entity)), 201
+    # 200: it was already saved (a save sent again after its first answer was lost).
+    return jsonify(_with_geometria(entity)), 201 if created else 200
 
 
 @cue_bp.route('/recintos/<enclosure_id>', methods=['GET'])
@@ -924,12 +1063,13 @@ def update_recinto(enclosure_id):
             return jsonify({'error': f'Geometría inválida: {err}'}), 400
         replace['location'] = _geo_property(location)
 
-    if 'declaracion_id' in body:
-        replace['hasAgriCropDeclaration'] = _relationship(
-            _entity_uri('AgriCropDeclaration', tenant, body['declaracion_id'])
-        )
-
     set_whole = {}
+    if 'declaracion_id' in body:
+        # Set whole (POST /attrs): an enclosure saved without a declaration has no link to replace.
+        set_whole['hasAgriCropDeclaration'] = _relationship(_linked_on_edit(
+            'SigpacEnclosure', tenant, enclosure_id, 'hasAgriCropDeclaration', 'AgriCropDeclaration',
+            body['declaracion_id'], 'declaration_not_found'))
+
     area = _eligible_area(body, updating=True)
     if area:
         set_whole['eligibleArea'] = area
@@ -937,11 +1077,12 @@ def update_recinto(enclosure_id):
     if not replace and not set_whole:
         return jsonify({'error': 'No hay campos para actualizar'}), 400
 
-    failed = _write_in_two_steps(tenant, _entity_uri('SigpacEnclosure', tenant, enclosure_id), replace, set_whole)
+    uri = resolve_uri('SigpacEnclosure', tenant, enclosure_id)  # a short id or the URN the list gives
+    failed = _write_in_two_steps(tenant, uri, replace, set_whole)
     if failed:
         return failed
 
-    _, entity = get_entity('SigpacEnclosure', tenant, enclosure_id)
+    _, entity = get_entity_by_uri(tenant, uri)
     return jsonify(_with_geometria(entity))
 
 

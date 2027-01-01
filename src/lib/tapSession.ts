@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { EnclosureAt } from './declarationFlow';
+import { newEnclosureId, type EnclosureAt } from './declarationFlow';
 import { accountScope, currentScope, onScopeChange } from '../services/cueApi';
 
 /**
@@ -7,7 +7,9 @@ import { accountScope, currentScope, onScopeChange } from '../services/cueApi';
  * the host removes the panel's content when it closes, so the tapping goes on from the map layer (always mounted)
  * and the panel, opened again, finds the recintos already tapped.
  */
-export interface Tapped { e: EnclosureAt; area: string; at: [number, number] }
+/** A picked enclosure. ``id`` is the one of that enclosure for that declaration (see ``tapSession.enclosureId``): a
+ * save sent again, its first answer lost, finds it saved instead of saving it twice. */
+export interface Tapped { e: EnclosureAt; area: string; at: [number, number]; id: string }
 
 /** What the last tapping was for, kept after it ends so the panel opened again stays on it. */
 export interface LastWork {
@@ -47,6 +49,17 @@ const idle = {
 };
 
 let state: TapSession = { ...idle, id: 0, last: null, scope: '' };
+/**
+ * One id per enclosure and declaration, kept for the life of the page in this organisation and person, not only
+ * while picked: dropping a card, cancelling, or tapping it again after a save whose answer was lost still sends
+ * the same id, so the module finds it saved instead of storing it twice.
+ */
+const enclosureIds = new Map<string, string>();
+let enclosureIdsScope = '';
+function idKey(declUrn: string, reference: string): string {
+  if (enclosureIdsScope !== currentScope()) { enclosureIds.clear(); enclosureIdsScope = currentScope(); }
+  return `${declUrn}|${reference}`;
+}
 /** How many tapping views the panel shows now; none while active means the notice over the map must show. */
 let shown = 0;
 const listeners = new Set<() => void>();
@@ -63,6 +76,19 @@ export const tapSession = {
   start: (p: { parcelUrn: string; parcelName: string; parcelGeometry: unknown; declUrn: string; present: string[] }): void =>
     set({ ...idle, ...p, active: true, id: state.id + 1, last: null, scope: currentScope() }),
   update: (patch: Partial<TapSession>): void => set({ ...state, ...patch }),
+  /** The id of this enclosure for this declaration (the same every time it is picked). */
+  enclosureId: (declUrn: string, reference: string): string => {
+    const key = idKey(declUrn, reference);
+    let id = enclosureIds.get(key);
+    if (!id) { id = newEnclosureId(); enclosureIds.set(key, id); }
+    return id;
+  },
+  /** A new id, when the module says another enclosure holds the old one (one withdrawn since, for example). */
+  renewEnclosureId: (declUrn: string, reference: string): string => {
+    const id = newEnclosureId();
+    enclosureIds.set(idKey(declUrn, reference), id);
+    return id;
+  },
   /**
    * Ends the tapping. `keep` leaves the panel on the same parcel and declaration (with what was saved); without it
    * (another parcel chosen elsewhere) the panel follows the map.
