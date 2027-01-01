@@ -20,8 +20,34 @@ const getApiUrl = (): string => {
 
 let _gestorTargetTenant: string | null = null;
 
+const scopeListeners = new Set<() => void>();
+
 export function setGestorTargetTenant(tenantId: string | null) {
+  const changed = tenantId !== _gestorTargetTenant;
   _gestorTargetTenant = tenantId;
+  if (changed) scopeListeners.forEach((l) => l());
+}
+
+/** Whether a manager is working on another organisation's farm now. */
+export function managingOther(): boolean {
+  return _gestorTargetTenant != null;
+}
+
+/** The person and organisation the host signed in: what is kept in the panel belongs to them. */
+export function accountScope(): string {
+  const ctx = typeof window === 'undefined' ? null : (window as any).__nekazariAuthContext;
+  return `${ctx?.tenantId ?? ''}|${ctx?.user?.id ?? ''}`;
+}
+
+/** The organisation the calls go to now (the managed one, if any), with the person: what is tapped belongs to it. */
+export function currentScope(): string {
+  return `${accountScope()}|${_gestorTargetTenant ?? ''}`;
+}
+
+/** Told when the managed organisation changes. */
+export function onScopeChange(listener: () => void): () => void {
+  scopeListeners.add(listener);
+  return () => { scopeListeners.delete(listener); };
 }
 
 export function getGestorTargetTenant(): string | null {
@@ -279,4 +305,52 @@ export const maestrosApi = {
   createAplicador: (data: any) => cuePost('/aplicadores-ropo', data),
   updateAplicador: (id: number, data: any) => cuePut(`/aplicadores-ropo/${id}`, data),
   deleteAplicador: (id: number) => cueDelete(`/aplicadores-ropo/${id}`),
+};
+
+/** A failed SIGPAC lookup: the HTTP status (0 = no answer) and the error code of the cadastral module. */
+export class LookupError extends Error {
+  constructor(public status: number, public code?: string) {
+    super(`sigpac lookup ${status}${code ? ` ${code}` : ''}`);
+  }
+}
+
+/**
+ * The notebook's first steps. Parcel and farm ids go whole (the platform's URNs); declaration and enclosure
+ * routes take the short id. Every id is encoded into the path.
+ */
+export const flowApi = {
+  parcel: (parcelUrn: string) => cueGet(`/parcelas/${encodeURIComponent(parcelUrn)}`),
+  linkFarm: (parcelUrn: string, farmUrn: string) =>
+    cuePut(`/parcelas/${encodeURIComponent(parcelUrn)}`, { explotacion_id: farmUrn }),
+  farms: () => cueGet('/explotaciones'),
+  farmParcels: (farmUrn: string) => cueGet(`/explotaciones/${encodeURIComponent(farmUrn)}/parcelas`),
+  declarations: (parcelUrn: string) => cueGet(`/parcelas/${encodeURIComponent(parcelUrn)}/declaraciones`),
+  createDeclaration: (body: Record<string, unknown>) => cuePost('/declaraciones', body),
+  enclosures: (declShortId: string) => cueGet(`/declaraciones/${encodeURIComponent(declShortId)}/recintos`),
+  createEnclosure: (body: Record<string, unknown>) => cuePost('/recintos', body),
+  createEnclosures: (rows: Record<string, unknown>[]) => cuePost('/recintos/batch', { recintos: rows }),
+  removeEnclosure: (encShortId: string) => cueDelete(`/recintos/${encodeURIComponent(encShortId)}`),
+  /** The modules this organisation has, as the host reads them. */
+  modules: async () => {
+    const response = await fetch(`${getApiUrl()}/api/modules/me`, { credentials: 'include' });
+    if (!response.ok) throw { status: response.status };
+    return response.json();
+  },
+  /** The recinto under a point, from the cadastral module's SIGPAC lookup, with the person's session. */
+  enclosureAt: async (longitude: number, latitude: number) => {
+    let response: Response;
+    try {
+      response = await fetch(`${getApiUrl()}/api/cadastral-api/sigpac/enclosure-at`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ longitude, latitude }),
+      });
+    } catch (_e) {
+      throw new LookupError(0);
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new LookupError(response.status, data?.error);
+    return data;
+  },
 };

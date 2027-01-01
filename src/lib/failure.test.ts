@@ -35,12 +35,21 @@ describe('screens that read from the server', () => {
     expect(text.match(/shownFailure\(/g)).toHaveLength(reads);
   });
 
-  it.each(['CUEMainPanel.tsx', 'MaestrosPanel.tsx'])('%s: the list that fails to load says so in its own words', (name) => {
-    expect(source(name)).toMatch(/shownFailure\(err, (t|tRef\.current)\('(declaration\.enclosuresLoadError|masters\.loadError)'\)/);
+  it('MaestrosPanel.tsx: the list that fails to load says so in its own words', () => {
+    expect(source('MaestrosPanel.tsx')).toMatch(/shownFailure\(err, (t|tRef\.current)\('masters\.loadError'\)/);
+  });
+
+  it('DeclarationFlow.tsx: each list that fails to load says so in its own words, never the server text', () => {
+    const text = source('DeclarationFlow.tsx');
+    expect(text).not.toMatch(/set\w*Error\([^)\n]*err\??\.(error|message)/);
+    for (const key of ['flow.parcel.loadError', 'flow.farm.loadError', 'flow.declaration.loadError', 'declaration.enclosuresLoadError']) {
+      expect(text).toContain(`t('${key}'), '`);
+    }
+    // The failure text is taken through a ref: a change of language does not read again.
+    expect(text).toContain('}, [key, tick, what]);');
   });
 
   it.each([
-    ['CUEMainPanel.tsx', '[declarationId, dispatchRecintosCleared, dispatchRecintosUpdated]'],
     ['ExplotacionList.tsx', '[searchNombre, searchMunicipio, showDeleted, refreshKey]'],
   ])('%s does not ask the server again when the language changes', (name, deps) => {
     expect(source(name)).toContain(`}, ${deps});`);
@@ -52,12 +61,13 @@ describe('texts shown when a read fails', () => {
   const texts = (lang: string) => JSON.parse(readFileSync(join(locales, `${lang}.json`), 'utf8'));
   const keys = [
     'catalog.fertiliserSearchError', 'catalog.ropoSearchError', 'declaration.enclosuresLoadError', 'farmList.loadError',
+    'flow.parcel.loadError', 'flow.farm.loadError', 'flow.declaration.loadError',
     'manager.farmsLoadError', 'manager.submissionsLoadError', 'masters.loadError', 'notebook.exportError', 'notebook.loadError',
   ];
 
   it.each(keys)('%s tells the user to try again later, in both languages', (key) => {
-    const [section, name] = key.split('.');
-    expect(texts('es')[section][name]).toMatch(/inténtelo más tarde$/);
-    expect(texts('en')[section][name]).toMatch(/try again later$/);
+    const at = (lang: string) => key.split('.').reduce<any>((node, part) => node?.[part], texts(lang));
+    expect(at('es')).toMatch(/inténtelo más tarde$/);
+    expect(at('en')).toMatch(/try again later$/);
   });
 });

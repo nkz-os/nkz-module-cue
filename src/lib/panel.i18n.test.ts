@@ -17,12 +17,12 @@ describe('panel texts', () => {
     'CUEMainPanel.tsx',
     'CatalogoPanel.tsx',
     'CuadernoCampanyaPanel.tsx',
+    'DeclarationFlow.tsx',
     'ExplotacionList.tsx',
     'FirmaWidget.tsx',
     'GestorDashboard.tsx',
     'GestorFarmSelector.tsx',
     'MaestrosPanel.tsx',
-    'RecintoBatchForm.tsx',
     'RecintoForm.tsx',
   ];
   const code = (name: string) => source(name).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
