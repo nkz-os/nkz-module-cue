@@ -206,6 +206,21 @@ def test_an_edit_that_moves_to_another_withdrawn_parent_is_refused(client, under
     assert r.status_code == 200 and under_gone.entity('acme', ENCL)['hasAgriCropDeclaration'] == _rel(DECL)
 
 
+def test_an_enclosure_without_a_declaration_gets_one_by_its_full_urn(client, broker, h):
+    broker.put('acme', {'id': ENCL, 'type': 'SigpacEnclosure', 'sigpacReference': _prop('31:1'),
+                        'location': {'type': 'GeoProperty', 'value': POLYGON}, 'isActive': _prop(True)})
+    r = client.put(f'{API}/recintos/{p(ENCL)}', json={'declaracion_id': DECL, 'superficie_admisible_ha': 1.5},
+                   headers=h)
+    assert r.status_code == 200, r.get_json()
+    assert broker.entity('acme', ENCL)['hasAgriCropDeclaration'] == _rel(DECL)
+
+
+def test_a_declaration_is_edited_by_its_full_urn(client, broker, h):
+    r = client.put(f'{API}/declaraciones/{p(DECL)}', json={'cultivo': 'cebada'}, headers=h)
+    assert r.status_code == 200, r.get_json()
+    assert broker.entity('acme', DECL)['declaredCrop']['value'] == 'cebada'
+
+
 def test_a_declaration_edit_that_resends_its_withdrawn_parcel_is_not_blocked(client, broker, h):
     broker.put('acme', _decl('urn:ngsi-ld:AgriCropDeclaration:acme:d2', parcel=OLD_PARCEL))
     r = client.put(f'{API}/declaraciones/d2', json={'cultivo': 'cebada', 'parcela_id': OLD_PARCEL}, headers=h)
@@ -221,8 +236,11 @@ def test_a_parcel_edit_that_resends_its_withdrawn_farm_is_not_blocked(client, br
     assert r.status_code == 200, r.get_json()
 
 
-def test_an_edit_whose_current_state_cannot_be_read_is_unavailable(client, under_gone, h):
-    under_gone.fail[('GET', '')] = 500
+def test_an_edit_whose_current_state_cannot_be_read_is_unavailable(client, under_gone, h, monkeypatch):
+    real = cue_api.get_entity_by_uri
+    # Only the edited enclosure cannot be read; its new declaration can, so the 503 is the edit's own read.
+    monkeypatch.setattr(cue_api, 'get_entity_by_uri',
+                        lambda t, uri: (500, {}) if uri == ENCL else real(t, uri))
     r = client.put(f'{API}/recintos/e1', json={'declaracion_id': 'd1'}, headers=h)
     assert r.status_code == 503 and r.get_json() == {'error': 'broker_unavailable'}
     assert not _writes(under_gone)
@@ -277,6 +295,27 @@ def test_a_broker_lost_during_the_writes_says_which_rows_were_saved(client, brok
     assert [x['index'] for x in body['results']] == [0]
     assert [(e['index'], e['error']) for e in body['error_details']] == [(1, 'broker_unavailable'),
                                                                          (2, 'broker_unavailable')]
+
+
+def test_after_the_broker_is_lost_the_remaining_rows_are_not_tried(client, broker, h, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cue_api, 'create_entity', lambda *a, **k: calls.append(1) or (502, {'error': 'x'}))
+    rows = [_row(i, DECL) for i in range(5)]
+    r = client.post(f'{API}/recintos/batch', json={'recintos': rows}, headers=h)
+    assert r.status_code == 503 and len(calls) == 1
+    assert [(e['index'], e['error']) for e in r.get_json()['error_details']] == [
+        (i, 'broker_unavailable') for i in range(5)]
+
+
+@pytest.mark.parametrize('bad', [{'declaracion_id': ['d1']}, {'declaracion_id': {'id': 'd1'}},
+                                 {'id': ['x']}, {'id': 'a:b'}])
+def test_a_row_with_an_unusable_id_or_declaration_fails_alone(client, broker, h, bad):
+    rows = [_row(0, DECL), {**_row(1, DECL), **bad}]
+    r = client.post(f'{API}/recintos/batch', json={'recintos': rows}, headers=h)
+    body = r.get_json()
+    assert r.status_code == 201, body
+    assert [x['index'] for x in body['results']] == [0]
+    assert body['error_details'] == [{'index': 1, 'error': 'invalid_reference'}]
 
 
 def test_a_batch_with_nothing_saved_because_the_broker_went_away_is_unavailable(client, broker, h, monkeypatch):

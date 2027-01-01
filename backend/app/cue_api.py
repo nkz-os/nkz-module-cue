@@ -323,6 +323,9 @@ def _refuse_nulls(body: dict, keys) -> None:
         raise InputError('null_value')
 
 
+_SAFE_ID = re.compile(r'^[A-Za-z0-9_-]+$')  # a row id the module may give an entity (as orion_client checks)
+
+
 def _plain(node):
     """A key-values value or a normalized one (``{"type", "value"}`` / ``{"type", "object"}``), read the same way."""
     if isinstance(node, dict):
@@ -661,12 +664,12 @@ def update_declaracion(decl_id):
     if not replace and not set_whole:
         return jsonify({'error': 'No hay campos para actualizar'}), 400
 
-    uri = _entity_uri('AgriCropDeclaration', tenant, decl_id)
+    uri = resolve_uri('AgriCropDeclaration', tenant, decl_id)  # a short id or the URN the list gives
     failed = _write_in_two_steps(tenant, uri, replace, set_whole)
     if failed:
         return failed
 
-    _, entity = get_entity('AgriCropDeclaration', tenant, decl_id)
+    _, entity = get_entity_by_uri(tenant, uri)
     return jsonify(entity)
 
 
@@ -821,6 +824,7 @@ def create_recintos_batch():
             except (InputError, RefError) as exc:
                 parents[ref] = (None, exc.code)
 
+    lost = False
     for i, recinto_data in enumerate(recintos):
         if not isinstance(recinto_data, dict):
             errors.append({'index': i, 'error': 'invalid_row'})
@@ -830,7 +834,12 @@ def create_recintos_batch():
         except InputError as exc:
             errors.append({'index': i, 'error': exc.code})
             continue
-        recinto_id = recinto_data.get('id') or _generate_id()
+        row_id, row_decl = recinto_data.get('id'), recinto_data.get('declaracion_id')
+        if (row_id and not (isinstance(row_id, str) and _SAFE_ID.match(row_id))) \
+                or (row_decl and not isinstance(row_decl, str)):
+            errors.append({'index': i, 'error': 'invalid_reference'})
+            continue
+        recinto_id = row_id or _generate_id()
         geo = recinto_data.get('geometria', {})
 
         valid, err = _validate_polygon(geo)
@@ -863,10 +872,15 @@ def create_recintos_batch():
                 continue
             attributes['hasAgriCropDeclaration'] = _relationship(decl_uri)
 
+        if lost:
+            # The broker went away on an earlier row: the rest are not tried (each could hang for its timeout).
+            errors.append({'index': i, 'id': recinto_id, 'error': 'broker_unavailable'})
+            continue
         status, result = create_entity('SigpacEnclosure', tenant, recinto_id, attributes)
         if status in (200, 201):
             results.append({'index': i, 'id': recinto_id, 'status': 'created'})
         elif status >= 500:
+            lost = True
             # The broker went away during the writes: this row is not saved; the rows in ``results`` are.
             errors.append({'index': i, 'id': recinto_id, 'error': 'broker_unavailable'})
         else:
@@ -974,12 +988,13 @@ def update_recinto(enclosure_id):
             return jsonify({'error': f'Geometría inválida: {err}'}), 400
         replace['location'] = _geo_property(location)
 
+    set_whole = {}
     if 'declaracion_id' in body:
-        replace['hasAgriCropDeclaration'] = _relationship(_linked_on_edit(
+        # Set whole (POST /attrs): an enclosure saved without a declaration has no link to replace.
+        set_whole['hasAgriCropDeclaration'] = _relationship(_linked_on_edit(
             'SigpacEnclosure', tenant, enclosure_id, 'hasAgriCropDeclaration', 'AgriCropDeclaration',
             body['declaracion_id'], 'declaration_not_found'))
 
-    set_whole = {}
     area = _eligible_area(body, updating=True)
     if area:
         set_whole['eligibleArea'] = area
@@ -987,11 +1002,12 @@ def update_recinto(enclosure_id):
     if not replace and not set_whole:
         return jsonify({'error': 'No hay campos para actualizar'}), 400
 
-    failed = _write_in_two_steps(tenant, _entity_uri('SigpacEnclosure', tenant, enclosure_id), replace, set_whole)
+    uri = resolve_uri('SigpacEnclosure', tenant, enclosure_id)  # a short id or the URN the list gives
+    failed = _write_in_two_steps(tenant, uri, replace, set_whole)
     if failed:
         return failed
 
-    _, entity = get_entity('SigpacEnclosure', tenant, enclosure_id)
+    _, entity = get_entity_by_uri(tenant, uri)
     return jsonify(_with_geometria(entity))
 
 

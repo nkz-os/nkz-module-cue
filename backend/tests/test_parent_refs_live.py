@@ -125,3 +125,18 @@ def test_the_parent_must_exist_be_of_the_organisation_and_be_active(client, monk
     assert r.status_code == 200, r.get_json()
     r = client.post(f'{API}/declaraciones/{short_live}/duplicar', json={'campanya': 2028}, headers=h)
     assert (r.status_code, r.get_json()) == (409, {'error': 'declaration_inactive'})
+
+
+def test_an_enclosure_without_a_declaration_is_linked_by_its_full_urn(client, monkeypatch, tenants):
+    a, _ = tenants
+    h = user_headers(monkeypatch, a)
+    r = client.post(f'{API}/declaraciones', json={'campanya': 2027, 'cultivo': 'trigo'}, headers=h)
+    assert r.status_code == 201, r.get_json()
+    decl = r.get_json()['id']
+    r = client.post(f'{API}/recintos', json={'referencia_sigpac': '31:1:0:0:1:2:9', 'geometria': POLYGON}, headers=h)
+    assert r.status_code == 201, r.get_json()
+    encl = r.get_json()['id']
+    r = client.put(f'{API}/recintos/{q(encl)}', json={'declaracion_id': decl, 'superficie_admisible_ha': 1.5}, headers=h)
+    assert r.status_code == 200, r.get_json()
+    _, stored = _raw(a, encl)
+    assert stored['hasAgriCropDeclaration']['object'] == decl
