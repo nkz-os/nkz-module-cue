@@ -70,6 +70,19 @@ export async function cueGet(path: string, params?: Record<string, string>): Pro
   return response.json();
 }
 
+/**
+ * The body of a 2xx from the module. The module answers JSON; a 204 carries nothing. Any other 2xx (empty, or a page
+ * from something that is not the module) is not the module's answer, so it is never taken for a save.
+ */
+async function moduleBody(response: Response): Promise<any> {
+  if (response.status === 204) return {};
+  try {
+    return await response.json();
+  } catch {
+    throw { error: 'invalid_response', status: response.status };
+  }
+}
+
 export async function cuePost(path: string, data: any): Promise<any> {
   const url = new URL(`${getApiUrl()}/api/cue${path}`);
   appendGestorParam(url);
@@ -79,9 +92,8 @@ export async function cuePost(path: string, data: any): Promise<any> {
     credentials: 'include',
     body: JSON.stringify(data),
   });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw body;
-  return body;
+  if (!response.ok) throw await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
+  return moduleBody(response);
 }
 
 export async function cuePut(path: string, data: any): Promise<any> {
@@ -97,7 +109,7 @@ export async function cuePut(path: string, data: any): Promise<any> {
     const err = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
     throw err;
   }
-  return response.json().catch(() => ({}));
+  return moduleBody(response);
 }
 
 export async function cueDelete(path: string): Promise<void> {

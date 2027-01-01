@@ -12,6 +12,13 @@ const SHAPE = { type: 'Polygon', coordinates: [[[0, 0], [10, 0], [10, 10], [0, 1
 const ENC = { id: 'urn:ngsi-ld:SigpacEnclosure:acme:e1', sigpacReference: '31:1:0:0:1:2:3', superficie_admisible_ha: 2.35 };
 const AT = { reference: '31:1:0:0:1:2:9', sigpacUse: 'TA', areaHa: 1.82, geometry: POLY, inParcel: null };
 
+/** What the module answers: one enclosure, its entity; a batch, the rows it saved, by id (as the backend of today). */
+const savedOne = (b: any) => Promise.resolve({ id: `urn:ngsi-ld:SigpacEnclosure:acme:${b.id}` });
+const savedRows = (rows: any[], failed: number[] = []) => ({
+  results: rows.map((r, i) => ({ id: r.id, status: 'created', i })).filter((r) => !failed.includes(r.i)).map(({ i, ...r }) => r),
+  error_details: failed.length ? failed.map((i) => ({ index: i, id: rows[i].id, error: 'x' })) : null,
+});
+
 const h = vi.hoisted(() => {
   class LookupError extends Error {
     constructor(public status: number, public code?: string) { super('lookup'); }
@@ -309,7 +316,7 @@ describe('step 4: the recintos', () => {
     selectParcel();
     h.flowApi.enclosures.mockResolvedValue([]);
     h.flowApi.enclosureAt.mockResolvedValue(AT);
-    h.flowApi.createEnclosure.mockResolvedValue({});
+    h.flowApi.createEnclosure.mockImplementation(savedOne);
     await mount();
     expect((window as any).__tap).toBeFalsy(); // the map is not listened to until asked
     await press('flow.tap.start');
@@ -330,7 +337,7 @@ describe('step 4: the recintos', () => {
     selectParcel();
     h.flowApi.enclosures.mockResolvedValue([]);
     h.flowApi.enclosureAt.mockResolvedValue(AT);
-    h.flowApi.createEnclosure.mockResolvedValue({});
+    h.flowApi.createEnclosure.mockImplementation(savedOne);
     await mount();
     await press('flow.tap.start');
     await tap(5, 5);
@@ -344,7 +351,7 @@ describe('step 4: the recintos', () => {
     selectParcel();
     h.flowApi.enclosures.mockResolvedValue([]);
     h.flowApi.enclosureAt.mockResolvedValueOnce(AT).mockResolvedValueOnce({ ...AT, reference: '31:1:0:0:1:2:8' });
-    h.flowApi.createEnclosures.mockResolvedValue({ error_details: [] });
+    h.flowApi.createEnclosures.mockImplementation((rows: any[]) => Promise.resolve(savedRows(rows)));
     await mount();
     await press('flow.tap.start');
     await tap(1, 1);
@@ -375,7 +382,7 @@ describe('step 4: the recintos', () => {
     selectParcel();
     h.flowApi.enclosures.mockResolvedValue([]);
     h.flowApi.enclosureAt.mockResolvedValue(AT);
-    h.flowApi.createEnclosure.mockResolvedValue({});
+    h.flowApi.createEnclosure.mockImplementation(savedOne);
     await mount();
     await press('flow.tap.start');
     await tap(5, 5);
@@ -444,7 +451,7 @@ describe('step 4: the recintos', () => {
     selectParcel();
     h.flowApi.enclosures.mockResolvedValue([]);
     h.flowApi.enclosureAt.mockResolvedValue({ ...AT, inParcel: 'urn:ngsi-ld:AgriParcel:neighbour' });
-    h.flowApi.createEnclosure.mockResolvedValue({});
+    h.flowApi.createEnclosure.mockImplementation(savedOne);
     await mount();
     await press('flow.tap.start');
     await mount(false);
@@ -506,8 +513,8 @@ describe('step 4: the recintos', () => {
     selectParcel();
     h.flowApi.enclosures.mockResolvedValue([]);
     h.flowApi.enclosureAt.mockResolvedValueOnce(AT).mockResolvedValueOnce({ ...AT, reference: '31:1:0:0:1:2:8' });
-    h.flowApi.createEnclosures.mockResolvedValue({ error_details: [{ index: 1, error: 'x' }] });
-    h.flowApi.createEnclosure.mockResolvedValue({});
+    h.flowApi.createEnclosures.mockImplementation((rows: any[]) => Promise.resolve(savedRows(rows, [1])));
+    h.flowApi.createEnclosure.mockImplementation(savedOne);
     await mount();
     await press('flow.tap.start');
     await tap(1, 1);
@@ -522,12 +529,64 @@ describe('step 4: the recintos', () => {
     expect(text()).toContain('flow.tap.savedMany:{"n":2}');
   });
 
+  it('an answer that names no row saves none: they stay, to be sent again with the same ids', async () => {
+    selectParcel();
+    h.flowApi.enclosures.mockResolvedValue([]);
+    h.flowApi.enclosureAt.mockResolvedValueOnce(AT).mockResolvedValueOnce({ ...AT, reference: '31:1:0:0:1:2:8' });
+    h.flowApi.createEnclosures.mockResolvedValueOnce({})  // a 2xx that says nothing about the rows
+      .mockImplementationOnce((rows: any[]) => Promise.resolve(savedRows(rows)));
+    await mount();
+    await press('flow.tap.start');
+    await tap(1, 1);
+    await tap(2, 2);
+    await press('flow.tap.confirmMany');
+    expect(text()).toContain('flow.tap.notKnown:{"n":2}');
+    expect(text()).not.toContain('flow.tap.savedMany');
+    expect(tapSession.get().picked).toHaveLength(2);
+    await press('flow.tap.confirmMany');
+    const [first, again] = h.flowApi.createEnclosures.mock.calls.map((c: any[]) => c[0].map((r: any) => r.id));
+    expect(again).toEqual(first);
+    expect(text()).toContain('flow.tap.savedMany:{"n":2}');
+  });
+
+  it('one enclosure is saved only when the answer is its entity', async () => {
+    selectParcel();
+    h.flowApi.enclosures.mockResolvedValue([]);
+    h.flowApi.enclosureAt.mockResolvedValue(AT);
+    h.flowApi.createEnclosure.mockResolvedValueOnce({}).mockImplementation(savedOne);
+    await mount();
+    await press('flow.tap.start');
+    await tap(1, 1);
+    await press('flow.tap.confirmOne');
+    expect(text()).toContain('flow.tap.notKnown:{"n":1}');
+    expect(text()).not.toContain('flow.tap.savedOne');
+    await press('flow.tap.confirmOne');
+    expect(text()).toContain('flow.tap.savedOne');
+  });
+
+  it('reads the rows of a batch by index (the module with the parent check) and by id (the one before)', async () => {
+    selectParcel();
+    h.flowApi.enclosures.mockResolvedValue([]);
+    h.flowApi.enclosureAt.mockResolvedValueOnce(AT).mockResolvedValueOnce({ ...AT, reference: '31:1:0:0:1:2:8' });
+    h.flowApi.createEnclosures.mockImplementationOnce(() => Promise.resolve({
+      results: [{ index: 0, id: 'whatever', status: 'created' }], error_details: [{ index: 1, error: 'x' }] }));
+    h.flowApi.createEnclosure.mockImplementation(savedOne);
+    await mount();
+    await press('flow.tap.start');
+    await tap(1, 1);
+    await tap(2, 2);
+    await press('flow.tap.confirmMany');
+    expect(text()).toContain('flow.tap.someFailed:{"n":1}');
+    expect(text()).not.toContain('flow.tap.notKnown');
+    expect(tapSession.get().picked.map((p) => p.e.reference)).toEqual(['31:1:0:0:1:2:8']);
+  });
+
   it('an enclosure dropped, or tapped again in a new tapping, after a failed save keeps its id', async () => {
     selectParcel();
     h.flowApi.enclosures.mockResolvedValue([]);
     h.flowApi.enclosureAt.mockResolvedValue(AT);
     h.flowApi.createEnclosure.mockRejectedValueOnce({ error: 'broker_unavailable' })
-      .mockRejectedValueOnce({ error: 'broker_unavailable' }).mockResolvedValue({});
+      .mockRejectedValueOnce({ error: 'broker_unavailable' }).mockImplementation(savedOne);
     await mount();
     await press('flow.tap.start');
     await tap(1, 1);
@@ -549,8 +608,8 @@ describe('step 4: the recintos', () => {
     h.flowApi.enclosures.mockResolvedValue([]);
     h.flowApi.enclosureAt.mockResolvedValueOnce(AT).mockResolvedValueOnce({ ...AT, reference: '31:1:0:0:1:2:8' })
       .mockResolvedValueOnce({ ...AT, reference: '31:1:0:0:1:2:9' });
-    h.flowApi.createEnclosures.mockResolvedValueOnce({ error_details: [{ index: 1, id: 'x', error: 'id_conflict' }] });
-    h.flowApi.createEnclosure.mockRejectedValueOnce({ error: 'id_conflict' }).mockResolvedValue({});
+    h.flowApi.createEnclosures.mockImplementationOnce((rows: any[]) => Promise.resolve({ results: [{ id: rows[0].id, status: 'created' }], error_details: [{ index: 1, id: rows[1].id, error: 'id_conflict' }] }));
+    h.flowApi.createEnclosure.mockRejectedValueOnce({ error: 'id_conflict' }).mockImplementation(savedOne);
     await mount();
     await press('flow.tap.start');
     await tap(1, 1);

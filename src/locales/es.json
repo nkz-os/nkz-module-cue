@@ -671,6 +671,7 @@
       "confirmOne": "Añadir el recinto",
       "confirmMany": "Añadir los {{n}} recintos",
       "someFailed": "{{n}} recinto(s) no se pudieron añadir; revise la lista",
+      "notKnown": "No consta si se han guardado {{n}} recinto(s): siguen en la lista y puede volver a guardarlos sin que se dupliquen",
       "multipolygon": "Este recinto tiene varias piezas: de momento no se puede añadir, tampoco desde «Avanzado».",
       "alreadyAdded": "El recinto {{ref}} ya está en esta declaración",
       "noEnclosure": "No hay ningún recinto SIGPAC en ese punto",

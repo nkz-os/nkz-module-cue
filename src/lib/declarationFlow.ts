@@ -92,6 +92,28 @@ export function tapProblem(e: EnclosureAt, already: string[]): 'multipolygon' | 
   return null;
 }
 
+/**
+ * Which rows of a save were saved, refused, or not known. A row is saved only when the answer names it: by
+ * ``results[].index`` (this module since the parent check) or by its ``id`` (older answers carry only the id). A
+ * row named by neither is not known: it stays to be sent again, which is safe because it keeps its id.
+ */
+export function saveOutcome(rowIds: string[], res: any): { saved: number[]; failed: number[]; unknown: number[] } {
+  const at = (entry: any): number => {
+    if (Number.isInteger(entry?.index)) return entry.index;
+    const id = typeof entry?.id === 'string' ? entry.id : '';
+    return id ? rowIds.findIndex((r) => r === id || id.endsWith(`:${r}`)) : -1;
+  };
+  const savedAt = new Set((Array.isArray(res?.results) ? res.results : []).map(at).filter((i: number) => i >= 0));
+  const failedAt = new Set((Array.isArray(res?.error_details) ? res.error_details : []).map(at).filter((i: number) => i >= 0));
+  const out = { saved: [] as number[], failed: [] as number[], unknown: [] as number[] };
+  rowIds.forEach((_, i) => {
+    if (failedAt.has(i)) out.failed.push(i);
+    else if (savedAt.has(i)) out.saved.push(i);
+    else out.unknown.push(i);
+  });
+  return out;
+}
+
 /** The id an enclosure takes when it is picked: letters, digits and hyphens, as the module accepts. */
 export function newEnclosureId(): string {
   const c = (globalThis as { crypto?: Crypto }).crypto;

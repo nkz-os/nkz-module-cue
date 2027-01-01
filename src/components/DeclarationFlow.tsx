@@ -6,7 +6,7 @@ import { currentScope, declaracionesApi, directApi, flowApi, managingOther } fro
 import { shownFailure } from '../lib/failure';
 import {
   DeclarationDraft, areaInput, cadastralInstalled, cropsDiffer, readArea, declarationBody, draftProblems, hectares, linkedId, plain, selectedParcel,
-  shortId, sigpacUseLabel, tapWarning, tappedEnclosureBody,
+  saveOutcome, shortId, sigpacUseLabel, tapWarning, tappedEnclosureBody,
 } from '../lib/declarationFlow';
 import { useMapTapAvailable } from '../lib/useMapTap';
 import { Tapped, panelMemory, tapSession, useTapSession } from '../lib/tapSession';
@@ -352,18 +352,28 @@ const TapToAdd: React.FC<{ onDone: () => void; onAdvanced: () => void }> = ({ on
     const mine = () => tapSession.get().id === id && tapSession.inScope();
     tapSession.update({ saving: true });
     const rows = picked.map((p) => tappedEnclosureBody(declShort, p.e, p.area, p.id));
-    const call = rows.length === 1 ? flowApi.createEnclosure(rows[0]) : flowApi.createEnclosures(rows);
+    const single = rows.length === 1;
+    const call = single ? flowApi.createEnclosure(rows[0]) : flowApi.createEnclosures(rows);
     call
       .then((res: any) => {
         if (!mine()) return;
-        const failedAt = new Set<number>(Array.isArray(res?.error_details) ? res.error_details.map((d: any) => Number(d.index)) : []);
+        // Saved only what the answer names: one enclosure answers with its entity (an id), a batch with its rows.
+        const outcome = single
+          ? (typeof res?.id === 'string' ? { saved: [0], failed: [], unknown: [] } : { saved: [], failed: [], unknown: [0] })
+          : saveOutcome(picked.map((p) => p.id), res);
         const cur = tapSession.get();
-        const saved = [...cur.saved, ...picked.filter((_, i) => !failedAt.has(i)).map((p) => p.e.reference)];
-        if (failedAt.size) {
-          // Only the ones that failed stay, to try again; the saved ones are not sent twice.
-          const kept = renewConflicts(picked, res.error_details).filter((_, i) => failedAt.has(i));
-          tapSession.update({ saving: false, saved, picked: kept, present: [...cur.present, ...saved] });
-          setError(t('flow.tap.someFailed', { n: failedAt.size }));
+        const savedNow = outcome.saved.map((i) => picked[i].e.reference);
+        const saved = [...cur.saved, ...savedNow];
+        const stay = new Set([...outcome.failed, ...outcome.unknown]);
+        if (stay.size) {
+          // The ones refused or not known stay, to try again (with the same id: never saved twice); the saved ones
+          // are not sent again.
+          const kept = renewConflicts(picked, res?.error_details).filter((_, i) => stay.has(i));
+          tapSession.update({ saving: false, saved, picked: kept, present: [...cur.present, ...savedNow] });
+          setError([
+            outcome.failed.length ? t('flow.tap.someFailed', { n: outcome.failed.length }) : '',
+            outcome.unknown.length ? t('flow.tap.notKnown', { n: outcome.unknown.length }) : '',
+          ].filter(Boolean).join(' '));
         } else {
           tapSession.stop({ saved });
           onDone();
