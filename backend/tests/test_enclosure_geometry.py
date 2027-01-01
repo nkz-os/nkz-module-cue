@@ -77,3 +77,64 @@ def test_the_geometry_is_derived_not_stored():
     entity = dict(WITH_LOCATION)
     out = _with_geometria(entity)
     assert "geometria" not in entity and out["geometria"] == POLYGON
+
+
+# ── writes: the geometry goes to the entity's Orion `location` ──────────────
+
+
+class _FakeOrion:
+    """Keeps what create/update send and answers reads in keyValues form."""
+
+    def __init__(self):
+        self.entities = {}
+
+    def create(self, entity_type, tenant, entity_id, attributes):
+        self.entities[entity_id] = dict(attributes)
+        return 201, {}
+
+    def update(self, entity_type, tenant, entity_id, attributes):
+        self.entities.setdefault(entity_id, {}).update(attributes)
+        return 204, {}
+
+    def get(self, entity_type, tenant, entity_id, expand=None):
+        attrs = self.entities.get(entity_id)
+        if attrs is None:
+            return 404, {}
+        kv = {k: (v.get("value") if isinstance(v, dict) and "value" in v else v) for k, v in attrs.items()}
+        return 200, {"id": f"urn:ngsi-ld:SigpacEnclosure:{tenant}:{entity_id}", "type": "SigpacEnclosure", **kv}
+
+
+@pytest.fixture
+def orion():
+    fake = _FakeOrion()
+    with patch("app.cue_api.create_entity", fake.create), patch("app.cue_api.update_entity", fake.update), \
+            patch("app.cue_api.get_entity", fake.get), patch("app.cue_api._generate_id", return_value="r1"):
+        yield fake
+
+
+def test_creating_an_enclosure_writes_its_geometry_to_location(client, monkeypatch, orion):
+    r = client.post("/api/modules/cue/recintos", json={"referencia_sigpac": "31:1", "geometria": POLYGON},
+                    headers=user_headers(monkeypatch, "acme"))
+    assert r.status_code == 201
+    assert orion.entities["r1"]["location"] == {"type": "GeoProperty", "value": POLYGON}
+
+
+def test_a_batch_writes_each_geometry_to_location(client, monkeypatch, orion):
+    r = client.post("/api/modules/cue/recintos/batch", json={"recintos": [{"id": "b1", "geometria": POLYGON}]},
+                    headers=user_headers(monkeypatch, "acme"))
+    assert r.status_code == 201
+    assert orion.entities["b1"]["location"] == {"type": "GeoProperty", "value": POLYGON}
+
+
+def test_editing_the_geometry_writes_location(client, monkeypatch, orion):
+    orion.entities["r1"] = {"sigpacReference": {"type": "Property", "value": "31:1"}}
+    r = client.put("/api/modules/cue/recintos/r1", json={"geometria": POLYGON}, headers=user_headers(monkeypatch, "acme"))
+    assert r.status_code == 200
+    assert orion.entities["r1"]["location"] == {"type": "GeoProperty", "value": POLYGON}
+
+
+def test_what_is_created_is_what_the_screen_reads_back(client, monkeypatch, orion):
+    headers = user_headers(monkeypatch, "acme")
+    client.post("/api/modules/cue/recintos", json={"referencia_sigpac": "31:1", "geometria": POLYGON}, headers=headers)
+    r = client.get("/api/modules/cue/recintos/r1", headers=headers)
+    assert r.status_code == 200 and r.get_json()["geometria"] == POLYGON
