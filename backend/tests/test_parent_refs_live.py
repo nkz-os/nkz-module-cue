@@ -1,72 +1,14 @@
-"""Parents (PND-1055) against a real Orion-LD (local containers only): cue's own headers and @context,
-the platform's URN shapes, the relationship queries (a missing context reads as a silent zero), and the
-tenant header as the only isolation. Skipped unless the live broker is set. Synthetic ids; each test uses its
-own tenants and removes what it wrote."""
-import os
+"""Parents (PND-1055) against a real Orion-LD (local containers only): an enclosure is written only under an
+existing, active declaration of the same tenant, and the tenant header is the only isolation. Skipped unless the
+live broker is set. Synthetic ids; each test uses its own tenants and removes what it wrote."""
 import uuid
-from urllib.parse import quote
 
-import pytest
 import requests
 
-from app import orion_client
-from app.cue_api import app
 from tests.auth_helpers import user_headers
-
-ORION = os.getenv('CUE_TEST_ORION_URL')
-CTX = os.getenv('CUE_TEST_CONTEXT_URL')
-pytestmark = pytest.mark.skipif(not (ORION and CTX), reason='live broker not configured')
-API = '/api/modules/cue'
-
-
-@pytest.fixture(autouse=True)
-def live_env(monkeypatch):
-    monkeypatch.setenv('CONTEXT_URL', CTX or '')
-    monkeypatch.setattr(orion_client, 'ORION_URL', ORION)
-    monkeypatch.setattr(orion_client, 'NGSI_LD_CONTEXT_URL', CTX)
-
-
-@pytest.fixture
-def client():
-    app.config['TESTING'] = True
-    with app.test_client() as c:
-        yield c
-
-
-def _headers(tenant, write=True):
-    return orion_client._ngsi_ld_headers(tenant, with_content_type=write)
-
-
-def _create(tenant, entity):
-    """As the platform writes it: ld+json with the platform context in the body."""
-    body = {**entity, '@context': [CTX, 'https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.6.jsonld']}
-    r = requests.post(f'{ORION}/ngsi-ld/v1/entities', json=body, headers=_headers(tenant), timeout=10)
-    assert r.status_code == 201, r.text
-
-
-def _raw(tenant, uri):
-    """The stored entity, normalized, with its sub-attributes."""
-    r = requests.get(f'{ORION}/ngsi-ld/v1/entities/{quote(uri, safe="")}', headers={
-        **_headers(tenant, write=False), 'Accept': 'application/json'}, timeout=10)
-    return r.status_code, (r.json() if r.text else {})
-
-
-@pytest.fixture
-def tenants():
-    made = [f'ref{uuid.uuid4().hex[:8]}', f'ref{uuid.uuid4().hex[:8]}']
-    yield made
-    for t in made:
-        for typ in ('AgriParcel', 'AgriFarm', 'AgriCropDeclaration', 'SigpacEnclosure'):
-            r = requests.get(f'{ORION}/ngsi-ld/v1/entities', params={'type': typ, 'limit': 100},
-                             headers=_headers(t, write=False), timeout=10)
-            for e in r.json() if r.status_code == 200 else []:
-                requests.delete(f"{ORION}/ngsi-ld/v1/entities/{quote(e['id'], safe='')}",
-                                headers=_headers(t, write=False), timeout=10)
-
-
-def q(uri):
-    return quote(uri, safe='')
-
+# The live set-up (broker, context, client, per-test tenants and their clean-up) is the one of the platform parcels.
+from tests.test_parcel_refs_live import (  # noqa: F401  (fixtures are used by name)
+    API, ORION, _create, _headers, _raw, client, live_env, pytestmark, q, tenants)
 
 POLYGON = {"type": "Polygon", "coordinates": [[[-1.6, 42.8], [-1.59, 42.8], [-1.59, 42.81], [-1.6, 42.8]]]}
 
