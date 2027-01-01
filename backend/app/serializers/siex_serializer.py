@@ -211,9 +211,13 @@ def build_enclosure_xml(enclosure: dict) -> str:
     children: List[str] = []
     for ngsi_key, xml_key in FIELD_MAP_ENCLOSURE:
         val = _get_ngsi_value(enclosure.get(ngsi_key, ''))
+        if isinstance(val, dict):
+            val = val.get('value', val)
+        if ngsi_key == 'eligibleArea':
+            # A legal figure: written only when declared and positive, never a 0 for a missing area.
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or val <= 0:
+                continue
         if val:
-            if isinstance(val, dict):
-                val = val.get('value', val)
             children.append(_text(xml_key, str(val)))
 
     # Geometry (GeoJSON location) -- last in RecintoType XSD sequence

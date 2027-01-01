@@ -509,7 +509,8 @@
     "loadError": "Error loading farms; try again later",
     "searchByName": "Search by name...",
     "filterByMunicipality": "Filter by municipality...",
-    "empty": "No farms recorded"
+    "empty": "No farms recorded",
+    "platformFarm": "This farm was created on the platform: restore or delete it there, not from the notebook."
   },
   "declaration": {
     "selectFirst": "Select a declaration first",

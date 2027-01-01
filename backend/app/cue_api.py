@@ -6,6 +6,7 @@
 # Flask + psycopg2 + Orion-LD client wrappers.
 
 import functools
+import re
 import os
 import base64
 import logging
@@ -23,9 +24,11 @@ from .auth_middleware import require_auth, get_current_tenant
 from .common.db import get_postgres_url
 from .orion_client import (
     _entity_uri, _property, _relationship, _geo_property,
-    create_entity, get_entity, query_entities, update_entity, delete_entity,
+    create_entity, get_entity, get_entity_by_uri, query_entities, update_entity, delete_entity,
+    update_entity_by_uri, append_attrs_by_uri, has_null,
     ACTIVE_Q, OrionReadError, SourceReadError, query_all,
 )
+from .entity_refs import RefError, read_ref, resolve_uri
 from .orion_sync import process_notification
 from .farm_routes import HolderStoreError, can_manage_farm, load_holders
 from . import catalogo, direct_records, siex_records
@@ -284,15 +287,129 @@ def get_endpoint_autonomico(codigo_provincia):
 
 
 # ===========================================================================
+# Input checks and the two-step write shared by the parcel and declaration routes
+# ===========================================================================
+
+class InputError(ValueError):
+    """A request the route refuses before any write; ``code`` is the client-facing error."""
+
+    def __init__(self, code: str, status: int = 400):
+        super().__init__(code)
+        self.code = code
+        self.status = status
+
+
+def _campaign_year(raw) -> int:
+    """A campaign is a year: an integer (or its digits) between 2000 and 2100."""
+    if isinstance(raw, bool):
+        raise InputError('campaign_invalid')
+    if isinstance(raw, str) and raw.strip().isdigit():
+        raw = int(raw.strip())
+    if not isinstance(raw, int) or not 2000 <= raw <= 2100:
+        raise InputError('campaign_invalid')
+    return raw
+
+
+def _crop(raw) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        raise InputError('crop_required')
+    return raw.strip()
+
+
+def _refuse_nulls(body: dict, keys) -> None:
+    """A null is not a value: refused before any write. The null shorthand string is refused wherever it
+    appears in the body, for the same reason."""
+    if any(k in body and body[k] is None for k in keys) or has_null([v for v in body.values() if v is not None]):
+        raise InputError('null_value')
+
+
+def _linked(entity_type: str, tenant: str, raw, missing: str) -> str:
+    """The URN of an entity to link to, read first with the session's tenant: it must exist and be of that type."""
+    uri = resolve_uri(entity_type, tenant, raw)
+    status, _ = read_ref(entity_type, tenant, uri)
+    if status == 404:
+        raise InputError(missing, 404)
+    if status != 200:
+        raise _BrokerError(status)
+    return uri
+
+
+# The eligible area: one key, ``superficie_admisible_ha``. ``superficie_elegible`` is accepted as its alias
+# until the screens of tranche A are deployed (PND-1044); then the alias is removed.
+_AREA_KEYS = ('superficie_admisible_ha', 'superficie_elegible')
+
+
+def _eligible_area(body: dict, *, updating: bool):
+    """The ``eligibleArea`` Property, or None when no area was given (nothing is written: no false zero).
+
+    The person declares it; the module never fills it in. 0 or less, two different values, or a
+    value that is not a number: 400. A null on an edit: 400 (not a value: refused before any write).
+    """
+    given = [body[k] for k in _AREA_KEYS if k in body]
+    if len(given) == 2 and given[0] != given[1]:
+        raise InputError('area_conflict')
+    if not given:
+        return None
+    value = given[0]
+    if value is None:
+        if updating:
+            raise InputError('null_value')
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value \
+            or value in (float('inf'), float('-inf')) or value <= 0:
+        raise InputError('area_invalid')
+    return {"type": "Property", "value": float(value), "unitCode": "HAR"}
+
+
+def _area_value(raw):
+    """The area as a number from any stored shape: a bare number (key-values), a Property, or the old nested
+    ``{"value": n, "unitCode": "HAR"}``. None when there is none or it is not positive (an old false zero)."""
+    if isinstance(raw, dict):
+        raw = raw.get('value')
+        if isinstance(raw, dict):
+            raw = raw.get('value')
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw <= 0:
+        return None
+    return float(raw)
+
+
+class _BrokerError(Exception):
+    def __init__(self, status: int):
+        super().__init__(status)
+        self.status = status
+
+
+def _write_in_two_steps(tenant: str, uri: str, replace: dict, set_whole: dict):
+    """PATCH the attributes the entity has, then POST the ones it may lack (they are created or replaced whole).
+
+    Everything is validated before the first write. If the second write fails the answer is an
+    error naming what the first one already saved; never a success. Returns None on success.
+    """
+    if has_null(replace) or has_null(set_whole):
+        raise InputError('null_value')
+    saved = []
+    if replace:
+        status, resp = update_entity_by_uri(tenant, uri, replace)
+        if status not in (200, 204):  # 207 = some attribute was not written: an error, never a 2xx
+            return jsonify({'error': resp or 'update_failed', 'saved': []}), (status if status >= 400 else 502)
+        saved = sorted(replace)
+    if set_whole:
+        status, resp = append_attrs_by_uri(tenant, uri, set_whole)
+        if status != 204:  # 207 = some attribute was not written
+            return jsonify({'error': resp or 'update_failed', 'saved': saved}), (status if status >= 400 else 502)
+    return None
+
+
+# ===========================================================================
 # AgriParcel routes
 # ===========================================================================
 
 @cue_bp.route('/explotaciones/<farm_id>/parcelas', methods=['GET'])
 @require_auth
 def list_parcelas_by_farm(farm_id):
-    """Query AgriParcel by hasAgriFarm relationship + isActive."""
+    """Query AgriParcel by hasAgriFarm relationship + isActive. ``farm_id``: short id or the farm's URN."""
     tenant = get_current_tenant()
-    farm_uri = _entity_uri('AgriFarm', tenant, farm_id)
+    farm_uri = resolve_uri('AgriFarm', tenant, farm_id)
     incluir_inactivos = request.args.get('incluir_inactivos', 'false').lower() == 'true'
     q_parts = [_tenant_filter(), f'hasAgriFarm=="{farm_uri}"']
     if not incluir_inactivos:
@@ -310,8 +427,9 @@ def create_parcela():
     """Create AgriParcel entity in Orion-LD."""
     tenant = get_current_tenant()
     body = request.get_json(silent=True)
-    if not body:
+    if not body or not isinstance(body, dict):
         return jsonify({'error': 'El cuerpo de la solicitud es obligatorio'}), 400
+    _refuse_nulls(body, ['nombre', 'area_ha', 'cultivo', 'estado', 'riego', 'explotacion_id'])
 
     parcel_id = _generate_id()
     attributes = {
@@ -333,8 +451,7 @@ def create_parcela():
     explotacion_id = body.get('explotacion_id')
     if explotacion_id:
         attributes['hasAgriFarm'] = _relationship(
-            _entity_uri('AgriFarm', tenant, explotacion_id)
-        )
+            _linked('AgriFarm', tenant, explotacion_id, 'farm_not_found'))
 
     status, resp = create_entity('AgriParcel', tenant, parcel_id, attributes)
     if status not in (201, 204):
@@ -347,50 +464,50 @@ def create_parcela():
 @cue_bp.route('/parcelas/<parcel_id>', methods=['GET'])
 @require_auth
 def get_parcela(parcel_id):
-    """Get single AgriParcel."""
+    """Get single AgriParcel. ``parcel_id``: short id or the parcel's URN (platform parcels)."""
     tenant = get_current_tenant()
-    status, data = get_entity('AgriParcel', tenant, parcel_id)
+    status, data = read_ref('AgriParcel', tenant, resolve_uri('AgriParcel', tenant, parcel_id))
     if status != 200:
         return jsonify({'error': data}), status
     return jsonify(data)
 
 
+_PARCEL_FIELDS = {
+    'nombre': 'name',
+    'area_ha': 'area',
+    'cultivo': 'cropType',
+    'estado': 'state',
+    'riego': 'irrigation',
+}
+
+
 @cue_bp.route('/parcelas/<parcel_id>', methods=['PUT'])
 @require_auth
 def update_parcela(parcel_id):
-    """Update AgriParcel fields."""
+    """Update AgriParcel fields; ``explotacion_id`` links the parcel to a farm (a platform parcel has no link yet)."""
     tenant = get_current_tenant()
     body = request.get_json(silent=True)
-    if not body:
+    if not body or not isinstance(body, dict):
         return jsonify({'error': 'El cuerpo de la solicitud es obligatorio'}), 400
+    _refuse_nulls(body, [*_PARCEL_FIELDS, 'explotacion_id'])
 
-    attributes = {}
-
-    field_map = {
-        'nombre': 'name',
-        'area_ha': 'area',
-        'cultivo': 'cropType',
-        'estado': 'state',
-        'riego': 'irrigation',
-    }
-
-    for client_key, ld_key in field_map.items():
-        if client_key in body:
-            attributes[ld_key] = _property(body[client_key])
-
+    replace = {ld_key: _property(body[k]) for k, ld_key in _PARCEL_FIELDS.items() if k in body}
+    set_whole = {}
     if 'explotacion_id' in body:
-        attributes['hasAgriFarm'] = _relationship(
-            _entity_uri('AgriFarm', tenant, body['explotacion_id'])
-        )
-
-    if not attributes:
+        set_whole['hasAgriFarm'] = _relationship(
+            _linked('AgriFarm', tenant, body['explotacion_id'], 'farm_not_found'))
+    if not replace and not set_whole:
         return jsonify({'error': 'No hay campos para actualizar'}), 400
 
-    status, resp = update_entity('AgriParcel', tenant, parcel_id, attributes)
-    if status not in (200, 204):
-        return jsonify({'error': resp}), status
+    uri = resolve_uri('AgriParcel', tenant, parcel_id)
+    status, _ = read_ref('AgriParcel', tenant, uri)
+    if status != 200:
+        return jsonify({'error': 'parcel_not_found' if status == 404 else 'broker_unavailable'}), status
 
-    _, entity = get_entity('AgriParcel', tenant, parcel_id)
+    failed = _write_in_two_steps(tenant, uri, replace, set_whole)
+    if failed:
+        return failed
+    _, entity = get_entity_by_uri(tenant, uri)
     return jsonify(entity)
 
 
@@ -423,9 +540,9 @@ def restore_parcela(parcel_id):
 @cue_bp.route('/parcelas/<parcel_id>/declaraciones', methods=['GET'])
 @require_auth
 def list_declaraciones_by_parcela(parcel_id):
-    """Query AgriCropDeclaration by hasAgriParcel relationship."""
+    """Query AgriCropDeclaration by hasAgriParcel relationship. ``parcel_id``: short id or the parcel's URN."""
     tenant = get_current_tenant()
-    parcel_uri = _entity_uri('AgriParcel', tenant, parcel_id)
+    parcel_uri = resolve_uri('AgriParcel', tenant, parcel_id)
     incluir_inactivos = request.args.get('incluir_inactivos', 'false').lower() == 'true'
     q_parts = [_tenant_filter(), f'hasAgriParcel=="{parcel_uri}"']
     if not incluir_inactivos:
@@ -443,28 +560,26 @@ def create_declaracion():
     """Create AgriCropDeclaration entity in Orion-LD."""
     tenant = get_current_tenant()
     body = request.get_json(silent=True)
-    if not body:
+    if not body or not isinstance(body, dict):
         return jsonify({'error': 'El cuerpo de la solicitud es obligatorio'}), 400
 
-    decl_id = _generate_id()
+    _refuse_nulls(body, ['superficie_ha', 'parcela_id'])
     attributes = {
-        'campaignYear': _property(body.get('campanya', '')),
-        'declaredCrop': _property(body.get('cultivo', '')),
+        'campaignYear': _property(_campaign_year(body.get('campanya'))),
+        'declaredCrop': _property(_crop(body.get('cultivo'))),
         'tenantId': _property(tenant),
         'version': _property(1),
         'isActive': _property(True),
     }
 
-    superficie = body.get('superficie_ha')
-    if superficie is not None:
-        attributes['declaredArea'] = _property(superficie)
+    if 'superficie_ha' in body:
+        attributes['declaredArea'] = _property(body['superficie_ha'])
 
-    parcela_id = body.get('parcela_id')
-    if parcela_id:
+    if 'parcela_id' in body:
         attributes['hasAgriParcel'] = _relationship(
-            _entity_uri('AgriParcel', tenant, parcela_id)
-        )
+            _linked('AgriParcel', tenant, body['parcela_id'], 'parcel_not_found'))
 
+    decl_id = _generate_id()
     status, resp = create_entity('AgriCropDeclaration', tenant, decl_id, attributes)
     if status not in (201, 204):
         return jsonify({'error': resp}), status
@@ -493,29 +608,29 @@ def update_declaracion(decl_id):
     if not body:
         return jsonify({'error': 'El cuerpo de la solicitud es obligatorio'}), 400
 
-    attributes = {}
+    if not isinstance(body, dict):
+        return jsonify({'error': 'El cuerpo de la solicitud es obligatorio'}), 400
+    _refuse_nulls(body, ['campanya', 'cultivo', 'superficie_ha', 'parcela_id'])
 
-    field_map = {
-        'campanya': 'campaignYear',
-        'cultivo': 'declaredCrop',
-        'superficie_ha': 'declaredArea',
-    }
-
-    for client_key, ld_key in field_map.items():
-        if client_key in body:
-            attributes[ld_key] = _property(body[client_key])
-
+    replace = {}
+    if 'campanya' in body:
+        replace['campaignYear'] = _property(_campaign_year(body['campanya']))
+    if 'cultivo' in body:
+        replace['declaredCrop'] = _property(_crop(body['cultivo']))
+    if 'superficie_ha' in body:
+        replace['declaredArea'] = _property(body['superficie_ha'])
+    set_whole = {}
     if 'parcela_id' in body:
-        attributes['hasAgriParcel'] = _relationship(
-            _entity_uri('AgriParcel', tenant, body['parcela_id'])
-        )
+        set_whole['hasAgriParcel'] = _relationship(
+            _linked('AgriParcel', tenant, body['parcela_id'], 'parcel_not_found'))
 
-    if not attributes:
+    if not replace and not set_whole:
         return jsonify({'error': 'No hay campos para actualizar'}), 400
 
-    status, resp = update_entity('AgriCropDeclaration', tenant, decl_id, attributes)
-    if status not in (200, 204):
-        return jsonify({'error': resp}), status
+    uri = _entity_uri('AgriCropDeclaration', tenant, decl_id)
+    failed = _write_in_two_steps(tenant, uri, replace, set_whole)
+    if failed:
+        return failed
 
     _, entity = get_entity('AgriCropDeclaration', tenant, decl_id)
     return jsonify(entity)
@@ -557,11 +672,19 @@ def duplicar_declaracion(decl_id):
 
     # Determine target campaign year
     nueva_campanya = data.get('campanya')
-    if not nueva_campanya:
+    if nueva_campanya is not None:
+        nueva_campanya = _campaign_year(nueva_campanya)
+    else:
         campanya_actual = original.get('campaignYear')
         if isinstance(campanya_actual, dict):
-            campanya_actual = campanya_actual.get('value', 2026)
-        nueva_campanya = campanya_actual + 1
+            campanya_actual = campanya_actual.get('value')
+        try:
+            nueva_campanya = _campaign_year(_campaign_year(campanya_actual) + 1)
+        except InputError:
+            raise InputError('campaign_required') from None
+    # A copy is a declaration like any other: it needs its crop.
+    crop = original.get('declaredCrop')
+    _crop(crop.get('value') if isinstance(crop, dict) else crop)
 
     # Build new declaration from original
     new_id = _generate_id()
@@ -606,14 +729,17 @@ def duplicar_declaracion(decl_id):
 
 
 def _with_geometria(entity: dict) -> dict:
-    """The enclosure as the screen reads it: ``geometria`` is its Orion ``location``.
+    """The enclosure as the screen reads it: ``geometria`` is its Orion ``location``, and
+    ``superficie_admisible_ha`` its ``eligibleArea`` as a number (None when there is none).
 
     Derived on every read, never stored. An entity without a GeoJSON ``location``
     gets ``geometria = None``, which the screen already treats as "no geometry".
     """
     location = entity.get('location') if isinstance(entity, dict) else None
     valid = isinstance(location, dict) and location.get('type') and location.get('coordinates')
-    return {**entity, 'geometria': location if valid else None}
+    # The screen reads the area under one key whatever shape was stored.
+    area = _area_value(entity.get('eligibleArea')) if isinstance(entity, dict) else None
+    return {**entity, 'geometria': location if valid else None, 'superficie_admisible_ha': area}
 
 @cue_bp.route('/declaraciones/<decl_id>/recintos', methods=['GET'])
 @require_auth
@@ -652,6 +778,14 @@ def create_recintos_batch():
     errors = []
 
     for i, recinto_data in enumerate(recintos):
+        if not isinstance(recinto_data, dict):
+            errors.append({'index': i, 'error': 'invalid_row'})
+            continue
+        try:
+            _refuse_nulls(recinto_data, ['referencia_sigpac', 'declaracion_id', 'id'])
+        except InputError as exc:
+            errors.append({'index': i, 'error': exc.code})
+            continue
         recinto_id = recinto_data.get('id') or _generate_id()
         geo = recinto_data.get('geometria', {})
 
@@ -660,17 +794,22 @@ def create_recintos_batch():
             errors.append({'index': i, 'error': f'Geometría inválida: {err}'})
             continue
 
+        try:
+            area = _eligible_area(recinto_data, updating=False)
+        except InputError as exc:
+            errors.append({'index': i, 'error': exc.code})
+            continue
+
         attributes = {
             "sigpacReference": _property(recinto_data.get('referencia_sigpac', '')),
-            "eligibleArea": _property({
-                "value": recinto_data.get('superficie_admisible_ha', 0),
-                "unitCode": "HAR"
-            }),
             "location": _geo_property(geo),
             "tenantId": _property(tenant),
             "version": _property(1),
             "isActive": _property(True),
         }
+
+        if area:
+            attributes["eligibleArea"] = area
 
         decl_id = recinto_data.get('declaracion_id')
         if decl_id:
@@ -701,8 +840,9 @@ def create_recinto():
     """
     tenant = get_current_tenant()
     body = request.get_json(silent=True)
-    if not body:
+    if not body or not isinstance(body, dict):
         return jsonify({'error': 'El cuerpo de la solicitud es obligatorio'}), 400
+    _refuse_nulls(body, ['referencia_sigpac', 'declaracion_id'])
 
     location = body.get('location') or body.get('geometria')
     if not location:
@@ -715,15 +855,18 @@ def create_recinto():
     if not valid:
         return jsonify({'error': f'Geometría inválida: {err}'}), 400
 
+    area = _eligible_area(body, updating=False)
     enclosure_id = _generate_id()
     attributes = {
         'sigpacReference': _property(body.get('referencia_sigpac', '')),
-        'eligibleArea': _property(body.get('superficie_elegible', 0)),
         'location': _geo_property(location),
         'tenantId': _property(tenant),
         'version': _property(1),
         'isActive': _property(True),
     }
+
+    if area:
+        attributes['eligibleArea'] = area
 
     declaracion_id = body.get('declaracion_id')
     if declaracion_id:
@@ -736,7 +879,7 @@ def create_recinto():
         return jsonify({'error': resp}), status
 
     _, entity = get_entity('SigpacEnclosure', tenant, enclosure_id)
-    return jsonify(entity), 201
+    return jsonify(_with_geometria(entity)), 201
 
 
 @cue_bp.route('/recintos/<enclosure_id>', methods=['GET'])
@@ -756,19 +899,21 @@ def get_recinto(enclosure_id):
 @cue_bp.route('/recintos/<enclosure_id>', methods=['PUT'])
 @require_auth
 def update_recinto(enclosure_id):
-    """Update SigpacEnclosure fields. Validates Polygon if geometria provided."""
+    """Update SigpacEnclosure fields. Validates Polygon if geometria provided.
+
+    The area may be missing on the entity (none was declared): it is set whole (POST /attrs), the
+    rest replaced (PATCH /attrs); everything is checked before the first write.
+    """
     tenant = get_current_tenant()
     body = request.get_json(silent=True)
-    if not body:
+    if not body or not isinstance(body, dict):
         return jsonify({'error': 'El cuerpo de la solicitud es obligatorio'}), 400
+    _refuse_nulls(body, ['referencia_sigpac', 'declaracion_id'])
 
-    attributes = {}
+    replace = {}
 
     if 'referencia_sigpac' in body:
-        attributes['sigpacReference'] = _property(body['referencia_sigpac'])
-
-    if 'superficie_elegible' in body:
-        attributes['eligibleArea'] = _property(body['superficie_elegible'])
+        replace['sigpacReference'] = _property(body['referencia_sigpac'])
 
     location = body.get('location') or body.get('geometria')
     if location is not None:
@@ -777,22 +922,27 @@ def update_recinto(enclosure_id):
         valid, err = _validate_polygon(location)
         if not valid:
             return jsonify({'error': f'Geometría inválida: {err}'}), 400
-        attributes['location'] = _geo_property(location)
+        replace['location'] = _geo_property(location)
 
     if 'declaracion_id' in body:
-        attributes['hasAgriCropDeclaration'] = _relationship(
+        replace['hasAgriCropDeclaration'] = _relationship(
             _entity_uri('AgriCropDeclaration', tenant, body['declaracion_id'])
         )
 
-    if not attributes:
+    set_whole = {}
+    area = _eligible_area(body, updating=True)
+    if area:
+        set_whole['eligibleArea'] = area
+
+    if not replace and not set_whole:
         return jsonify({'error': 'No hay campos para actualizar'}), 400
 
-    status, resp = update_entity('SigpacEnclosure', tenant, enclosure_id, attributes)
-    if status not in (200, 204):
-        return jsonify({'error': resp}), status
+    failed = _write_in_two_steps(tenant, _entity_uri('SigpacEnclosure', tenant, enclosure_id), replace, set_whole)
+    if failed:
+        return failed
 
     _, entity = get_entity('SigpacEnclosure', tenant, enclosure_id)
-    return jsonify(entity)
+    return jsonify(_with_geometria(entity))
 
 
 @cue_bp.route('/recintos/<enclosure_id>', methods=['DELETE'])
@@ -1405,6 +1555,19 @@ def validate_tratamiento_endpoint():
 # SERIALIZATION ENDPOINT (Anti-Corruption Layer)
 # =========================================================================
 
+# An id the broker returned: any AgriParcel URN whose characters are safe inside a ``q`` string and a path.
+_LISTED_PARCEL_RE = re.compile(r'^urn:ngsi-ld:AgriParcel:[A-Za-z0-9_.:\-]+$')
+
+
+def _listed_parcel_uri(parcel) -> str:
+    """The URN of a parcel the broker listed, as stored. A legal document must not lose a parcel's records
+    in silence: an id that cannot be queried safely raises, and the document is not built."""
+    pid = parcel.get('id') if isinstance(parcel, dict) else None
+    if not isinstance(pid, str) or not _LISTED_PARCEL_RE.fullmatch(pid):
+        raise ValueError('a listed parcel has an id that cannot be queried')
+    return pid
+
+
 def _fetch_enclosures_for_parcelas(tenant: str, parcelas: list) -> list:
     """Resolve SigpacEnclosure entities for a list of parcels.
 
@@ -1495,15 +1658,16 @@ def serialize_explotacion(farm_id):
 
     if payload_type not in ('Alta', 'Modificacion', 'Anulacion'):
         return jsonify({'error': 'Tipo debe ser Alta, Modificacion o Anulacion'}), 400
+    # A short id of the notebook's farms, or the full URN of a platform farm (RefError -> 400).
+    farm_uri = resolve_uri('AgriFarm', tenant, farm_id)
 
     try:
         # 1. Fetch farm from Orion-LD
-        status, farm = get_entity('AgriFarm', tenant, farm_id)
+        status, farm = read_ref('AgriFarm', tenant, farm_uri)
         if status != 200:
             return jsonify({'error': f'Explotación no encontrada (status {status})'}), 404
 
         # 2. Fetch parcelas for this farm
-        farm_uri = _entity_uri('AgriFarm', tenant, farm_id)
         parcelas = query_all(
             'AgriParcel', tenant,
             {'q': f'hasAgriFarm=="{farm_uri}";{ACTIVE_Q}'}
@@ -1513,29 +1677,25 @@ def serialize_explotacion(farm_id):
         # 3. Fetch enclosures for all parcelas (via AgriCropDeclaration -> SigpacEnclosure)
         enclosures = _fetch_enclosures_for_parcelas(tenant, parcelas)
 
-        # 4. Fetch treatments for all parcelas
+        # 4. Fetch treatments for all parcelas: each parcel by its own id, whatever its shape
+        # (a platform parcel is not ``<tenant>:<id>``).
+        parcel_uris = [_listed_parcel_uri(p) for p in parcelas]
         treatments = []
-        for p in parcelas:
-            p_id = p.get('id', '').split(':')[-1] if isinstance(p, dict) else ''
-            if p_id:
-                p_uri = _entity_uri('AgriParcel', tenant, p_id)
-                trts = query_all(
-                    'AgriPhytosanitary', tenant,
-                    {'q': f'hasAgriParcel=="{p_uri}"'}
-                )
-                treatments.extend(trts if isinstance(trts, list) else [])
+        for p_uri in parcel_uris:
+            trts = query_all(
+                'AgriPhytosanitary', tenant,
+                {'q': f'hasAgriParcel=="{p_uri}"'}
+            )
+            treatments.extend(trts if isinstance(trts, list) else [])
 
         # 5. Fetch fertilizations for all parcelas
         fertilizations = []
-        for p in parcelas:
-            p_id = p.get('id', '').split(':')[-1] if isinstance(p, dict) else ''
-            if p_id:
-                p_uri = _entity_uri('AgriParcel', tenant, p_id)
-                ferts = query_all(
-                    'AgriFertilize', tenant,
-                    {'q': f'hasAgriParcel=="{p_uri}"'}
-                )
-                fertilizations.extend(ferts if isinstance(ferts, list) else [])
+        for p_uri in parcel_uris:
+            ferts = query_all(
+                'AgriFertilize', tenant,
+                {'q': f'hasAgriParcel=="{p_uri}"'}
+            )
+            fertilizations.extend(ferts if isinstance(ferts, list) else [])
 
         # A withdrawn or unledgered record must never reach the document.
         siex_records.require_current(tenant, treatments, fertilizations)
@@ -2051,6 +2211,18 @@ def export_campaign_notebook(campaign):
         mimetype='application/pdf',
         headers={'Content-Disposition': f'attachment; filename="{filename}"'},
     )
+
+
+@app.errorhandler(RefError)
+@app.errorhandler(InputError)
+def _bad_request(exc):
+    # Refused before any write: a reference or value the route cannot use, or an entity to link that is not there.
+    return jsonify({'error': exc.code}), getattr(exc, 'status', 400)
+
+
+@app.errorhandler(_BrokerError)
+def _broker_failed(exc):
+    return jsonify({'error': 'broker_unavailable'}), exc.status if exc.status >= 500 else 502
 
 
 @app.errorhandler(SourceReadError)

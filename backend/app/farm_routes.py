@@ -24,8 +24,10 @@ from flask import Blueprint, g, jsonify, request
 from .auth_middleware import get_current_tenant, require_auth
 from .common.db import get_postgres_url
 from .holder import clean_holder, holders_of, upsert_holder
+from .entity_refs import RefError, read_ref, resolve_uri
 from .orion_client import (
-    ACTIVE_Q, _entity_uri, _geo_property, _property, append_attrs, create_entity, get_entity, query_entities,
+    ACTIVE_Q, NULL_SENTINEL, _entity_uri, _geo_property, _property, append_attrs, append_attrs_by_uri, create_entity,
+    get_entity, get_entity_by_uri, query_entities,
     update_entity,
 )
 
@@ -80,6 +82,23 @@ def _val(node: Any) -> Any:
     return node
 
 
+def _farm_ref(tenant: str, raw: str) -> str:
+    """The farm's URN: a short id of the notebook's farms, or the full URN of any farm of the tenant (the
+    platform's wizard writes ``urn:ngsi-ld:AgriFarm:current:<n>``). RefError when it is neither."""
+    return resolve_uri('AgriFarm', tenant, raw)
+
+
+def _platform_farm(tenant: str, raw: str) -> bool:
+    """A farm the notebook did not create: its URN is not of the notebook's shape."""
+    s = str(raw or '').strip()
+    if not s.startswith('urn:'):
+        return False
+    try:
+        return _entity_uri('AgriFarm', tenant, s.split(':')[-1]) != s
+    except ValueError:
+        return True
+
+
 def _short_id(raw: str) -> str:
     """The farm id in a path: a short id, or a URN of this tenant's farms (the list returns URNs)."""
     s = str(raw or '').strip()
@@ -111,7 +130,7 @@ def _farm_attributes(body: dict, creating: bool) -> Dict[str, Any]:
             text = str(body.get(key) or '').strip()
             if len(text) > _MAX_TEXT:
                 raise ValueError(f'{key}_demasiado_largo')
-            if '\x00' in text:
+            if '\x00' in text or text.lower() == NULL_SENTINEL:  # not a value: refused before any write
                 raise ValueError(f'{key}_invalido')
             attrs[term] = _property(text)
     if creating and not str(body.get('nombre') or '').strip():
@@ -122,7 +141,7 @@ def _farm_attributes(body: dict, creating: bool) -> Dict[str, Any]:
             text = str(body.get(key) or '').strip()
             if len(text) > _MAX_TEXT:
                 raise ValueError(f'{key}_demasiado_largo')
-            if '\x00' in text:
+            if '\x00' in text or text.lower() == NULL_SENTINEL:  # not a value: refused before any write
                 raise ValueError(f'{key}_invalido')
             if text:
                 address[term] = text
@@ -200,8 +219,8 @@ def list_farms():
 def get_farm(farm_id):
     tenant = get_current_tenant()
     try:
-        status, entity = get_entity('AgriFarm', tenant, _short_id(farm_id))
-    except ValueError:
+        status, entity = read_ref('AgriFarm', tenant, _farm_ref(tenant, farm_id))
+    except RefError:
         return jsonify({'error': 'id_invalido'}), 400
     if status != 200:
         return jsonify({'error': 'not_found' if status == 404 else 'broker_unavailable'}), status
@@ -279,23 +298,25 @@ def update_farm(farm_id):
     if not isinstance(body, dict):
         return jsonify({'error': 'cuerpo_obligatorio'}), 400
     try:
-        short = _short_id(farm_id)
-        farm_urn = _entity_uri('AgriFarm', tenant, short)
+        farm_urn = _farm_ref(tenant, farm_id)
+    except RefError:
+        return jsonify({'error': 'id_invalido'}), 400
+    try:
         attrs = _farm_attributes(body, creating=False)
         holder = clean_holder(body['titular']) if body.get('titular') else None
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 422
-    status, _ = get_entity('AgriFarm', tenant, short)
+    status, _ = read_ref('AgriFarm', tenant, farm_urn)
     if status != 200:
         return jsonify({'error': 'not_found' if status == 404 else 'broker_unavailable'}), status
     if not attrs and holder is None:
         return jsonify({'error': 'sin_cambios'}), 400
     # POST /attrs: creates an attribute the farm did not have yet (PATCH /attrs would not).
-    write = (lambda: append_attrs('AgriFarm', tenant, short, attrs)[0]) if attrs else (lambda: 204)
+    write = (lambda: append_attrs_by_uri(tenant, farm_urn, attrs)[0]) if attrs else (lambda: 204)
     failed = _save(tenant, farm_urn, holder, write)
     if failed:
         return failed
-    status, entity = get_entity('AgriFarm', tenant, short)
+    status, entity = get_entity_by_uri(tenant, farm_urn)
     try:
         holder = load_holders(tenant, [farm_urn]).get(farm_urn)
     except HolderStoreError:
@@ -310,6 +331,9 @@ def delete_farm(farm_id):
     if not can_manage_farm():
         return _forbidden()
     tenant = get_current_tenant()
+    if _platform_farm(tenant, farm_id):
+        # Deleting or restoring a farm the whole platform uses is not the notebook's to do.
+        return jsonify({'error': 'farm_managed_by_platform'}), 409
     try:
         short = _short_id(farm_id)
         status, _ = update_entity('AgriFarm', tenant, short, {'isActive': _property(False)})
@@ -326,6 +350,9 @@ def restore_farm(farm_id):
     if not can_manage_farm():
         return _forbidden()
     tenant = get_current_tenant()
+    if _platform_farm(tenant, farm_id):
+        # Deleting or restoring a farm the whole platform uses is not the notebook's to do.
+        return jsonify({'error': 'farm_managed_by_platform'}), 409
     try:
         short = _short_id(farm_id)
         urn = _entity_uri('AgriFarm', tenant, short)

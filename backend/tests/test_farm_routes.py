@@ -57,6 +57,10 @@ def broker():
         return 200, list(state['active'])
     with patch.object(fr, 'query_entities', side_effect=query), \
          patch.object(fr, 'get_entity', side_effect=lambda *a, **k: (200, dict(state['entity']))), \
+         patch.object(fr, 'read_ref', side_effect=lambda *a, **k: (200, dict(state['entity']))), \
+         patch.object(fr, 'get_entity_by_uri', side_effect=lambda *a, **k: (200, dict(state['entity']))), \
+         patch.object(fr, 'append_attrs_by_uri', side_effect=lambda tn, uri, attrs: calls['append'].append(
+             (tn, uri.split(':')[-1], attrs)) or (204, {})), \
          patch.object(fr, 'create_entity', side_effect=lambda t, tn, i, attrs: calls['create'].append((tn, i, attrs)) or (state['write_status'], {})), \
          patch.object(fr, 'append_attrs', side_effect=lambda t, tn, i, attrs: calls['append'].append((tn, i, attrs)) or (204, {})), \
          patch.object(fr, 'update_entity', side_effect=lambda t, tn, i, attrs: calls['update'].append((tn, i, attrs)) or (204, {})):

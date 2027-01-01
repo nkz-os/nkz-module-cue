@@ -457,6 +457,7 @@ class TestSubmissionRoutes:
         def query_all(etype, tenant, params=None):
             return {'AgriParcel': [{'id': PARCEL}], 'AgriPhytosanitary': [spraying, use]}.get(etype, [])
         with patch('app.cue_api.get_entity', return_value=(200, farm)), \
+                patch('app.cue_api.read_ref', return_value=(200, farm)), \
                 patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
                 patch('app.cue_api.resolve_iuws_url', return_value='https://iuws.example.org'), \
                 patch('app.cue_api.query_all', side_effect=query_all), \

@@ -107,7 +107,11 @@ class _FakeOrion:
 @pytest.fixture
 def orion():
     fake = _FakeOrion()
+    def update_by_uri(tenant, uri, attributes):
+        return fake.update("SigpacEnclosure", tenant, uri.split(":")[-1], attributes)
+
     with patch("app.cue_api.create_entity", fake.create), patch("app.cue_api.update_entity", fake.update), \
+            patch("app.cue_api.update_entity_by_uri", update_by_uri), \
             patch("app.cue_api.get_entity", fake.get), patch("app.cue_api._generate_id", return_value="r1"):
         yield fake
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from '@nekazari/sdk';
 import { recintosApi } from '../services/cueApi';
+import { eligibleAreaField } from '../lib/area';
 
 interface RecintoBatchFormProps {
   declaracionId: string;
@@ -28,7 +29,7 @@ export const RecintoBatchForm: React.FC<RecintoBatchFormProps> = ({ declaracionI
       const data: any = {
         declaracion_id: declaracionId,
         referencia_sigpac: r.referencia_sigpac,
-        superficie_admisible_ha: parseFloat(r.superficie_admisible_ha) || 0,
+        ...eligibleAreaField(r.superficie_admisible_ha),
       };
       if (r.geometria.trim()) {
         try { data.geometria = JSON.parse(r.geometria); }

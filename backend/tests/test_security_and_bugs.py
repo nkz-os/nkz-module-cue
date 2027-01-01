@@ -482,6 +482,7 @@ class TestSubmissionIntegrity:
         farm = {'id': 'urn:ngsi-ld:AgriFarm:acme:farm1', 'regepa': '310000000001',
                 }
         with patch('app.cue_api.get_entity', return_value=(200, farm)), \
+                patch('app.cue_api.read_ref', return_value=(200, farm)), \
                 patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
                 patch('app.cue_api.resolve_iuws_url', return_value='https://iuws.example.org'), \
                 patch('app.cue_api.query_all', return_value=[]), \
@@ -508,6 +509,7 @@ class TestSubmissionIntegrity:
                 }
         order = []
         with patch('app.cue_api.get_entity', return_value=(200, farm)), \
+                patch('app.cue_api.read_ref', return_value=(200, farm)), \
                 patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
                 patch('app.cue_api.resolve_iuws_url', return_value='https://iuws.example.org'), \
                 patch('app.cue_api.query_all', return_value=[]), \
@@ -572,6 +574,7 @@ class TestSubmitSendFailure:
                 }
         order = []
         with patch('app.cue_api.get_entity', return_value=(200, farm)), \
+                patch('app.cue_api.read_ref', return_value=(200, farm)), \
                 patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
                 patch('app.cue_api.resolve_iuws_url', return_value='https://iuws.example.org'), \
                 patch('app.cue_api.query_all', return_value=[]), \
@@ -607,6 +610,7 @@ class TestSubmitGateOnLegalVerdict:
         blocked = siex_records.RecordError(409, 'record_not_submittable',
                                            registros=[{'id': treatment['id'], 'motivos': ['validacion_no_validado']}])
         with patch('app.cue_api.get_entity', return_value=(200, farm)), \
+                patch('app.cue_api.read_ref', return_value=(200, farm)), \
                 patch('app.cue_api.extract_province_from_regepa', return_value='31'), \
                 patch('app.cue_api.resolve_iuws_url', return_value='https://iuws.example.org'), \
                 patch('app.cue_api.query_all', side_effect=query_all), \
