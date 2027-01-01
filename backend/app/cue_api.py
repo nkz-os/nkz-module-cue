@@ -601,15 +601,28 @@ def duplicar_declaracion(decl_id):
 
 
 # ===========================================================================
-# SigpacEnclosure routes (spatial — PostGIS cache + Orion-LD)
+# SigpacEnclosure routes (geometry lives in Orion-LD, as ``location``)
 # ===========================================================================
+
+
+def _with_geometria(entity: dict) -> dict:
+    """The enclosure as the screen reads it: ``geometria`` is its Orion ``location``.
+
+    Derived on every read, never stored. An entity without a GeoJSON ``location``
+    gets ``geometria = None``, which the screen already treats as "no geometry".
+    """
+    location = entity.get('location') if isinstance(entity, dict) else None
+    valid = isinstance(location, dict) and location.get('type') and location.get('coordinates')
+    return {**entity, 'geometria': location if valid else None}
 
 @cue_bp.route('/declaraciones/<decl_id>/recintos', methods=['GET'])
 @require_auth
 def list_recintos_by_declaracion(decl_id):
     """
-    Query Orion-LD SigpacEnclosure by hasAgriCropDeclaration relationship
-    and enrich each result with GeoJSON geometry from PostGIS cache.
+    Query Orion-LD SigpacEnclosure by hasAgriCropDeclaration relationship.
+
+    Each enclosure carries ``geometria``, derived from its Orion ``location`` (see
+    _with_geometria); the same shape as GET /recintos/<id>.
     """
     tenant = get_current_tenant()
     decl_uri = _entity_uri('AgriCropDeclaration', tenant, decl_id)
@@ -622,49 +635,7 @@ def list_recintos_by_declaracion(decl_id):
     if status != 200:
         return jsonify({'error': data}), status
 
-    if not data:
-        return jsonify([])
-
-    orion_ids = [e.get('id', '') for e in data if e.get('id')]
-    if not orion_ids:
-        return jsonify(data)
-
-    conn = None
-    cur = None
-    try:
-        conn = get_pg_conn()
-        cur = conn.cursor()
-        placeholders = ','.join('%s' for _ in orion_ids)
-        cur.execute(f"""
-            SELECT orion_entity_id, ST_AsGeoJSON(geometria) AS geometria_geojson
-            FROM cue_recinto_sigpac
-            WHERE orion_entity_id IN ({placeholders})
-              AND tenant_id = %s
-        """, (*orion_ids, tenant))
-        geo_rows = cur.fetchall()
-
-        geo_map = {}
-        for row in geo_rows:
-            oid = row['orion_entity_id']
-            geojson_str = row['geometria_geojson']
-            if geojson_str:
-                geo_map[oid] = json.loads(geojson_str)
-
-        for entity in data:
-            eid = entity.get('id', '')
-            if eid in geo_map:
-                entity['geometria'] = geo_map[eid]
-
-        return jsonify(data)
-
-    except psycopg2.Error as e:
-        logger.error(f"PostGIS query error for recintos: {e}")
-        return jsonify(data)
-    finally:
-        if cur:
-            cur.close()
-        if conn:
-            conn.close()
+    return jsonify([_with_geometria(e) for e in (data or [])])
 
 
 @cue_bp.route('/recintos/batch', methods=['POST'])
@@ -726,7 +697,7 @@ def create_recintos_batch():
 def create_recinto():
     """
     Create SigpacEnclosure entity with GeoJSON Polygon in location.
-    Also syncs geometry to PostGIS cache.
+    The geometry lives only in Orion-LD; reads derive ``geometria`` from it.
     """
     tenant = get_current_tenant()
     body = request.get_json(silent=True)
@@ -772,51 +743,14 @@ def create_recinto():
 @require_auth
 def get_recinto(enclosure_id):
     """
-    Get SigpacEnclosure geometry from PostGIS cache.
-    Falls back to Orion-LD if not found in PostGIS.
+    Get a SigpacEnclosure from Orion-LD, with ``geometria`` derived from its
+    ``location`` (see _with_geometria); the same shape as one element of the list.
     """
     tenant = get_current_tenant()
-    entity_uri = _entity_uri('SigpacEnclosure', tenant, enclosure_id)
-
-    conn = None
-    cur = None
-    try:
-        conn = get_pg_conn()
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT
-                orion_entity_id,
-                tenant_id,
-                ST_AsGeoJSON(geometria) AS geometria_geojson,
-                created_at,
-                updated_at
-            FROM cue_recinto_sigpac
-            WHERE orion_entity_id = %s
-              AND tenant_id = %s
-        """, (entity_uri, tenant))
-        row = cur.fetchone()
-
-        if row:
-            result = dict(row)
-            geojson_str = result.pop('geometria_geojson', None)
-            if geojson_str:
-                result['geometria'] = json.loads(geojson_str)
-            result['id'] = result.pop('orion_entity_id', entity_uri)
-            return jsonify(result)
-
-    except psycopg2.Error as e:
-        logger.error(f"PostGIS query error for recinto {enclosure_id}: {e}")
-    finally:
-        if cur:
-            cur.close()
-        if conn:
-            conn.close()
-
-    # Fallback: get entity metadata from Orion-LD
     status, entity = get_entity('SigpacEnclosure', tenant, enclosure_id)
     if status != 200:
         return jsonify({'error': entity}), status
-    return jsonify(entity)
+    return jsonify(_with_geometria(entity))
 
 
 @cue_bp.route('/recintos/<enclosure_id>', methods=['PUT'])
