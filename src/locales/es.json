@@ -106,7 +106,8 @@
     "community": "Comunidad: {{community}}",
     "selectFarm": "Explotación a enviar",
     "selectFarmPlaceholder": "-- Seleccionar explotación --",
-    "error": "Error al enviar a IUWS"
+    "error": "Error al enviar a IUWS",
+    "unavailable": "El envío a la administración aún no está disponible. Consulte con el administrador de la plataforma."
   },
   "signature": {
     "title": "Firma electrónica (AutoFirma)",

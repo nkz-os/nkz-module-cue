@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { SUBMISSION_ENABLED } from '../lib/features';
 import { useTranslation } from '@nekazari/sdk';
 import { shownFailure } from '../lib/failure';
 
@@ -98,7 +99,9 @@ export const GestorDashboard: React.FC<GestorDashboardProps> = ({ onSelectSubmis
     // Empty state
     !loading && submissions.length === 0 &&
       React.createElement('div', { className: 'p-4 text-center text-nkz-text-muted text-sm' },
-        t('manager.noSubmissions')
+        t('manager.noSubmissions'),
+        // While sending is off there can be none: said, so the empty list does not look like a fault.
+        !SUBMISSION_ENABLED && React.createElement('span', { className: 'block mt-1' }, t('submit.unavailable'))
       ),
 
     // Table

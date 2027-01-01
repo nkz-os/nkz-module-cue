@@ -13,6 +13,7 @@ import { DeclarationFlow } from './DeclarationFlow';
 import { panelMemory, tapSession } from '../lib/tapSession';
 import { explotacionesApi, firmaApi, submissionsApi, catalogosApi, setGestorTargetTenant, getGestorTargetTenant, currentScope, autorizacionesApi, gestorApi } from '../services/cueApi';
 import { FirmaWidget } from './FirmaWidget';
+import { SUBMISSION_ENABLED } from '../lib/features';
 import { GestorDashboard } from './GestorDashboard';
 import { GestorFarmSelector } from './GestorFarmSelector';
 import { shownFailure } from '../lib/failure';
@@ -535,9 +536,20 @@ export const CUEMainPanel: React.FC = () => {
     ),
 
     // =========================================================================
-    // Submit section (Enviar a IUWS)
+    // Submit section (Enviar a IUWS). Off (features.ts): greyed, once, under the notebook tab, asking for nothing.
     // =========================================================================
-    React.createElement('div', { className: 'bg-nkz-surface rounded-lg shadow p-4' },
+    !SUBMISSION_ENABLED
+      ? (activeTab === 'cuaderno' && React.createElement('div', { className: 'bg-nkz-surface rounded-lg shadow p-3 space-y-2', 'data-testid': 'submit-off' },
+          React.createElement('h3', { className: 'text-sm font-bold text-nkz-text-primary' }, t('submit.title')),
+          React.createElement('p', { className: 'text-xs text-nkz-text-muted' }, t('submit.unavailable')),
+          React.createElement('button', {
+            type: 'button',
+            disabled: true,
+            'aria-disabled': true,
+            className: 'w-full px-4 py-2 bg-nkz-accent-base text-nkz-text-on-accent rounded-lg text-sm font-medium disabled:opacity-50',
+          }, t('submit.send'))
+        ))
+      : React.createElement('div', { className: 'bg-nkz-surface rounded-lg shadow p-4' },
       React.createElement('h3', { className: 'text-md font-bold text-nkz-text-primary mb-3' }, t('submit.title')),
 
       // Vía B — Certificado personal flow

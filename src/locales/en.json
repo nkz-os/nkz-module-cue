@@ -106,7 +106,8 @@
     "community": "Region: {{community}}",
     "selectFarm": "Farm to submit",
     "selectFarmPlaceholder": "-- Select farm --",
-    "error": "Error sending to IUWS"
+    "error": "Error sending to IUWS",
+    "unavailable": "Sending to the administration is not available yet. Ask the platform administrator."
   },
   "signature": {
     "title": "Electronic signature (AutoFirma)",
