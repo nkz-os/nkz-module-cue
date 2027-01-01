@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   areaInput, readArea, cadastralInstalled, hectares, pointInShape, sigpacUseLabel, tapWarning,
   areaEmptiedProblem, declarationBody, draftProblems, linkedId, lookupFailureKey, plain, selectedParcel, shortId,
-  tapProblem, tappedEnclosureBody,
+  newEnclosureId, tapProblem, tappedEnclosureBody,
 } from './declarationFlow';
 
 const POLY = { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] };
@@ -55,6 +55,13 @@ describe('the notebook flow, without the screen', () => {
   it('builds a tapped recinto from the lookup, with the area as confirmed', () => {
     expect(tappedEnclosureBody('d1', AT, '1,5')).toEqual({ declaracion_id: 'd1', referencia_sigpac: AT.reference, geometria: POLY, superficie_admisible_ha: 1.5 });
     expect(tappedEnclosureBody('d1', AT, ' ')).toEqual({ declaracion_id: 'd1', referencia_sigpac: AT.reference, geometria: POLY });
+    expect(tappedEnclosureBody('d1', AT, '', 'k-1')).toEqual({ declaracion_id: 'd1', referencia_sigpac: AT.reference, geometria: POLY, id: 'k-1' });
+  });
+
+  it('gives each picked enclosure an id the module accepts, never the same twice', () => {
+    const ids = Array.from({ length: 50 }, () => newEnclosureId());
+    expect(ids.every((x) => /^[A-Za-z0-9-]+$/.test(x))).toBe(true);
+    expect(new Set(ids).size).toBe(50);
   });
 
   it('names each answer of the SIGPAC lookup, and opens the pasted form when the lookup is not reachable', () => {

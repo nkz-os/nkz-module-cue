@@ -322,7 +322,7 @@ describe('step 4: the recintos', () => {
     expect(text()).toContain('flow.tap.use:{"use":"TA"}');
     expect(el<HTMLInputElement>(`flow-tap-area-${AT.reference}`).value).toBe('');
     await press('flow.tap.confirmOne');
-    expect(h.flowApi.createEnclosure).toHaveBeenCalledWith({ declaracion_id: 'd1', referencia_sigpac: AT.reference, geometria: POLY });
+    expect(h.flowApi.createEnclosure).toHaveBeenCalledWith({ declaracion_id: 'd1', referencia_sigpac: AT.reference, geometria: POLY, id: expect.stringMatching(/^[A-Za-z0-9-]+$/) });
     expect((window as any).__tap).toBeFalsy(); // and it stops listening when done
   });
 
@@ -517,6 +517,27 @@ describe('step 4: the recintos', () => {
     expect(text()).not.toContain(`flow-tap-area-${AT.reference}`);
     await press('flow.tap.confirmOne');
     expect(h.flowApi.createEnclosure.mock.calls[0][0].referencia_sigpac).toBe('31:1:0:0:1:2:8');
+    // The one sent again keeps the id it was given when picked: if it had been saved after all, it is found saved.
+    expect(h.flowApi.createEnclosure.mock.calls[0][0].id).toBe(h.flowApi.createEnclosures.mock.calls[0][0][1].id);
+    expect(text()).toContain('flow.tap.savedMany:{"n":2}');
+  });
+
+  it('a save whose answer was lost is sent again with the same ids, so nothing is saved twice', async () => {
+    selectParcel();
+    h.flowApi.enclosures.mockResolvedValue([]);
+    h.flowApi.enclosureAt.mockResolvedValueOnce(AT).mockResolvedValueOnce({ ...AT, reference: '31:1:0:0:1:2:8' });
+    h.flowApi.createEnclosures.mockRejectedValueOnce({ error: 'broker_unavailable' })
+      .mockResolvedValueOnce({ error_details: null, results: [{ index: 0, status: 'already_saved' }, { index: 1, status: 'created' }] });
+    await mount();
+    await press('flow.tap.start');
+    await tap(1, 1);
+    await tap(2, 2);
+    await press('flow.tap.confirmMany');
+    await press('flow.tap.confirmMany');
+    const [first, again] = h.flowApi.createEnclosures.mock.calls.map((c: any[]) => c[0].map((r: any) => r.id));
+    expect(first).toHaveLength(2);
+    expect(new Set(first).size).toBe(2);
+    expect(again).toEqual(first);
     expect(text()).toContain('flow.tap.savedMany:{"n":2}');
   });
 

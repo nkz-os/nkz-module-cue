@@ -343,7 +343,7 @@ const TapToAdd: React.FC<{ onDone: () => void; onAdvanced: () => void }> = ({ on
     // The answer of a save for a tapping that ended meanwhile (another organisation, a new tapping) is not shown.
     const mine = () => tapSession.get().id === id && tapSession.inScope();
     tapSession.update({ saving: true });
-    const rows = picked.map((p) => tappedEnclosureBody(declShort, p.e, p.area));
+    const rows = picked.map((p) => tappedEnclosureBody(declShort, p.e, p.area, p.id));
     const call = rows.length === 1 ? flowApi.createEnclosure(rows[0]) : flowApi.createEnclosures(rows);
     call
       .then((res: any) => {

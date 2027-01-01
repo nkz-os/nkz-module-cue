@@ -7,7 +7,9 @@ import { accountScope, currentScope, onScopeChange } from '../services/cueApi';
  * the host removes the panel's content when it closes, so the tapping goes on from the map layer (always mounted)
  * and the panel, opened again, finds the recintos already tapped.
  */
-export interface Tapped { e: EnclosureAt; area: string; at: [number, number] }
+/** A picked enclosure. ``id`` is given when it is picked and kept while it stays picked: a save sent again (its
+ * first answer lost) finds it saved instead of saving it twice. */
+export interface Tapped { e: EnclosureAt; area: string; at: [number, number]; id: string }
 
 /** What the last tapping was for, kept after it ends so the panel opened again stays on it. */
 export interface LastWork {

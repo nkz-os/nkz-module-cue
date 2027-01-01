@@ -96,8 +96,19 @@ export function tapProblem(e: EnclosureAt, already: string[]): 'multipolygon' | 
  * The body of POST /recintos for a tapped recinto. The eligible area is a legal figure: only what the person
  * declares is sent (the SIGPAC area is offered, never filled in by itself); left empty, none is stored.
  */
-export function tappedEnclosureBody(declaracionId: string, e: EnclosureAt, area: string): Record<string, unknown> {
+/** The id an enclosure takes when it is picked: letters, digits and hyphens, as the module accepts. */
+export function newEnclosureId(): string {
+  const c = (globalThis as { crypto?: Crypto }).crypto;
+  if (c?.randomUUID) return c.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (c?.getRandomValues) c.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function tappedEnclosureBody(declaracionId: string, e: EnclosureAt, area: string, id?: string): Record<string, unknown> {
   const body: Record<string, unknown> = { declaracion_id: declaracionId, referencia_sigpac: e.reference, geometria: e.geometry };
+  if (id) body.id = id;
   const value = readArea(area);
   if (value != null) body.superficie_admisible_ha = value;
   return body;
