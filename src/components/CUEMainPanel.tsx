@@ -546,7 +546,7 @@ export const CUEMainPanel: React.FC = () => {
             type: 'button',
             disabled: true,
             'aria-disabled': true,
-            // Greyed, as the owner asked: not an action colour, and the pointer says it cannot be pressed.
+            // Neutral, not an action colour: it cannot be pressed.
             className: 'w-full px-4 py-2 bg-nkz-surface-sunken text-nkz-text-muted border border-nkz-border rounded-lg text-sm font-medium cursor-not-allowed',
           }, t('submit.send'))
         ))
