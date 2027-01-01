@@ -28,6 +28,7 @@ from .orion_client import (
     update_entity_by_uri, append_attrs_by_uri, has_null,
     ACTIVE_Q, OrionReadError, SourceReadError, query_all,
 )
+from .common.tenant_utils import normalize_tenant_id
 from .entity_refs import RefError, read_ref, resolve_uri
 from .orion_sync import process_notification
 from .farm_routes import HolderStoreError, can_manage_farm, load_holders
@@ -333,6 +334,17 @@ def _plain(node):
     return node
 
 
+def _same_tenant(stored, session: str) -> bool:
+    """A stored ``tenantId`` and the session's tenant, compared in the platform's canonical form: a platform
+    entity may carry it with an underscore or in capitals (``Tenant_A`` is ``tenant-a``)."""
+    if stored == session:
+        return True
+    try:
+        return isinstance(stored, str) and normalize_tenant_id(stored) == normalize_tenant_id(session)
+    except ValueError:
+        return False
+
+
 def _linked(entity_type: str, tenant: str, raw, missing: str) -> str:
     """The URN of a parent to link to, read first with the session's tenant (PND-1055).
 
@@ -350,7 +362,8 @@ def _linked(entity_type: str, tenant: str, raw, missing: str) -> str:
     if status != 200 or not isinstance(entity, dict):
         raise _BrokerError(503)
     owner = _plain(entity.get('tenantId'))
-    if owner is not None and owner != tenant:
+    if owner is not None and not _same_tenant(owner, tenant):
+        logger.warning('parent refused: its tenantId names another organisation (type=%s)', entity_type)
         raise InputError(missing, 404)
     if _plain(entity.get('isActive')) is False:
         raise InputError(missing.replace('_not_found', '_inactive'), 409)
@@ -881,8 +894,11 @@ def create_recintos_batch():
             results.append({'index': i, 'id': recinto_id, 'status': 'created'})
         elif status >= 500:
             lost = True
-            # The broker went away during the writes: this row is not saved; the rows in ``results`` are.
+            # The broker went away during the writes. The rows in ``results`` are saved; this one is not known (a
+            # timeout may have saved it): sending it again with the same ``id`` answers ``already_exists``.
             errors.append({'index': i, 'id': recinto_id, 'error': 'broker_unavailable'})
+        elif status == 409:
+            errors.append({'index': i, 'id': recinto_id, 'error': 'already_exists'})
         else:
             errors.append({'index': i, 'id': recinto_id, 'error': str(result)})
 

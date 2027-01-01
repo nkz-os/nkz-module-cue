@@ -345,3 +345,28 @@ def test_a_missing_or_withdrawn_declaration_or_parcel_is_not_copied(client, brok
     r = client.post(f'{API}/declaraciones/{decl}/duplicar', json={'campanya': 2028}, headers=h)
     assert r.status_code == status and r.get_json() == {'error': code}
     assert not _writes(broker)
+
+
+# -- the organisation in its canonical form; a retried row ---------------------------------------------------------
+
+@pytest.mark.parametrize('stored, session, same', [
+    ('tenant-a', 'tenant-a', True), ('tenant_a', 'tenant-a', True), ('Tenant_A', 'tenant-a', True),
+    ('tenant-a', 'tenant_a', True), ('tenant-b', 'tenant-a', False), ('x', 'tenant-a', False)])
+def test_the_organisation_is_compared_in_its_canonical_form(monkeypatch, caplog, stored, session, same):
+    monkeypatch.setattr(cue_api, 'read_ref', lambda *a: (200, {'id': DECL, 'tenantId': stored}))
+    if same:
+        assert cue_api._linked('AgriCropDeclaration', session, DECL, 'declaration_not_found') == DECL
+        return
+    with pytest.raises(cue_api.InputError):
+        cue_api._linked('AgriCropDeclaration', session, DECL, 'declaration_not_found')
+    [line] = [r.getMessage() for r in caplog.records if 'parent refused' in r.getMessage()]
+    assert stored not in line and session not in line and DECL not in line   # no organisation or entity named
+
+
+def test_a_row_sent_again_with_the_same_id_is_not_duplicated(client, broker, h):
+    rows = [_row(0, DECL), _row(1, DECL)]
+    assert client.post(f'{API}/recintos/batch', json={'recintos': rows}, headers=h).status_code == 201
+    r = client.post(f'{API}/recintos/batch', json={'recintos': rows[1:]}, headers=h)
+    assert r.status_code == 400
+    assert r.get_json()['error_details'] == [{'index': 0, 'id': 'b1', 'error': 'already_exists'}]
+    assert len([e for e in broker.store('acme').values() if e['type'] == 'SigpacEnclosure']) == 2
