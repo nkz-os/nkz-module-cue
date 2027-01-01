@@ -3,7 +3,7 @@ import { useTranslation, useViewerOptional } from '@nekazari/sdk';
 import { Button, Spinner } from '@nekazari/ui-kit';
 import { MapPin } from 'lucide-react';
 import { flowApi, LookupError, managingOther } from '../services/cueApi';
-import { lookupFailureKey, newEnclosureId, selectedParcel, tapProblem } from '../lib/declarationFlow';
+import { lookupFailureKey, selectedParcel, tapProblem } from '../lib/declarationFlow';
 import { useMapTap } from '../lib/useMapTap';
 import { tapSession, useTapSession, useTappingShown } from '../lib/tapSession';
 
@@ -43,7 +43,7 @@ const TapListener: React.FC = () => {
           if (problem === 'multipolygon') tapSession.update({ notice: { key: 'flow.tap.multipolygon' } });
           else if (problem === 'already_added') tapSession.update({ notice: { key: 'flow.tap.alreadyAdded', params: { ref: e.reference } } });
           // The eligible area starts empty: only what the person declares is stored.
-          else tapSession.update({ picked: [...cur.picked, { e, area: '', at: [lon, lat], id: newEnclosureId() }] });
+          else tapSession.update({ picked: [...cur.picked, { e, area: '', at: [lon, lat], id: tapSession.enclosureId(cur.declUrn || '', e.reference) }] });
         })
         .catch((err: unknown) => {
           if (!mine()) return;

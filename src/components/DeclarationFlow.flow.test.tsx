@@ -522,6 +522,49 @@ describe('step 4: the recintos', () => {
     expect(text()).toContain('flow.tap.savedMany:{"n":2}');
   });
 
+  it('an enclosure dropped, or tapped again in a new tapping, after a failed save keeps its id', async () => {
+    selectParcel();
+    h.flowApi.enclosures.mockResolvedValue([]);
+    h.flowApi.enclosureAt.mockResolvedValue(AT);
+    h.flowApi.createEnclosure.mockRejectedValueOnce({ error: 'broker_unavailable' })
+      .mockRejectedValueOnce({ error: 'broker_unavailable' }).mockResolvedValue({});
+    await mount();
+    await press('flow.tap.start');
+    await tap(1, 1);
+    await press('flow.tap.confirmOne');        // the answer is lost: it may have been saved
+    await press('flow.tap.drop');
+    await tap(1, 1);                           // the same enclosure, tapped again
+    await press('flow.tap.confirmOne');
+    await press('common.cancel');              // a new tapping
+    await press('flow.tap.start');
+    await tap(1, 1);
+    await press('flow.tap.confirmOne');
+    const ids = h.flowApi.createEnclosure.mock.calls.map((c: any[]) => c[0].id);
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(1);
+  });
+
+  it('when another enclosure holds the id, the next try sends a new one', async () => {
+    selectParcel();
+    h.flowApi.enclosures.mockResolvedValue([]);
+    h.flowApi.enclosureAt.mockResolvedValueOnce(AT).mockResolvedValueOnce({ ...AT, reference: '31:1:0:0:1:2:8' })
+      .mockResolvedValueOnce({ ...AT, reference: '31:1:0:0:1:2:9' });
+    h.flowApi.createEnclosures.mockResolvedValueOnce({ error_details: [{ index: 1, id: 'x', error: 'id_conflict' }] });
+    h.flowApi.createEnclosure.mockRejectedValueOnce({ error: 'id_conflict' }).mockResolvedValue({});
+    await mount();
+    await press('flow.tap.start');
+    await tap(1, 1);
+    await tap(2, 2);
+    await press('flow.tap.confirmMany');
+    const first = h.flowApi.createEnclosures.mock.calls[0][0][1].id;
+    await press('flow.tap.confirmOne');        // the row that clashed, alone: refused again as a single save
+    await press('flow.tap.confirmOne');
+    const [second, third] = h.flowApi.createEnclosure.mock.calls.map((c: any[]) => c[0].id);
+    expect(second).not.toBe(first);
+    expect(third).not.toBe(second);
+    expect(text()).toContain('flow.tap.savedMany:{"n":2}');
+  });
+
   it('a save whose answer was lost is sent again with the same ids, so nothing is saved twice', async () => {
     selectParcel();
     h.flowApi.enclosures.mockResolvedValue([]);
