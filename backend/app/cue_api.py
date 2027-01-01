@@ -327,6 +327,18 @@ def _refuse_nulls(body: dict, keys) -> None:
 _SAFE_ID = re.compile(r'^[A-Za-z0-9_-]+$')  # a row id the module may give an entity (as orion_client checks)
 
 
+def _same_enclosure(tenant: str, enclosure_id: str, decl_uri, reference) -> bool:
+    """Whether the enclosure already stored under ``enclosure_id`` is this one: active, under the same declaration
+    and with the same SIGPAC reference. A save sent again (its first answer was lost) finds it saved; any other
+    enclosure under that id is a conflict. A broker that gives no answer: 503."""
+    status, stored = get_entity_by_uri(tenant, _entity_uri('SigpacEnclosure', tenant, enclosure_id))
+    if status != 200 or not isinstance(stored, dict):
+        raise _BrokerError(503)
+    return (_plain(stored.get('isActive')) is not False
+            and _plain(stored.get('hasAgriCropDeclaration')) == decl_uri
+            and _plain(stored.get('sigpacReference')) == reference)
+
+
 def _plain(node):
     """A key-values value or a normalized one (``{"type", "value"}`` / ``{"type", "object"}``), read the same way."""
     if isinstance(node, dict):
@@ -895,10 +907,21 @@ def create_recintos_batch():
         elif status >= 500:
             lost = True
             # The broker went away during the writes. The rows in ``results`` are saved; this one is not known (a
-            # timeout may have saved it): sending it again with the same ``id`` answers ``already_exists``.
+            # timeout may have saved it): sending it again with the same ``id`` finds it ``already_saved``.
             errors.append({'index': i, 'id': recinto_id, 'error': 'broker_unavailable'})
         elif status == 409:
-            errors.append({'index': i, 'id': recinto_id, 'error': 'already_exists'})
+            # The id is taken. The same enclosure (a retry whose first answer was lost) counts as saved.
+            decl_uri = _plain(attributes.get('hasAgriCropDeclaration'))
+            try:
+                same = _same_enclosure(tenant, recinto_id, decl_uri, recinto_data.get('referencia_sigpac', ''))
+            except _BrokerError:
+                lost = True
+                errors.append({'index': i, 'id': recinto_id, 'error': 'broker_unavailable'})
+                continue
+            if same:
+                results.append({'index': i, 'id': recinto_id, 'status': 'already_saved'})
+            else:
+                errors.append({'index': i, 'id': recinto_id, 'error': 'id_conflict'})
         else:
             errors.append({'index': i, 'id': recinto_id, 'error': str(result)})
 
@@ -923,7 +946,11 @@ def create_recinto():
     body = request.get_json(silent=True)
     if not body or not isinstance(body, dict):
         return jsonify({'error': 'El cuerpo de la solicitud es obligatorio'}), 400
-    _refuse_nulls(body, ['referencia_sigpac', 'declaracion_id'])
+    _refuse_nulls(body, ['referencia_sigpac', 'declaracion_id', 'id'])
+    # The screen gives each enclosure its id when it is picked, so that sending it again never saves it twice.
+    given_id = body.get('id')
+    if given_id is not None and not (isinstance(given_id, str) and _SAFE_ID.match(given_id)):
+        raise InputError('invalid_reference')
 
     location = body.get('location') or body.get('geometria')
     if not location:
@@ -937,7 +964,7 @@ def create_recinto():
         return jsonify({'error': f'Geometría inválida: {err}'}), 400
 
     area = _eligible_area(body, updating=False)
-    enclosure_id = _generate_id()
+    enclosure_id = given_id or _generate_id()
     attributes = {
         'sigpacReference': _property(body.get('referencia_sigpac', '')),
         'location': _geo_property(location),
@@ -955,11 +982,19 @@ def create_recinto():
             _linked('AgriCropDeclaration', tenant, declaracion_id, 'declaration_not_found'))
 
     status, resp = create_entity('SigpacEnclosure', tenant, enclosure_id, attributes)
-    if status not in (201, 204):
+    created = status in (201, 204)
+    if status == 409 and given_id:
+        if not _same_enclosure(tenant, enclosure_id, _plain(attributes.get('hasAgriCropDeclaration')),
+                               body.get('referencia_sigpac', '')):
+            return jsonify({'error': 'id_conflict'}), 409
+    elif not created:
+        if status >= 500:
+            return jsonify({'error': 'broker_unavailable'}), 503
         return jsonify({'error': resp}), status
 
     _, entity = get_entity('SigpacEnclosure', tenant, enclosure_id)
-    return jsonify(_with_geometria(entity)), 201
+    # 200: it was already saved (a save sent again after its first answer was lost).
+    return jsonify(_with_geometria(entity)), 201 if created else 200
 
 
 @cue_bp.route('/recintos/<enclosure_id>', methods=['GET'])

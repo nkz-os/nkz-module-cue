@@ -363,10 +363,62 @@ def test_the_organisation_is_compared_in_its_canonical_form(monkeypatch, caplog,
     assert stored not in line and session not in line and DECL not in line   # no organisation or entity named
 
 
-def test_a_row_sent_again_with_the_same_id_is_not_duplicated(client, broker, h):
+def _count(broker):
+    return len([e for e in broker.store('acme').values() if e['type'] == 'SigpacEnclosure'])
+
+
+def _timeout_after_saving(monkeypatch):
+    """The broker saves the enclosure but its answer never arrives: the module sees a failure."""
+    real = cue_api.create_entity
+
+    def saved_then_lost(*a, **k):
+        real(*a, **k)
+        return 502, {'error': 'Orion-LD inaccesible: read timed out'}
+    monkeypatch.setattr(cue_api, 'create_entity', saved_then_lost)
+    return real
+
+
+def test_a_timed_out_row_that_was_saved_counts_as_saved_when_sent_again(client, broker, h, monkeypatch):
     rows = [_row(0, DECL), _row(1, DECL)]
-    assert client.post(f'{API}/recintos/batch', json={'recintos': rows}, headers=h).status_code == 201
-    r = client.post(f'{API}/recintos/batch', json={'recintos': rows[1:]}, headers=h)
+    real = _timeout_after_saving(monkeypatch)
+    r = client.post(f'{API}/recintos/batch', json={'recintos': rows}, headers=h)
+    assert r.status_code == 503 and r.get_json()['error_details'][0] == {'index': 0, 'id': 'b0',
+                                                                        'error': 'broker_unavailable'}
+    assert _count(broker) == 1   # it was saved, though the answer said otherwise
+    monkeypatch.setattr(cue_api, 'create_entity', real)
+    r = client.post(f'{API}/recintos/batch', json={'recintos': rows}, headers=h)
+    body = r.get_json()
+    assert r.status_code == 201 and body['error_details'] is None
+    assert [(x['index'], x['status']) for x in body['results']] == [(0, 'already_saved'), (1, 'created')]
+    assert _count(broker) == 2
+
+
+@pytest.mark.parametrize('change', [{'referencia_sigpac': '31:9:9:9:9:9:9'}, {'declaracion_id': GONE.replace(
+    'd-gone', 'd1b')}])
+def test_another_enclosure_under_a_taken_id_is_a_conflict(client, broker, h, change):
+    broker.put('acme', _decl('urn:ngsi-ld:AgriCropDeclaration:acme:d1b'))
+    assert client.post(f'{API}/recintos/batch', json={'recintos': [_row(0, DECL)]}, headers=h).status_code == 201
+    r = client.post(f'{API}/recintos/batch', json={'recintos': [{**_row(0, DECL), **change}]}, headers=h)
     assert r.status_code == 400
-    assert r.get_json()['error_details'] == [{'index': 0, 'id': 'b1', 'error': 'already_exists'}]
-    assert len([e for e in broker.store('acme').values() if e['type'] == 'SigpacEnclosure']) == 2
+    assert r.get_json()['error_details'] == [{'index': 0, 'id': 'b0', 'error': 'id_conflict'}]
+    assert _count(broker) == 1
+
+
+def test_one_enclosure_takes_the_screens_id_and_a_retry_finds_it_saved(client, broker, h, monkeypatch):
+    body = {**_row(0, DECL), 'id': 'pick-1'}
+    real = _timeout_after_saving(monkeypatch)
+    r = client.post(f'{API}/recintos', json=body, headers=h)
+    assert r.status_code == 503 and r.get_json() == {'error': 'broker_unavailable'}
+    monkeypatch.setattr(cue_api, 'create_entity', real)
+    r = client.post(f'{API}/recintos', json=body, headers=h)
+    assert r.status_code == 200 and r.get_json()['id'] == 'urn:ngsi-ld:SigpacEnclosure:acme:pick-1'
+    r = client.post(f'{API}/recintos', json={**body, 'referencia_sigpac': '31:9:9:9:9:9:9'}, headers=h)
+    assert r.status_code == 409 and r.get_json() == {'error': 'id_conflict'}
+    assert _count(broker) == 1
+
+
+@pytest.mark.parametrize('bad', [['x'], 'a:b', 7])
+def test_one_enclosure_refuses_an_unusable_id(client, broker, h, bad):
+    r = client.post(f'{API}/recintos', json={**_row(0, DECL), 'id': bad}, headers=h)
+    assert r.status_code == 400 and r.get_json() == {'error': 'invalid_reference'}
+    assert not _writes(broker)

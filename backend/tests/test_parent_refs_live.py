@@ -84,7 +84,7 @@ def test_an_enclosure_without_a_declaration_is_linked_by_its_full_urn(client, mo
     assert stored['hasAgriCropDeclaration']['object'] == decl
 
 
-def test_a_row_sent_again_with_the_same_id_answers_already_exists(client, monkeypatch, tenants):
+def test_a_row_sent_again_with_the_same_id_is_saved_once(client, monkeypatch, tenants):
     a, _ = tenants
     h = user_headers(monkeypatch, a)
     r = client.post(f'{API}/declaraciones', json={'campanya': 2027, 'cultivo': 'trigo'}, headers=h)
@@ -93,5 +93,12 @@ def test_a_row_sent_again_with_the_same_id_answers_already_exists(client, monkey
            'declaracion_id': decl}
     assert client.post(f'{API}/recintos/batch', json={'recintos': [row]}, headers=h).status_code == 201
     r = client.post(f'{API}/recintos/batch', json={'recintos': [row]}, headers=h)
-    assert r.status_code == 400 and r.get_json()['error_details'][0]['error'] == 'already_exists'
-    assert len(_enclosures(a)) == 1
+    assert r.status_code == 201 and r.get_json()['results'][0]['status'] == 'already_saved'
+    r = client.post(f'{API}/recintos/batch', json={'recintos': [{**row, 'referencia_sigpac': '31:9:9:9:9:9:9'}]},
+                    headers=h)
+    assert r.status_code == 400 and r.get_json()['error_details'][0]['error'] == 'id_conflict'
+    r = client.post(f'{API}/recintos', json={**row, 'id': row['id'] + 's'}, headers=h)
+    assert r.status_code == 201
+    r = client.post(f'{API}/recintos', json={**row, 'id': row['id'] + 's'}, headers=h)
+    assert r.status_code == 200
+    assert len(_enclosures(a)) == 2
