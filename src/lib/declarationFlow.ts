@@ -92,10 +92,6 @@ export function tapProblem(e: EnclosureAt, already: string[]): 'multipolygon' | 
   return null;
 }
 
-/**
- * The body of POST /recintos for a tapped recinto. The eligible area is a legal figure: only what the person
- * declares is sent (the SIGPAC area is offered, never filled in by itself); left empty, none is stored.
- */
 /** The id an enclosure takes when it is picked: letters, digits and hyphens, as the module accepts. */
 export function newEnclosureId(): string {
   const c = (globalThis as { crypto?: Crypto }).crypto;
@@ -106,6 +102,10 @@ export function newEnclosureId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * The body of POST /recintos for a tapped recinto. The eligible area is a legal figure: only what the person
+ * declares is sent (the SIGPAC area is offered, never filled in by itself); left empty, none is stored.
+ */
 export function tappedEnclosureBody(declaracionId: string, e: EnclosureAt, area: string, id?: string): Record<string, unknown> {
   const body: Record<string, unknown> = { declaracion_id: declaracionId, referencia_sigpac: e.reference, geometria: e.geometry };
   if (id) body.id = id;
