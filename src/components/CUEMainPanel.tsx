@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from '@nekazari/sdk';
 import { SlotShell } from '@nekazari/viewer-kit';
-import { Loader2, AlertCircle, Plus, Search } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { CuadernoCampanyaPanel } from './CuadernoCampanyaPanel';
 import { RegistroFitosanitarioPanel } from './RegistroFitosanitarioPanel';
 import type { DirectForm } from '../lib/registro';
@@ -9,9 +9,9 @@ import { MaestrosPanel } from './MaestrosPanel';
 import { ExplotacionList } from './ExplotacionList';
 import { ExplotacionForm } from './ExplotacionForm';
 import { CatalogoPanel } from './CatalogoPanel';
-import { RecintoForm } from './RecintoForm';
-import { RecintoBatchForm } from './RecintoBatchForm';
-import { recintosApi, declaracionesApi, explotacionesApi, firmaApi, submissionsApi, catalogosApi, setGestorTargetTenant, autorizacionesApi, gestorApi } from '../services/cueApi';
+import { DeclarationFlow } from './DeclarationFlow';
+import { panelMemory, tapSession } from '../lib/tapSession';
+import { explotacionesApi, firmaApi, submissionsApi, catalogosApi, setGestorTargetTenant, getGestorTargetTenant, currentScope, autorizacionesApi, gestorApi } from '../services/cueApi';
 import { FirmaWidget } from './FirmaWidget';
 import { GestorDashboard } from './GestorDashboard';
 import { GestorFarmSelector } from './GestorFarmSelector';
@@ -24,10 +24,25 @@ const cueAccent = { base: '#0891B2', soft: '#CFFAFE', strong: '#155E75' };
 
 export const CUEMainPanel: React.FC = () => {
   const { t } = useTranslation('cue');
-  // The text of a failed read is taken when it fails: a change of language must not ask the server again.
-  const tRef = useRef(t);
-  tRef.current = t;
-  const [activeTab, setActiveTab] = useState<TabId>('cuaderno');
+  // The host mounts the panel again each time it opens (on a phone it closes while the map is tapped): the tab
+  // the person was on is kept.
+  const [activeTab, setActiveTabState] = useState<TabId>(() => (panelMemory.tab() as TabId | null) || 'cuaderno');
+  // The tab bar scrolls sideways on a phone: the active tab is brought into view, also when the panel opens again.
+  const tabsRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const nav = tabsRef.current;
+    const button = nav?.querySelector<HTMLElement>(`[data-tab="${activeTab}"]`);
+    if (!nav || !button) return;
+    const n = nav.getBoundingClientRect();
+    const b = button.getBoundingClientRect();
+    nav.scrollLeft += (b.left + b.width / 2) - (n.left + n.width / 2);
+  }, [activeTab]);
+  const setActiveTab = (tab: TabId) => {
+    // Leaving the enclosures tab ends any tapping on the map: no mode listens without being seen.
+    if (tab !== 'recintos' && tapSession.get().active) tapSession.stop({ saved: tapSession.get().saved });
+    panelMemory.setTab(tab);
+    setActiveTabState(tab);
+  };
   const [selectedEntity, setSelectedEntity] = useState<any>(null);
   // Kept here so that going to the masters and back loses nothing typed.
   const [directForm, setDirectForm] = useState<DirectForm | null>(null);
@@ -45,19 +60,10 @@ export const CUEMainPanel: React.FC = () => {
     { id: 'gestoria', label: t('nav.gestoria') },
   ];
 
-  // Recintos tab state
-  const [batchRecintos, setBatchRecintos] = useState(false);
-
   // Comunidades tab state
   const [endpoints, setEndpoints] = useState<any[]>([]);
   const [loadingEndpoints, setLoadingEndpoints] = useState(false);
 
-  const [declarationId, setDeclarationId] = useState('');
-  const [recintoList, setRecintoList] = useState<any[]>([]);
-  const [recintoListLoading, setRecintoListLoading] = useState(false);
-  const [recintoListError, setRecintoListError] = useState<string | null>(null);
-  const [selectedRecinto, setSelectedRecinto] = useState<any>(null);
-  const [recintoMode, setRecintoMode] = useState<'list' | 'create' | 'edit'>('list');
 
   // Firma / submit state
   const [certB64, setCertB64] = useState<string | null>(null);
@@ -105,51 +111,7 @@ export const CUEMainPanel: React.FC = () => {
     setActiveTab(tabId);
     setSelectedEntity(null);
     setMode('list');
-    // Reset recintos tab state
-    if (tabId !== 'recintos') {
-      setRecintoMode('list');
-      setSelectedRecinto(null);
-    }
   };
-
-  const dispatchRecintosUpdated = useCallback(function (list: any[], selected: string | null = null) {
-    window.dispatchEvent(new CustomEvent('cue:recintos-updated', {
-      detail: { enclosures: list, selectedId: selected },
-    }));
-  }, []);
-
-  const dispatchRecintosCleared = useCallback(function () {
-    window.dispatchEvent(new CustomEvent('cue:recintos-cleared'));
-  }, []);
-
-  // Fetch recintos when declarationId changes
-  const fetchRecintos = useCallback(function () {
-    if (!declarationId.trim()) {
-      setRecintoList([]);
-      dispatchRecintosCleared();
-      return;
-    }
-    setRecintoListLoading(true);
-    setRecintoListError(null);
-    recintosApi.listByDeclaracion(declarationId.trim())
-      .then(function (data: any) {
-        var list = Array.isArray(data) ? data : (data?.data || []);
-        setRecintoList(list);
-        dispatchRecintosUpdated(list);
-        setRecintoListLoading(false);
-      })
-      .catch(function (err: any) {
-        setRecintoListError(shownFailure(err, tRef.current('declaration.enclosuresLoadError'), 'enclosures not loaded'));
-        dispatchRecintosCleared();
-        setRecintoListLoading(false);
-      });
-  }, [declarationId, dispatchRecintosCleared, dispatchRecintosUpdated]);
-
-  useEffect(function () {
-    if (activeTab === 'recintos' && declarationId.trim()) {
-      fetchRecintos();
-    }
-  }, [activeTab, declarationId, fetchRecintos]);
 
   // Fetch endpoints when Comunidades tab is selected
   useEffect(function () {
@@ -168,9 +130,20 @@ export const CUEMainPanel: React.FC = () => {
     const roles = ctx?.roles || [];
     if (roles.includes('GestorCUE')) {
       setIsGestor(true);
-      setGestorTargetTenant(null); // reset module-level gestor state
+      // The host mounts the panel again each time it opens (on a phone it closes for each tap on the map): the farm
+      // being managed is kept from the last mount in this page; a first mount starts from the dashboard.
+      const kept = panelMemory.gestor();
+      setGestorTargetTenant(kept?.tenant ?? null);
+      if (kept) {
+        setGestorTargetTenantState(kept.tenant);
+        setGestorTargetFarmName(kept.farmName);
+        setGestorView(kept.view);
+      }
     }
   }, []);
+  useEffect(() => {
+    if (isGestor) panelMemory.setGestor({ tenant: getGestorTargetTenant(), farmName: gestorTargetFarmName, view: gestorView });
+  }, [isGestor, gestorTargetTenant, gestorTargetFarmName, gestorView]);
 
   // Load farms for the IUWS submission dropdown
   useEffect(() => {
@@ -188,34 +161,6 @@ export const CUEMainPanel: React.FC = () => {
         .catch(() => setLoadingAuth(false));
     }
   }, [activeTab]);
-
-  const handleRecintoNew = function () {
-    setSelectedRecinto(null);
-    setRecintoMode('create');
-  };
-
-  const handleRecintoSelect = function (recinto: any) {
-    const id = recinto.id || recinto.orion_entity_id || null;
-    window.dispatchEvent(new CustomEvent('cue:recinto-selected', {
-      detail: { selectedId: id },
-    }));
-    setSelectedRecinto(recinto);
-    setRecintoMode('edit');
-  };
-
-  const handleRecintoSaved = function () {
-    setSelectedRecinto(null);
-    setRecintoMode('list');
-    fetchRecintos();
-  };
-
-  const handleDuplicarDeclaracion = function (declId: string) {
-    const nuevaCampanya = prompt(t('declaration.newCampaignPrompt'), String(new Date().getFullYear()));
-    if (!nuevaCampanya) return;
-    declaracionesApi.duplicar(declId, parseInt(nuevaCampanya))
-      .then(() => alert(t('declaration.duplicated')))
-      .catch(err => alert(t('common.errorMessage', { message: err.error || t('declaration.duplicateFailed') })));
-  };
 
   // Firma handlers (cert kept in browser memory and sent atomically with POST /submit)
   const handleCertLoaded = async function (b64: string, password: string) {
@@ -255,133 +200,6 @@ export const CUEMainPanel: React.FC = () => {
     }
   };
 
-  const renderRecintosTab = function () {
-    if (recintoMode === 'create' || recintoMode === 'edit') {
-      if (!declarationId.trim()) {
-        return React.createElement('div', { className: 'p-4 text-center text-nkz-text-muted text-sm' },
-          t('declaration.selectFirst')
-        );
-      }
-      return React.createElement(RecintoForm, {
-        key: selectedRecinto?.id || 'new',
-        declaracionId: declarationId.trim(),
-        onSaved: handleRecintoSaved,
-        recinto: recintoMode === 'edit' ? selectedRecinto : undefined,
-      });
-    }
-
-    return React.createElement('div', { className: 'space-y-4' },
-      // Declaration ID input
-      React.createElement('div', null,
-        React.createElement('label', { className: 'block text-sm font-medium text-nkz-text-secondary mb-1' },
-          t('declaration.id')
-        ),
-        React.createElement('div', { className: 'flex gap-2' },
-          React.createElement('input', {
-            type: 'text',
-            value: declarationId,
-            onChange: function (e: React.ChangeEvent<HTMLInputElement>) {
-              const nextId = e.target.value;
-              setDeclarationId(nextId);
-              if (!nextId.trim()) {
-                dispatchRecintosCleared();
-              }
-            },
-            placeholder: t('declaration.idPlaceholder'),
-            className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full text-sm flex-1',
-          }),
-          React.createElement('button', {
-            onClick: fetchRecintos,
-            disabled: !declarationId.trim() || recintoListLoading,
-            className: 'px-3 py-2 bg-nkz-accent-base text-nkz-text-on-accent rounded hover:bg-nkz-accent-strong text-sm flex items-center gap-1 disabled:opacity-50',
-          },
-            React.createElement(Search, { className: 'h-4 w-4' }),
-            t('common.search')
-          ),
-          declarationId.trim()
-            ? React.createElement('button', {
-                onClick: function () { handleDuplicarDeclaracion(declarationId.trim()); },
-                disabled: recintoListLoading,
-                className: 'px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm flex items-center gap-1 disabled:opacity-50',
-              }, t('declaration.duplicate'))
-            : null
-        )
-      ),
-
-      // Content area
-      !declarationId.trim()
-        ? React.createElement('div', { className: 'text-center py-12 text-nkz-text-muted' },
-            React.createElement('p', { className: 'text-sm' }, t('declaration.selectLineFirst'))
-          )
-        : batchRecintos
-          ? React.createElement(RecintoBatchForm, {
-              key: 'batch',
-              declaracionId: declarationId.trim(),
-              onSaved: fetchRecintos,
-            })
-          : recintoListLoading
-          ? React.createElement('div', { className: 'flex justify-center py-8' },
-              React.createElement(Loader2, { className: 'h-6 w-6 animate-spin text-nkz-success-strong' })
-            )
-          : recintoListError
-            ? React.createElement('div', { className: 'bg-nkz-danger-soft border border-nkz-danger/30 rounded p-3 flex items-center gap-2' },
-                React.createElement(AlertCircle, { className: 'h-5 w-5 text-nkz-danger-strong flex-shrink-0' }),
-                React.createElement('span', { className: 'text-nkz-danger-strong text-sm' }, recintoListError)
-              )
-            : recintoList.length === 0
-              ? React.createElement('div', { className: 'text-center py-12 text-nkz-text-muted' },
-                  React.createElement('p', { className: 'text-sm' }, t('declaration.noEnclosures'))
-                )
-              : React.createElement('div', { className: 'space-y-2' },
-                  React.createElement('div', { className: 'flex items-center justify-between' },
-                    React.createElement('span', { className: 'text-sm font-medium text-nkz-text-secondary' },
-                      t('enclosures.count', { n: recintoList.length })
-                    ),
-                    React.createElement('div', { className: 'flex items-center gap-2' },
-                    React.createElement('button', {
-                      onClick: handleRecintoNew,
-                      className: 'bg-nkz-accent-base text-nkz-text-on-accent px-3 py-1.5 rounded text-sm hover:bg-nkz-accent-strong flex items-center gap-1',
-                    },
-                      React.createElement(Plus, { className: 'h-3.5 w-3.5' }),
-                      t('declaration.newEnclosure')
-                    ),
-                    React.createElement('button', {
-                      onClick: () => setBatchRecintos(!batchRecintos),
-                      className: 'px-3 py-1.5 text-xs rounded ' + (batchRecintos ? 'bg-blue-600 text-white' : 'bg-nkz-surface-sunken text-nkz-text-secondary'),
-                    }, batchRecintos ? t('declaration.individual') : t('declaration.createBatch'))
-                  )
-                  ),
-                  React.createElement('div', { className: 'space-y-1 max-h-[400px] overflow-y-auto' },
-                    recintoList.map(function (recinto: any, i: number) {
-                      return React.createElement('div', {
-                        key: recinto.id || recinto.orion_entity_id || i,
-                        className: 'bg-nkz-surface rounded-lg shadow p-3 cursor-pointer hover:shadow-md transition-shadow border border-nkz-border',
-                        onClick: function () { handleRecintoSelect(recinto); },
-                      },
-                        React.createElement('div', { className: 'flex items-center justify-between' },
-                          React.createElement('div', null,
-                            React.createElement('h4', { className: 'font-medium text-nkz-text-primary text-sm' },
-                              recinto.sigpacReference || recinto.referencia_sigpac || t('declaration.enclosureNumber', { n: i + 1 })
-                            ),
-                            React.createElement('div', { className: 'text-xs text-nkz-text-muted mt-0.5' },
-                              recinto.area_ha != null
-                                ? recinto.area_ha.toFixed(2) + ' ha'
-                                : recinto.superficie_admisible_ha != null
-                                  ? t('declaration.eligibleHectares', { ha: recinto.superficie_admisible_ha.toFixed(2) })
-                                  : t('declaration.noArea')
-                            )
-                          ),
-                          recinto.geometria || recinto.geometry
-                            ? React.createElement('span', { className: 'text-xs bg-nkz-info-soft text-nkz-info-strong px-2 py-0.5 rounded' }, 'MAP')
-                            : null
-                        )
-                      );
-                    })
-                  )
-                )
-    );
-  };
-
   const renderTabContent = () => {
     // If in create or edit mode, show the form for explotaciones
     if (mode !== 'list' && activeTab === 'explotaciones') {
@@ -411,7 +229,7 @@ export const CUEMainPanel: React.FC = () => {
       case 'catalogos':
         return React.createElement(CatalogoPanel, null);
       case 'recintos':
-        return renderRecintosTab();
+        return React.createElement(DeclarationFlow, { key: currentScope() });
       case 'gestoria':
         return React.createElement('div', { className: 'space-y-4' },
           React.createElement('h3', { className: 'text-lg font-bold text-nkz-text-primary' }, t('manager.title')),
@@ -695,10 +513,12 @@ export const CUEMainPanel: React.FC = () => {
 
     // Tab navigation
     React.createElement('div', { className: 'border-b border-nkz-border' },
-      React.createElement('nav', { className: 'flex gap-0 -mb-px overflow-x-auto' },
+      React.createElement('nav', { ref: tabsRef, className: 'flex gap-0 -mb-px overflow-x-auto' },
         TABS.map(tab =>
           React.createElement('button', {
             key: tab.id,
+            'data-tab': tab.id,
+            'aria-current': activeTab === tab.id ? 'page' : undefined,
             onClick: () => handleTabChange(tab.id),
             className: 'px-4 py-2 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ' +
               (activeTab === tab.id

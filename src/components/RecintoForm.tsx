@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useTranslation } from '@nekazari/sdk';
 import { recintosApi } from '../services/cueApi';
 import { eligibleAreaField } from '../lib/area';
+import { areaEmptiedProblem } from '../lib/declarationFlow';
 import { Loader2, AlertCircle, CheckCircle, ArrowLeft, MapPin } from 'lucide-react';
 
 interface RecintoFormProps {
@@ -46,6 +47,11 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
 
   const handleSubmit = function (e: React.FormEvent) {
     if (e && e.preventDefault) e.preventDefault();
+    // A declared eligible area can be corrected, never blanked: to take it away the enclosure is removed.
+    if (isEdit && areaEmptiedProblem(recinto?.superficie_admisible_ha, superficieAdmisible)) {
+      setError(t('flow.areaCannotBeEmptied'));
+      return;
+    }
     setLoading(true);
     setError(null);
     setSuccess(null);
@@ -140,7 +146,10 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
             setSuperficieAdmisible(e.target.value);
           },
           className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full text-sm',
-        })
+        }),
+        isEdit && recinto?.superficie_admisible_ha != null
+          ? React.createElement('p', { className: 'text-xs text-nkz-text-muted mt-1' }, t('flow.areaRemoveHint'))
+          : null
       ),
 
       // GeoJSON paste area
