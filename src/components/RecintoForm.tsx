@@ -2,6 +2,11 @@ import React, { useState } from 'react';
 import { useTranslation } from '@nekazari/sdk';
 import { recintosApi } from '../services/cueApi';
 import { eligibleAreaField } from '../lib/area';
+import { areaEmptiedProblem, readArea } from '../lib/declarationFlow';
+import { shownFailure } from '../lib/failure';
+
+/** What the backend answers about the area, in the person's words; anything else, the general save failure. */
+const AREA_ERRORS: Record<string, string> = { area_invalid: 'flow.areaInvalid', area_conflict: 'flow.areaInvalid', null_value: 'flow.areaCannotBeEmptied' };
 import { Loader2, AlertCircle, CheckCircle, ArrowLeft, MapPin } from 'lucide-react';
 
 interface RecintoFormProps {
@@ -26,6 +31,8 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [geoText, setGeoText] = useState('');
+  // A number field the browser cannot read gives an empty value: it is refused, never saved as «no area».
+  const [areaUnreadable, setAreaUnreadable] = useState(false);
 
   const isEdit = !!recinto;
 
@@ -46,6 +53,15 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
 
   const handleSubmit = function (e: React.FormEvent) {
     if (e && e.preventDefault) e.preventDefault();
+    // A declared eligible area can be corrected, never blanked: to take it away the enclosure is removed.
+    if (isEdit && areaEmptiedProblem(recinto?.superficie_admisible_ha, superficieAdmisible)) {
+      setError(t('flow.areaCannotBeEmptied'));
+      return;
+    }
+    if (areaUnreadable || readArea(String(superficieAdmisible)) === null) {
+      setError(t('flow.areaInvalid'));
+      return;
+    }
     setLoading(true);
     setError(null);
     setSuccess(null);
@@ -73,7 +89,8 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
         setTimeout(function () { onSaved(); }, 1500);
       })
       .catch(function (err: any) {
-        setError(err?.error || err?.message || t('enclosures.saveError'));
+        const key = AREA_ERRORS[String(err?.error || '')];
+        setError(key ? t(key) : shownFailure(err, t('enclosures.saveError'), 'enclosure not saved'));
         setLoading(false);
       });
   };
@@ -138,9 +155,13 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
           value: superficieAdmisible,
           onChange: function (e: React.ChangeEvent<HTMLInputElement>) {
             setSuperficieAdmisible(e.target.value);
+            setAreaUnreadable(Boolean(e.target.validity?.badInput));
           },
           className: 'bg-nkz-surface text-nkz-text-primary border border-nkz-border-strong rounded px-3 py-2 w-full text-sm',
-        })
+        }),
+        isEdit && recinto?.superficie_admisible_ha != null
+          ? React.createElement('p', { className: 'text-xs text-nkz-text-muted mt-1' }, t('flow.areaRemoveHint'))
+          : null
       ),
 
       // GeoJSON paste area
