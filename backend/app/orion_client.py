@@ -312,11 +312,17 @@ def update_entity(
     """
     Update NGSI-LD entity attributes (partial update via PATCH).
     """
-    uri = _entity_uri(entity_type, tenant_id, entity_id)
-    contexts = _build_context(entity_type)
+    return update_entity_by_uri(tenant_id, _entity_uri(entity_type, tenant_id, entity_id), attributes)
 
+
+def update_entity_by_uri(
+    tenant_id: str,
+    uri: str,
+    attributes: Dict[str, Any],
+) -> tuple[int, Dict[str, Any]]:
+    """PATCH /entities/{uri}/attrs: replaces attributes the entity has; an absent one is a 404."""
     body = {
-        "@context": contexts,
+        "@context": _build_context(''),
     }
     body.update(attributes)
 
@@ -331,6 +337,24 @@ def update_entity(
     except requests.RequestException as e:
         logger.error(f"Orion-LD update_entity error: {e}")
         return 502, {"error": f"Orion-LD inaccesible: {e}"}
+
+
+# The NGSI-LD null shorthand: not a value, refused before any write like a JSON null.
+NULL_SENTINEL = 'urn:ngsi-ld:null'
+
+
+def has_null(node: Any) -> bool:
+    """A null, or the null shorthand, anywhere in a write body. Neither is a value: callers refuse it
+    before any write."""
+    if node is None:
+        return True
+    if isinstance(node, str) and node.strip().lower() == NULL_SENTINEL:
+        return True
+    if isinstance(node, dict):
+        return any(has_null(v) for v in node.values())
+    if isinstance(node, list):
+        return any(has_null(v) for v in node)
+    return False
 
 
 def delete_entity(
@@ -355,8 +379,17 @@ def append_attrs(
     attributes: Dict[str, Any],
 ) -> tuple[int, Dict[str, Any]]:
     """POST /attrs: create missing attributes and overwrite existing ones."""
-    uri = _entity_uri(entity_type, tenant_id, entity_id)
-    body = {"@context": _build_context(entity_type)}
+    return append_attrs_by_uri(tenant_id, _entity_uri(entity_type, tenant_id, entity_id), attributes)
+
+
+def append_attrs_by_uri(
+    tenant_id: str,
+    uri: str,
+    attributes: Dict[str, Any],
+) -> tuple[int, Dict[str, Any]]:
+    """POST /entities/{uri}/attrs: creates each attribute, or replaces it whole (no sub-attribute of the old one
+    survives, unlike a merge-patch). 204 = all written, 207 = not all."""
+    body = {"@context": _build_context('')}
     body.update(attributes)
     try:
         r = requests.post(

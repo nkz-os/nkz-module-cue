@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from '@nekazari/sdk';
 import { recintosApi } from '../services/cueApi';
+import { eligibleAreaField } from '../lib/area';
 import { Loader2, AlertCircle, CheckCircle, ArrowLeft, MapPin } from 'lucide-react';
 
 interface RecintoFormProps {
@@ -14,12 +15,9 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
   const [referenciaSigpac, setReferenciaSigpac] = useState(
     recinto?.sigpacReference || recinto?.referencia_sigpac || ''
   );
+  // The backend's read view gives the area under one key, whatever shape was stored (None for an old 0).
   const [superficieAdmisible, setSuperficieAdmisible] = useState(
-    recinto?.eligibleArea?.value != null
-      ? String(recinto.eligibleArea.value)
-      : recinto?.superficie_admisible_ha != null
-        ? String(recinto.superficie_admisible_ha)
-        : ''
+    recinto?.superficie_admisible_ha != null ? String(recinto.superficie_admisible_ha) : ''
   );
   const [geometria, setGeometria] = useState(
     recinto?.geometria || recinto?.geometry || null
@@ -55,7 +53,7 @@ export const RecintoForm: React.FC<RecintoFormProps> = ({ declaracionId, onSaved
     var data: Record<string, any> = {
       declaracion_id: declaracionId,
       referencia_sigpac: referenciaSigpac,
-      superficie_admisible_ha: parseFloat(superficieAdmisible) || 0,
+      ...eligibleAreaField(superficieAdmisible),
     };
     if (geometria) data.geometria = geometria;
 

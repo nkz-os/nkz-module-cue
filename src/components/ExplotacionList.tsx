@@ -43,7 +43,9 @@ export const ExplotacionList: React.FC<ExplotacionListProps> = ({ onSelect, onNe
     const id = item.id || item.orion_entity_id;
     explotacionesApi.restore(id)
       .then(() => setRefreshKey(k => k + 1))
-      .catch((err: any) => alert(t('common.errorMessage', { message: err.error || t('common.restoreFailed') })));
+      .catch((err: any) => alert(err && err.error === 'farm_managed_by_platform'
+        ? t('farmList.platformFarm')
+        : t('common.errorMessage', { message: err.error || t('common.restoreFailed') })));
   };
 
   useEffect(() => { fetchItems(); }, [fetchItems]);

@@ -509,7 +509,8 @@
     "loadError": "Error al cargar explotaciones; inténtelo más tarde",
     "searchByName": "Buscar por nombre...",
     "filterByMunicipality": "Filtrar por municipio...",
-    "empty": "No hay explotaciones registradas"
+    "empty": "No hay explotaciones registradas",
+    "platformFarm": "Esta explotación se creó en la plataforma: restáurala o bórrala desde la plataforma, no desde el cuaderno."
   },
   "declaration": {
     "selectFirst": "Seleccione una declaración primero",
